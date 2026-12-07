@@ -1,5 +1,7 @@
 package com.eta.agy
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -8,12 +10,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.border
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -249,11 +252,18 @@ fun MarkdownBody(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .border(1.dp, muted.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                            .padding(10.dp),
+                            .padding(vertical = 5.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(color.copy(alpha = 0.05f))
+                            .border(1.dp, muted.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
                     ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(color.copy(alpha = 0.04f))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
                                 text = block.lang.ifEmpty { "code" },
                                 color = muted,
@@ -268,6 +278,7 @@ fun MarkdownBody(
                                 modifier = Modifier.clickable { onCopy(block.body) },
                             )
                         }
+                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(muted.copy(alpha = 0.2f)))
                         Text(
                             text = block.body,
                             color = color,
@@ -275,7 +286,7 @@ fun MarkdownBody(
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
                             softWrap = false,
-                            modifier = Modifier.horizontalScroll(scroll).padding(top = 6.dp),
+                            modifier = Modifier.horizontalScroll(scroll).padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
                 }
@@ -301,33 +312,46 @@ fun MarkdownBody(
                 }
 
                 is MdBlock.Quote -> Row(
-                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Box(Modifier.width(3.dp).padding(end = 0.dp)) {
-                        Text(text = " ", fontSize = 15.sp)
-                    }
+                    Box(
+                        Modifier
+                            .padding(top = 3.dp)
+                            .width(3.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(accent),
+                    )
                     Text(
                         text = inlineMarkdown(block.text, muted.copy(alpha = 0.25f), accent),
                         color = muted,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                        modifier = Modifier.padding(start = 8.dp),
+                        fontSize = (15f * fontScale).sp,
+                        lineHeight = (22f * fontScale).sp,
+                        modifier = Modifier.padding(start = 10.dp),
                     )
                 }
 
                 is MdBlock.Table -> Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .border(1.dp, muted.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                        .padding(vertical = 5.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, muted.copy(alpha = 0.3f), RoundedCornerShape(12.dp)),
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(8.dp)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(color.copy(alpha = 0.06f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
                         block.header.forEach { h ->
                             Text(text = h, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         }
                     }
                     block.rows.forEach { row ->
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(muted.copy(alpha = 0.2f)))
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
                             row.forEach { c ->
                                 Text(text = c, color = color, fontSize = 13.sp, modifier = Modifier.weight(1f))
                             }

@@ -8,6 +8,16 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,18 +39,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -48,6 +62,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.launch
 import java.io.File
 import androidx.compose.ui.Alignment
@@ -85,6 +101,13 @@ import com.itos.coui.topappbar.TopAppBar
 @Composable
 fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
     val dark = s.resolveDarkTheme(isSystemInDarkTheme())
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        val ctrl = WindowCompat.getInsetsController(window, view)
+        ctrl.isAppearanceLightStatusBars = !dark
+        ctrl.isAppearanceLightNavigationBars = !dark
+    }
     CouiTheme(darkTheme = dark) {
         val cs = CouiTheme.colorScheme
         val ctx = LocalContext.current
@@ -180,28 +203,46 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         TopAppBar(
                             title = { Text(text = "agy", kind = CouiTextKind.TopBar) },
                             navigationIcon = {
-                                Text(
-                                    text = "菜单",
-                                    kind = CouiTextKind.ItemValue,
-                                    color = cs.accent,
-                                    modifier = Modifier.clickable { drawerOpen = true },
-                                )
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .clickable { drawerOpen = true }
+                                        .padding(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = CouiIcons.Outlined.ListFilter,
+                                        contentDescription = "菜单",
+                                        tint = cs.onSurface,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
                             },
                             actions = {
                                 Text(
                                     text = s.model.removePrefix("gemini-4-"),
-                                    kind = CouiTextKind.ItemValue,
+                                    kind = CouiTextKind.GroupFooter,
                                     color = cs.onSurfaceVariant,
-                                    modifier = Modifier.clickable { modelPicker = true },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(cs.card)
+                                        .clickable { modelPicker = true }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
                                 )
-                                Spacer(Modifier.width(14.dp))
-                                Text(
-                                    text = "设置",
-                                    kind = CouiTextKind.ItemValue,
-                                    color = cs.accent,
-                                    modifier = Modifier.clickable { onOpenSettings() },
-                                )
-                                Spacer(Modifier.width(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onOpenSettings() }
+                                        .padding(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = CouiIcons.Outlined.Setting,
+                                        contentDescription = "设置",
+                                        tint = cs.onSurface,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
                             },
                         )
                         Row(
@@ -211,61 +252,52 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             Text(
                                 text = s.work.label,
                                 kind = CouiTextKind.GroupFooter,
-                                color = cs.onSurfaceVariant,
-                                modifier = Modifier.clickable { s.nextWorkspace() },
+                                color = cs.accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(cs.accent.copy(alpha = 0.12f))
+                                    .clickable { s.nextWorkspace() }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
                             )
-                            Text(text = "  ·  ", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (s.autoApprove) "自动批准" else "逐个审批",
+                                text = if (s.autoApprove) "自动" else "审批",
                                 kind = CouiTextKind.GroupFooter,
                                 color = if (s.autoApprove) cs.onSurfaceVariant else cs.accent,
                                 modifier = Modifier.clickable { s.autoApprove = !s.autoApprove },
                             )
                             if (s.quota.isNotEmpty()) {
-                                Text(text = "  ·  ", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                                Text(text = " · ", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
                                 Text(text = s.quota, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
                             }
-                            Text(text = "  ·  ", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-                            Text(text = s.acpState, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                            Spacer(Modifier.weight(1f))
+                            val limit = s.contextLimit.coerceAtLeast(1)
+                            val pct = ((s.contextUsed.toFloat() / limit.toFloat()).coerceIn(0f, 1f) * 100).toInt()
+                            val warn = pct >= 75
+                            Text(
+                                text = if (warn && !s.running) "${pct}% · 压缩" else "${pct}%",
+                                kind = CouiTextKind.GroupFooter,
+                                color = if (warn) Color(0xFFE53935) else cs.onSurfaceVariant,
+                                modifier = if (warn && !s.running) Modifier.clickable { s.compactCurrent() } else Modifier,
+                            )
                         }
                         run {
                             val limit = s.contextLimit.coerceAtLeast(1)
                             val ratio = (s.contextUsed.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
-                            val warn = ratio >= 0.75f
-                            val barColor = if (warn) Color(0xFFE53935) else cs.accent
-                            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "上下文 ${s.contextUsed / 1000}k / ${limit / 1000}k (${(ratio * 100).toInt()}%)",
-                                        kind = CouiTextKind.GroupFooter,
-                                        color = if (warn) barColor else cs.onSurfaceVariant,
+                            val barColor = if (ratio >= 0.75f) Color(0xFFE53935) else cs.accent
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp)
+                                    .background(cs.outlineVariant.copy(alpha = 0.35f)),
+                            ) {
+                                if (ratio > 0f) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(ratio.coerceAtLeast(0.02f))
+                                            .height(2.dp)
+                                            .background(barColor),
                                     )
-                                    Spacer(Modifier.weight(1f))
-                                    if (warn && !s.running) {
-                                        Text(
-                                            text = "快满了 · 点此压缩",
-                                            kind = CouiTextKind.GroupFooter,
-                                            color = barColor,
-                                            modifier = Modifier.clickable { s.compactCurrent() },
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(cs.outlineVariant.copy(alpha = 0.5f)),
-                                ) {
-                                    if (ratio > 0f) {
-                                        Box(
-                                            Modifier
-                                                .fillMaxWidth(ratio.coerceAtLeast(0.02f))
-                                                .height(3.dp)
-                                                .background(barColor),
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -288,7 +320,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 }
                             }
                         }
-                        if (!s.running) {
+                        if (!s.running && input.text.isEmpty()) {
                             QuickCommandBar(s) { cmd ->
                                 if (cmd == "/compact") {
                                     s.compactCurrent()
@@ -346,16 +378,11 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 },
             ) { padding ->
                 if (s.turns.isEmpty()) {
-                    Box(Modifier.fillMaxSize().padding(padding).padding(horizontal = 24.dp, vertical = 28.dp)) {
-                        Text(
-                            text = if (!s.runtimeReady)
-                                "运行时缺失，去右上角「设置」里点「重新初始化运行时」。"
-                            else
-                                "当前工作区：${s.work.label}（${s.work.host}）\n通道：${s.acpState} · 权限：${if (s.autoApprove) "自动批准" else "逐个审批"}\n说点什么，它会跑命令、改文件，过程显示在这里。",
-                            kind = CouiTextKind.ItemSummary,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
+                    WelcomeEmptyState(
+                        s = s,
+                        modifier = Modifier.fillMaxSize().padding(padding),
+                        onPickPrompt = { p -> s.send(p, emptyList()) },
+                    )
                 } else {
                     Box(Modifier.fillMaxSize().padding(padding)) {
                         LazyColumn(
@@ -430,7 +457,11 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 )
             }
 
-            if (drawerOpen) {
+            AnimatedVisibility(
+                visible = drawerOpen,
+                enter = fadeIn() + slideInHorizontally { -it / 2 },
+                exit = fadeOut() + slideOutHorizontally { -it / 2 },
+            ) {
                 DrawerContent(
                     s = s,
                     onPick = { s.select(it.id); drawerOpen = false },
@@ -678,6 +709,49 @@ private fun QuickCommandBar(s: AgySession, onRun: (String) -> Unit) {
 }
 
 @Composable
+private fun WelcomeEmptyState(s: AgySession, modifier: Modifier, onPickPrompt: (String) -> Unit) {
+    val cs = CouiTheme.colorScheme
+    val starters = listOf(
+        "查今日耗电" to "请查一下本机今天的电量与耗电情况",
+        "总结当前屏幕" to "请用 phone-ctl screen 查看当前手机屏幕并简要总结",
+        "检查工程改动" to "查看当前工作区的 git 状态和最近改动",
+        "帮我定个闹钟" to "帮我定一个 10 分钟后的闹钟，标签为提醒",
+    )
+    Column(
+        modifier.padding(horizontal = 24.dp, vertical = 36.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text = "agy", kind = CouiTextKind.TopBar, color = cs.onSurface)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = if (!s.runtimeReady) "运行时缺失，请去右上角设置里下载运行时"
+            else "${s.work.label} · ${s.acpState} · ${s.model.removePrefix("gemini-4-")}",
+            kind = CouiTextKind.GroupFooter,
+            color = cs.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(24.dp))
+        starters.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { (title, prompt) ->
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(CouiShape(16.dp, 3f))
+                            .background(cs.card)
+                            .clickable { onPickPrompt(prompt) }
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                    ) {
+                        Text(text = title, kind = CouiTextKind.ItemSummary, color = cs.onSurface)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
 private fun TurnRow(
     turn: Turn,
     turnIndex: Int,
@@ -698,6 +772,49 @@ private fun TurnRow(
         turn.failed || turn.running -> cs.accent
         else -> cs.onSurfaceVariant
     }
+    if (turn.role == Role.User) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
+            Column(
+                Modifier
+                    .widthIn(max = 310.dp)
+                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 6.dp, bottomStart = 18.dp, bottomEnd = 18.dp))
+                    .background(cs.accent.copy(alpha = 0.16f))
+                    .combinedClickable(onClick = {}, onLongClick = onCopy)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                if (turn.text.isNotEmpty()) {
+                    Text(text = turn.text, kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                }
+                val allImages = if (turn.imagePaths.isNotEmpty()) turn.imagePaths else listOfNotNull(turn.imagePath)
+                if (allImages.isNotEmpty()) {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        allImages.forEach { path -> Thumb(path) { onImageClick(path) } }
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text = turn.meta, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "编辑重发",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.accent,
+                    modifier = Modifier.clickable { onEdit() },
+                )
+            }
+        }
+        return
+    }
+
     Column(
         Modifier
             .fillMaxWidth()
@@ -900,7 +1017,22 @@ private fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (St
             .clickable { onToggle() }
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
+        val dotAlpha = if (call.running) {
+            rememberInfiniteTransition(label = "toolDot").animateFloat(
+                initialValue = 0.3f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+                label = "alpha",
+            ).value
+        } else 1f
+        val dotColor = when {
+            call.failed -> Color(0xFFE53935)
+            call.running -> cs.accent.copy(alpha = dotAlpha)
+            else -> Color(0xFF4CAF50)
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+            Spacer(Modifier.width(8.dp))
             Text(text = call.name, kind = CouiTextKind.ItemValue, color = cs.onSurface)
             Spacer(Modifier.width(8.dp))
             Text(

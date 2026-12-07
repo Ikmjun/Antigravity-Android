@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,10 +29,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -67,14 +71,28 @@ fun DrawerContent(
                 .fillMaxHeight()
                 .widthIn(max = 340.dp)
                 .fillMaxWidth(0.86f)
+                .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp))
                 .background(cs.background)
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
             Row(
-                Modifier.fillMaxWidth().clickable { onNew() }.padding(horizontal = 20.dp, vertical = 12.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(cs.accent.copy(alpha = 0.12f))
+                    .clickable { onNew() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Icon(
+                    imageVector = CouiIcons.Outlined.Add,
+                    contentDescription = "新对话",
+                    tint = cs.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
                 Text(text = "新对话", kind = CouiTextKind.ItemTitle, color = cs.accent)
             }
 
@@ -110,9 +128,15 @@ fun DrawerContent(
             } else {
                 LazyColumn(Modifier.weight(1f)) {
                     items(shown) { item ->
+                        val active = item.id == s.currentId
                         Row(
-                            Modifier.fillMaxWidth().clickable { onPick(item) }
-                                .padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 3.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (active) cs.accent.copy(alpha = 0.12f) else Color.Transparent)
+                                .clickable { onPick(item) }
+                                .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
