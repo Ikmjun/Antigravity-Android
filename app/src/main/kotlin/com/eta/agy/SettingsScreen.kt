@@ -3,9 +3,18 @@ package com.eta.agy
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -13,14 +22,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -47,11 +61,28 @@ import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
 import com.itos.coui.layout.Scaffold
+import com.itos.coui.scroll.rememberCouiOverscrollEffect
+import com.itos.coui.segmentbutton.SegmentedControl
+import com.itos.coui.slider.Slider
 import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
+import com.itos.coui.topappbar.TopAppBarButton
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private enum class SettingsPage(val title: String) {
+    Home("设置"),
+    Appearance("外观与主题"),
+    Workspace("工作区与账号"),
+    Extensions("扩展与任务"),
+    Memory("长期记忆库"),
+    Personas("角色与提示词预设"),
+    Permissions("权限与安全"),
+    Runtime("运行环境与备份"),
+}
 
 @Composable
 fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
@@ -66,9 +97,20 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
     CouiTheme(darkTheme = dark) {
         val cs = CouiTheme.colorScheme
         val ctx = LocalContext.current
+        var page by remember { mutableStateOf(SettingsPage.Home) }
         var newAccount by remember { mutableStateOf(false) }
         var newMcp by remember { mutableStateOf(false) }
         var newWorkspace by remember { mutableStateOf(false) }
+        var editProxy by remember { mutableStateOf(false) }
+        var editOrchestrator by remember { mutableStateOf(false) }
+        var newMemory by remember { mutableStateOf(false) }
+        var newPersona by remember { mutableStateOf(false) }
+        var newCron by remember { mutableStateOf(false) }
+        var logPreview by remember { mutableStateOf<String?>(null) }
+
+        BackHandler(enabled = page != SettingsPage.Home) {
+            page = SettingsPage.Home
+        }
 
         LaunchedEffect(Unit) {
             s.refreshRuntime()
@@ -79,309 +121,983 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
             uri?.let { s.importSessions(it) }
         }
 
+        val navigateBack: () -> Unit = {
+            if (page == SettingsPage.Home) onClose() else page = SettingsPage.Home
+        }
+
+        val openLogs: () -> Unit = {
+            logPreview = "正在读取日志…"
+            s.loadRecentLogs { logPreview = it.ifBlank { "暂无日志" } }
+        }
+
+        val themeLabel = when (s.themeMode) {
+            1 -> "深色"
+            2 -> "浅色"
+            else -> "跟随系统"
+        }
+
+        val cleanVer = s.version
+            .lines()
+            .map { it.trim() }
+            .lastOrNull { it.isNotEmpty() && !it.startsWith("ERROR:") && !it.contains("logging before") }
+            ?.take(28)
+            ?: "读取中…"
+
+        val healthOkCount = listOf(
+            s.a11yReady,
+            AndroidSettings.canDrawOverlays(ctx),
+            s.suReady,
+            s.bridgePort > 0,
+            s.runtimeReady,
+        ).count { it }
+
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(text = "设置", kind = CouiTextKind.TopBar) },
+                    title = { Text(text = page.title, kind = CouiTextKind.TopBar) },
                     navigationIcon = {
-                        Text(
-                            text = "返回",
-                            kind = CouiTextKind.ItemValue,
-                            color = cs.accent,
-                            modifier = Modifier.clickable { onClose() },
-                        )
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            TopAppBarButton(text = true, onClick = navigateBack) {
+                                Text(text = "返回", kind = CouiTextKind.GroupFooter, color = cs.onSurface)
+                            }
+                        } else {
+                            Text(
+                                text = "返回",
+                                kind = CouiTextKind.ItemValue,
+                                color = cs.accent,
+                                modifier = Modifier.clickable { navigateBack() },
+                            )
+                        }
                     },
                 )
             },
         ) { pad ->
-            LazyColumn(
-                modifier = Modifier.padding(pad),
-                contentPadding = PaddingValues(bottom = 28.dp),
-            ) {
-                item {
-                    Group(title = "控机与权限") {
-                        SettingItem(
-                            title = "无障碍控机",
-                            value = if (s.a11yReady) "已开启" else "未开启（去授权）",
-                            valueColor = if (s.a11yReady) cs.onSurfaceVariant else cs.accent,
-                            onClick = {
-                                runCatching {
-                                    ctx.startActivity(
-                                        Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            AnimatedContent(
+                targetState = page,
+                transitionSpec = {
+                    val enteringSubPage = targetState != SettingsPage.Home
+                    if (enteringSubPage) {
+                        (slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(220))) togetherWith
+                            (slideOutHorizontally(tween(180)) { -it / 6 } + fadeOut(tween(180)))
+                    } else {
+                        (slideInHorizontally(tween(220)) { -it / 4 } + fadeIn(tween(220))) togetherWith
+                            (slideOutHorizontally(tween(180)) { it / 6 } + fadeOut(tween(180)))
+                    }
+                },
+                label = "settings_page",
+            ) { currentPage ->
+                when (currentPage) {
+                    SettingsPage.Home -> SettingsLazyList(pad) {
+                        item {
+                            Group(title = "对话与记忆") {
+                                SettingItem(
+                                    title = "当前模型",
+                                    value = "${s.model} ›",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { page = SettingsPage.Runtime },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "角色预设",
+                                    value = "${s.currentPersona().name} ›",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { page = SettingsPage.Personas },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "长期记忆库",
+                                    value = "${s.memories.size} 条 ›",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { page = SettingsPage.Memory },
+                                )
+                                Divider()
+                                Item(
+                                    title = { Text(text = "自动批准工具", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                    summary = {
+                                        Text(
+                                            text = if (s.autoApprove) "工具直接执行（仍受金融安全红线拦截）" else "每次工具调用前弹窗审批",
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    },
+                                    trailing = {
+                                        Switch(
+                                            checked = s.autoApprove,
+                                            onCheckedChange = { s.autoApprove = it },
+                                        )
+                                    },
+                                    onClick = { s.autoApprove = !s.autoApprove },
+                                )
+                            }
+                        }
+
+                        item {
+                            Group(title = "扩展与任务") {
+                                SettingItem(
+                                    title = "Skills",
+                                    value = "${s.skillList.size} 个 ›",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = {
+                                        s.refreshExtras()
+                                        page = SettingsPage.Extensions
+                                    },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "MCP 服务",
+                                    value = "${s.mcpServers.size} 个 ›",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = {
+                                        s.refreshExtras()
+                                        page = SettingsPage.Extensions
+                                    },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "定时任务",
+                                    value = "${s.cronTasks.size} 个 ›",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { page = SettingsPage.Extensions },
+                                )
+                            }
+                        }
+
+                        item {
+                            Group(title = "控机与虚拟屏") {
+                                Item(
+                                    title = { Text(text = "后台虚拟屏控机", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                    summary = {
+                                        Text(
+                                            text = if (s.virtualDisplayMode && s.virtualDisplayId > 0)
+                                                "已启用 · 离屏 display #${s.virtualDisplayId}，不抢占主屏"
+                                            else "在离屏 VirtualDisplay 中操作 App，不干扰前台",
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    },
+                                    trailing = {
+                                        Switch(
+                                            checked = s.virtualDisplayMode,
+                                            onCheckedChange = { s.toggleVirtualDisplayMode() },
+                                        )
+                                    },
+                                    onClick = { s.toggleVirtualDisplayMode() },
+                                )
+                                Divider()
+                                Item(
+                                    title = { Text(text = "宽屏自动分屏", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                    summary = { Text(text = "折叠屏内屏打开应用时自动分屏到右侧", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                                    trailing = {
+                                        Switch(
+                                            checked = s.splitMode,
+                                            onCheckedChange = { s.toggleSplitMode() },
+                                        )
+                                    },
+                                    onClick = { s.toggleSplitMode() },
+                                )
+                                Divider()
+                                Item(
+                                    title = { Text(text = "操作录制（flow 脚本）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                    summary = {
+                                        Text(
+                                            text = if (s.recordingFlow) "正在录制点击步骤，切回关闭即保存" else "手动点一遍流程，自动生成可复用控机脚本",
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    },
+                                    trailing = {
+                                        Switch(
+                                            checked = s.recordingFlow,
+                                            onCheckedChange = { s.toggleRecording() },
+                                        )
+                                    },
+                                    onClick = { s.toggleRecording() },
+                                )
+                                s.savedFlows.forEachIndexed { idx, (title, _) ->
+                                    Divider()
+                                    SettingItem(
+                                        title = "脚本 · $title",
+                                        value = "删除",
+                                        valueColor = cs.accent,
+                                        onClick = { s.deleteSavedFlow(idx) },
                                     )
                                 }
-                            },
-                        )
-                        Divider()
-                        SettingItem(
-                            title = "悬浮窗权限",
-                            value = if (AndroidSettings.canDrawOverlays(ctx)) "已开启" else "未开启（去授权）",
-                            valueColor = if (AndroidSettings.canDrawOverlays(ctx)) cs.onSurfaceVariant else cs.accent,
-                            onClick = {
-                                runCatching {
-                                    ctx.startActivity(
-                                        Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                Divider()
+                                SettingItem(
+                                    title = "控机 Bridge",
+                                    value = if (s.bridgePort > 0) "127.0.0.1:${s.bridgePort}" else "启动中…",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { s.refreshRuntime() },
+                                )
+                            }
+                        }
+
+                        item {
+                            Group(title = "通用") {
+                                SettingItem(
+                                    title = "外观与主题",
+                                    value = "$themeLabel ›",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { page = SettingsPage.Appearance },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "工作区与账号",
+                                    value = "${s.work.label} ›",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { page = SettingsPage.Workspace },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "网络代理",
+                                    value = if (s.proxyUrl.isBlank()) "未配置 ›" else "已配置 ›",
+                                    valueColor = if (s.proxyUrl.isBlank()) cs.onSurfaceVariant else cs.accent,
+                                    onClick = { editProxy = true },
+                                )
+                            }
+                        }
+
+                        item {
+                            Group(title = "权限与安全") {
+                                SettingItem(
+                                    title = "权限健康与安全策略",
+                                    value = "$healthOkCount/5 就绪 ›",
+                                    valueColor = if (healthOkCount == 5) cs.onSurfaceVariant else cs.accent,
+                                    onClick = { page = SettingsPage.Permissions },
+                                )
+                            }
+                        }
+
+                        item {
+                            Group(title = "运行环境与关于") {
+                                val envSummary = buildString {
+                                    append(cleanVer)
+                                    if (s.quota.isNotEmpty()) {
+                                        append(" · ")
+                                        append(s.quota)
+                                    }
+                                    append(" ›")
+                                }
+                                SettingItem(
+                                    title = "运行环境与备份更新",
+                                    value = envSummary,
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { page = SettingsPage.Runtime },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "诊断与崩溃日志",
+                                    value = "查看 ›",
+                                    valueColor = cs.accent,
+                                    onClick = openLogs,
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsPage.Appearance -> SettingsLazyList(pad) {
+                        item {
+                            Group(title = "外观与主题") {
+                                if (Build.VERSION.SDK_INT >= 34) {
+                                    val themeLabels = listOf("跟随系统", "浅色", "深色")
+                                    val themeSelectedIndex = when (s.themeMode) {
+                                        2 -> 1
+                                        1 -> 2
+                                        else -> 0
+                                    }
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    ) {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "主题外观",
+                                                kind = CouiTextKind.ItemTitle,
+                                                color = cs.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                text = themeLabel,
+                                                kind = CouiTextKind.ItemValue,
+                                                color = cs.onSurfaceVariant,
+                                            )
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        SegmentedControl(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            labels = themeLabels,
+                                            selectedIndex = themeSelectedIndex,
+                                            onSelected = { idx ->
+                                                val targetMode = when (idx) {
+                                                    1 -> 2
+                                                    2 -> 1
+                                                    else -> 0
+                                                }
+                                                var guard = 0
+                                                while (s.themeMode != targetMode && guard++ < 3) {
+                                                    s.cycleThemeMode()
+                                                }
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    SettingItem(
+                                        title = "主题外观",
+                                        value = themeLabel,
+                                        valueColor = cs.accent,
+                                        onClick = { s.cycleThemeMode() },
                                     )
                                 }
-                            },
-                        )
-                        Divider()
-                        SettingItem(
-                            title = "控机 Bridge",
-                            value = if (s.bridgePort > 0) "127.0.0.1:${s.bridgePort}" else "启动中…",
-                            valueColor = cs.onSurfaceVariant,
-                            onClick = { s.refreshRuntime() },
-                        )
-                        Divider()
-                        Item(
-                            title = { Text(text = "宽屏自动分屏", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                            summary = { Text(text = "折叠屏内屏打开应用时自动分屏到右侧", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
-                            trailing = {
-                                Switch(
-                                    checked = s.splitMode,
-                                    onCheckedChange = { s.toggleSplitMode() },
+                                Divider()
+                                val fontSteps = listOf(0.9f, 1.0f, 1.15f, 1.3f)
+                                val fontLabels = listOf("小", "标准", "大", "特大")
+                                val fontIdx = fontSteps.indexOfFirst { abs(it - s.fontScale) < 0.05f }
+                                    .let { if (it < 0) 1 else it }
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                ) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "正文字号",
+                                            kind = CouiTextKind.ItemTitle,
+                                            color = cs.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = "${fontLabels[fontIdx]} (${(fontSteps[fontIdx] * 100).roundToInt()}%)",
+                                            kind = CouiTextKind.ItemValue,
+                                            color = cs.accent,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Slider(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        value = fontIdx.toFloat(),
+                                        onValueChange = { raw ->
+                                            val targetIdx = raw.roundToInt().coerceIn(0, fontSteps.lastIndex)
+                                            val targetScale = fontSteps[targetIdx]
+                                            var guard = 0
+                                            while (abs(s.fontScale - targetScale) >= 0.05f && guard++ < fontSteps.size) {
+                                                s.cycleFontScale()
+                                            }
+                                        },
+                                        valueRange = 0f..fontSteps.lastIndex.toFloat(),
+                                        steps = fontSteps.size - 2,
+                                        showTickMarks = true,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsPage.Workspace -> SettingsLazyList(pad) {
+                        item {
+                            Group(title = "工作区") {
+                                SettingItem(
+                                    title = "当前工作区",
+                                    summary = s.work.host,
+                                    value = s.work.label,
+                                    valueColor = cs.accent,
+                                    onClick = { s.nextWorkspace() },
                                 )
-                            },
-                            onClick = { s.toggleSplitMode() },
-                        )
-                        Divider()
-                        Item(
-                            title = { Text(text = "自动批准工具", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                            summary = {
-                                Text(
-                                    text = if (s.autoApprove) "工具直接执行（仍受金融安全红线拦截）" else "每次工具调用前弹窗审批",
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = cs.onSurfaceVariant,
+                                Divider()
+                                SettingItem(
+                                    title = "添加自定义工作区",
+                                    value = "新增",
+                                    valueColor = cs.accent,
+                                    onClick = { newWorkspace = true },
                                 )
-                            },
-                            trailing = {
-                                Switch(
-                                    checked = s.autoApprove,
-                                    onCheckedChange = { s.autoApprove = it },
+                                s.workspaces.drop(4).forEach { w ->
+                                    Divider()
+                                    SettingItem(
+                                        title = "自定义 · ${w.label}",
+                                        summary = w.host,
+                                        value = "删除",
+                                        valueColor = cs.accent,
+                                        onClick = { s.removeWorkspace(w.host) },
+                                    )
+                                }
+                            }
+                        }
+
+                        item {
+                            Group(title = "OAuth 账号管理") {
+                                SettingItem(
+                                    title = "OAuth 登录状态",
+                                    value = if (s.authReady) "已登录（重新授权）" else "未登录（点此登录）",
+                                    valueColor = if (s.authReady) cs.onSurfaceVariant else cs.accent,
+                                    onClick = { s.startOAuthLogin() },
                                 )
-                            },
-                            onClick = { s.autoApprove = !s.autoApprove },
-                        )
-                        Divider()
-                        Item(
-                            title = { Text(text = "操作录制（flow 脚本）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                            summary = {
-                                Text(
-                                    text = if (s.recordingFlow) "正在录制点击步骤，切回关闭即保存" else "手动点一遍流程，自动生成可复用控机脚本",
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = cs.onSurfaceVariant,
+                                s.accounts.forEach { name ->
+                                    Divider()
+                                    SettingItem(
+                                        title = "账号 · $name",
+                                        value = if (name == s.account) "当前" else "切换",
+                                        valueColor = if (name == s.account) cs.accent else cs.onSurfaceVariant,
+                                        onClick = { s.switchAccount(name) },
+                                    )
+                                }
+                                Divider()
+                                SettingItem(
+                                    title = "保存当前凭据为账号",
+                                    value = "另存",
+                                    valueColor = cs.accent,
+                                    onClick = { newAccount = true },
                                 )
-                            },
-                            trailing = {
-                                Switch(
-                                    checked = s.recordingFlow,
-                                    onCheckedChange = { s.toggleRecording() },
+                            }
+                        }
+                    }
+
+                    SettingsPage.Extensions -> SettingsLazyList(pad) {
+                        item {
+                            Group(title = "内置 Skills（${s.skillList.size}）") {
+                                if (s.skillList.isEmpty()) {
+                                    SettingItem(
+                                        title = "暂无已加载 Skills",
+                                        value = "刷新",
+                                        valueColor = cs.accent,
+                                        onClick = { s.refreshExtras() },
+                                    )
+                                } else {
+                                    s.skillList.forEachIndexed { idx, (name, enabled) ->
+                                        if (idx > 0) Divider()
+                                        SettingItem(
+                                            title = "Skill · $name",
+                                            value = if (enabled) "已启用" else "已禁用",
+                                            valueColor = if (enabled) cs.accent else cs.onSurfaceVariant,
+                                            onClick = { s.toggleSkill(name) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Group(title = "MCP 服务") {
+                                SettingItem(
+                                    title = "MCP 服务状态",
+                                    value = s.mcpCount.ifEmpty { "读取中…" },
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { s.refreshExtras() },
                                 )
-                            },
-                            onClick = { s.toggleRecording() },
-                        )
-                        s.savedFlows.forEachIndexed { idx, (title, _) ->
-                            Divider()
-                            SettingItem(
-                                title = "脚本 · $title",
-                                value = "删除",
-                                valueColor = cs.accent,
-                                onClick = { s.deleteSavedFlow(idx) },
+                                s.mcpServers.forEach { mcp ->
+                                    Divider()
+                                    SettingItem(
+                                        title = "MCP · $mcp",
+                                        value = "移除",
+                                        valueColor = cs.accent,
+                                        onClick = { s.mcpRemove(mcp); s.refreshExtras() },
+                                    )
+                                }
+                                Divider()
+                                SettingItem(
+                                    title = "添加 MCP 服务",
+                                    value = "新增",
+                                    valueColor = cs.accent,
+                                    onClick = { newMcp = true },
+                                )
+                            }
+                        }
+
+                        item {
+                            Group(title = "定时任务（${s.cronTasks.size}）") {
+                                SettingItem(
+                                    title = "添加定时任务",
+                                    value = "新增",
+                                    valueColor = cs.accent,
+                                    onClick = { newCron = true },
+                                )
+                                s.cronTasks.forEach { task ->
+                                    Divider()
+                                    SettingItem(
+                                        title = "${task.schedule} · ${task.prompt.take(18)}",
+                                        value = "删除",
+                                        valueColor = Color(0xFFE53935),
+                                        onClick = { s.removeCronTask(task.id) },
+                                    )
+                                }
+                            }
+                        }
+
+                        item {
+                            Group(title = "插件") {
+                                SettingItem(
+                                    title = "已安装插件",
+                                    value = s.pluginCount.ifEmpty { "读取中…" },
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { s.refreshExtras() },
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsPage.Memory -> SettingsLazyList(pad) {
+                        item {
+                            Group(
+                                title = "长期记忆库（${s.memories.size}）",
+                                footer = "长期记忆会在每次对话中自动注入，帮助助手记住你的偏好与常用背景。",
+                            ) {
+                                SettingItem(
+                                    title = "添加长期记忆",
+                                    value = "新增",
+                                    valueColor = cs.accent,
+                                    onClick = { newMemory = true },
+                                )
+                                s.memories.forEach { mem ->
+                                    Divider()
+                                    SettingItem(
+                                        title = mem.content.take(36),
+                                        value = "删除",
+                                        valueColor = Color(0xFFE53935),
+                                        onClick = { s.removeMemory(mem.id) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsPage.Personas -> SettingsLazyList(pad) {
+                        item {
+                            Group(
+                                title = "角色与提示词预设（${s.personas.size}）",
+                                footer = "选中的角色提示词会在新对话首轮自动注入，不影响聊天界面显示。",
+                            ) {
+                                SettingItem(
+                                    title = "新增自定义角色",
+                                    value = "新增",
+                                    valueColor = cs.accent,
+                                    onClick = { newPersona = true },
+                                )
+                                s.personas.forEach { persona ->
+                                    val selected = persona.id == s.activePersonaId
+                                    Divider()
+                                    Item(
+                                        title = {
+                                            Text(
+                                                text = persona.name,
+                                                kind = CouiTextKind.ItemTitle,
+                                                color = if (selected) cs.accent else cs.onSurface,
+                                            )
+                                        },
+                                        summary = {
+                                            Text(
+                                                text = persona.prompt.ifBlank { "不附加额外角色提示词" },
+                                                kind = CouiTextKind.ItemSummary,
+                                                color = cs.onSurfaceVariant,
+                                            )
+                                        },
+                                        trailing = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = if (selected) "当前 ✓" else "选用",
+                                                    kind = CouiTextKind.ItemValue,
+                                                    color = if (selected) cs.accent else cs.onSurfaceVariant,
+                                                )
+                                                if (!persona.builtin) {
+                                                    Spacer(Modifier.width(12.dp))
+                                                    Text(
+                                                        text = "删除",
+                                                        kind = CouiTextKind.ItemValue,
+                                                        color = Color(0xFFE53935),
+                                                        modifier = Modifier.clickable { s.removePersona(persona.id) },
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onClick = { s.selectPersona(persona.id) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsPage.Permissions -> SettingsLazyList(pad) {
+                        item {
+                            PermissionHealthCard(s = s, ctx = ctx)
+                        }
+
+                        item {
+                            Group(title = "系统权限与保活") {
+                                SettingItem(
+                                    title = "无障碍控机",
+                                    value = if (s.a11yReady) "已开启" else "未开启（去授权）",
+                                    valueColor = if (s.a11yReady) cs.onSurfaceVariant else cs.accent,
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "悬浮窗权限",
+                                    value = if (AndroidSettings.canDrawOverlays(ctx)) "已开启" else "未开启（去授权）",
+                                    valueColor = if (AndroidSettings.canDrawOverlays(ctx)) cs.onSurfaceVariant else cs.accent,
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                Intent(
+                                                    AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:" + ctx.packageName),
+                                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "电池优化白名单",
+                                    value = "去设置",
+                                    valueColor = cs.accent,
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                Intent(
+                                                    AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                                    Uri.parse("package:${ctx.packageName}"),
+                                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                        }
+
+                        item {
+                            Group(title = "CLI 安全策略") {
+                                val permModes = listOf("request-review", "always-proceed", "proceed-in-sandbox", "strict")
+                                val permLabels = listOf("审批", "自动", "沙箱", "严格")
+                                val permLabel = when (s.toolPermission) {
+                                    "always-proceed" -> "自动执行"
+                                    "proceed-in-sandbox" -> "沙箱内自动"
+                                    "strict" -> "只读严格"
+                                    else -> "弹窗审批"
+                                }
+                                if (Build.VERSION.SDK_INT >= 34) {
+                                    val permIndex = permModes.indexOf(s.toolPermission).let { if (it < 0) 0 else it }
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    ) {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "工具权限档位",
+                                                kind = CouiTextKind.ItemTitle,
+                                                color = cs.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                text = permLabel,
+                                                kind = CouiTextKind.ItemValue,
+                                                color = cs.onSurfaceVariant,
+                                            )
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        SegmentedControl(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            labels = permLabels,
+                                            selectedIndex = permIndex,
+                                            onSelected = { idx ->
+                                                s.updateCliSettings(toolPermission = permModes[idx])
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    SettingItem(
+                                        title = "工具权限档位",
+                                        value = "$permLabel（点此切换）",
+                                        valueColor = cs.accent,
+                                        onClick = {
+                                            val next = permModes[(permModes.indexOf(s.toolPermission) + 1) % permModes.size]
+                                            s.updateCliSettings(toolPermission = next)
+                                        },
+                                    )
+                                }
+                                Divider()
+                                Item(
+                                    title = { Text(text = "终端沙箱隔离", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                    summary = { Text(text = "限制终端命令在安全沙箱内运行", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                                    trailing = {
+                                        Switch(
+                                            checked = s.enableTerminalSandbox,
+                                            onCheckedChange = { s.updateCliSettings(enableTerminalSandbox = it) },
+                                        )
+                                    },
+                                    onClick = { s.updateCliSettings(enableTerminalSandbox = !s.enableTerminalSandbox) },
+                                )
+                                Divider()
+                                Item(
+                                    title = { Text(text = "允许访问工作区外", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                    summary = { Text(text = "放开当前工作区目录之外的文件读写", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                                    trailing = {
+                                        Switch(
+                                            checked = s.allowNonWorkspaceAccess,
+                                            onCheckedChange = { s.updateCliSettings(allowNonWorkspaceAccess = it) },
+                                        )
+                                    },
+                                    onClick = { s.updateCliSettings(allowNonWorkspaceAccess = !s.allowNonWorkspaceAccess) },
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsPage.Runtime -> SettingsLazyList(pad) {
+                        item {
+                            Group(title = "运行环境") {
+                                SettingItem(
+                                    title = "运行时",
+                                    value = if (s.runtimeReady) "就绪" else "缺失",
+                                    valueColor = if (s.runtimeReady) cs.onSurfaceVariant else cs.accent,
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "Root 授权",
+                                    value = if (s.suReady) "su 可用" else "未找到 su",
+                                    valueColor = if (s.suReady) cs.onSurfaceVariant else cs.accent,
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "ACP 通道",
+                                    value = s.acpState,
+                                    valueColor = if (s.acpState == "已连接") cs.accent else cs.onSurfaceVariant,
+                                )
+                                Divider()
+                                SettingItem("当前模型", s.model, cs.onSurfaceVariant)
+                                Divider()
+                                SettingItem("agy 版本", cleanVer, cs.onSurfaceVariant)
+                                Divider()
+                                SettingItem("额度", s.quota.ifEmpty { "读取中…" }, cs.onSurfaceVariant)
+                            }
+                        }
+
+                        item {
+                            Group(title = "网络与编排") {
+                                SettingItem(
+                                    title = "网络代理 (HTTP/HTTPS)",
+                                    value = s.proxyUrl.ifBlank { "未配置" },
+                                    valueColor = if (s.proxyUrl.isBlank()) cs.onSurfaceVariant else cs.accent,
+                                    onClick = { editProxy = true },
+                                )
+                                Divider()
+                                val orchLabel = if (s.orchestratorPlanner.isBlank() && s.orchestratorExecutor.isBlank()) {
+                                    "单模型默认"
+                                } else {
+                                    "${s.orchestratorPlanner.ifBlank { "-" }} / ${s.orchestratorExecutor.ifBlank { "-" }}"
+                                }
+                                SettingItem(
+                                    title = "双模型编排 (Planner / Executor)",
+                                    value = orchLabel,
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { editOrchestrator = true },
+                                )
+                            }
+                        }
+
+                        item {
+                            Group(title = "会话维护与诊断") {
+                                SettingItem(
+                                    title = "压缩当前会话",
+                                    value = "/compact",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { s.compactCurrent() },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "清理服务端会话",
+                                    value = "清理",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { s.cleanServerSessions() },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "诊断与崩溃日志",
+                                    value = "查看",
+                                    valueColor = cs.accent,
+                                    onClick = openLogs,
+                                )
+                            }
+                        }
+
+                        item {
+                            Group(
+                                title = "备份与更新",
+                                footer = if (s.initLog.isNotEmpty()) s.initLog else "原生 android_arm64 运行时位于 /data/local/tmp/agy/bin/antigravity。",
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Button(
+                                            text = if (s.initializing) "处理中…" else "下载/重装运行时",
+                                            onClick = { s.downloadRuntime() },
+                                            enabled = !s.initializing,
+                                            style = CouiButtonStyle.Primary,
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Button(
+                                            text = if (s.initializing) "处理中…" else "检查更新",
+                                            onClick = { s.updateRuntime() },
+                                            enabled = !s.initializing,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Row {
+                                        Button(text = "导出会话", onClick = { s.exportSessions() })
+                                        Spacer(Modifier.width(10.dp))
+                                        Button(text = "导入会话", onClick = { importLauncher.launch("application/json") })
+                                        Spacer(Modifier.width(10.dp))
+                                        Button(text = "新对话", onClick = { s.newSession(); onClose() })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (editProxy) {
+                val proxyState = rememberTextFieldState(s.proxyUrl)
+                InputDialog(
+                    state = proxyState,
+                    onDismissRequest = { editProxy = false },
+                    title = "设置代理地址",
+                    placeholder = "例如 http://127.0.0.1:7890（留空关闭）",
+                    dismissAction = CouiDialogAction("取消", onClick = { editProxy = false }),
+                    confirmAction = CouiDialogAction(
+                        text = "保存",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            s.updateCliSettings(proxyUrl = proxyState.text.toString().trim())
+                            editProxy = false
+                        },
+                    ),
+                )
+            }
+
+            if (editOrchestrator) {
+                val orchState = rememberTextFieldState(
+                    if (s.orchestratorPlanner.isNotBlank() || s.orchestratorExecutor.isNotBlank())
+                        "${s.orchestratorPlanner},${s.orchestratorExecutor}" else "",
+                )
+                InputDialog(
+                    state = orchState,
+                    onDismissRequest = { editOrchestrator = false },
+                    title = "双模型编排",
+                    placeholder = "格式：规划模型,执行模型（留空恢复单模型）",
+                    dismissAction = CouiDialogAction("取消", onClick = { editOrchestrator = false }),
+                    confirmAction = CouiDialogAction(
+                        text = "保存",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            val parts = orchState.text.toString().split(",").map { it.trim() }
+                            s.updateCliSettings(
+                                orchestratorPlanner = parts.getOrNull(0).orEmpty(),
+                                orchestratorExecutor = parts.getOrNull(1).orEmpty(),
                             )
-                        }
-                    }
-                }
+                            editOrchestrator = false
+                        },
+                    ),
+                )
+            }
 
-                item {
-                    Group(title = "外观") {
-                        val themeLabel = when (s.themeMode) {
-                            1 -> "深色"
-                            2 -> "浅色"
-                            else -> "跟随系统"
-                        }
-                        SettingItem(
-                            title = "主题外观",
-                            value = themeLabel,
-                            valueColor = cs.accent,
-                            onClick = { s.cycleThemeMode() },
-                        )
-                        Divider()
-                        val fontLabel = when {
-                            s.fontScale < 0.95f -> "小"
-                            s.fontScale > 1.2f -> "特大"
-                            s.fontScale > 1.05f -> "大"
-                            else -> "标准"
-                        }
-                        SettingItem(
-                            title = "正文字号",
-                            value = fontLabel,
-                            valueColor = cs.accent,
-                            onClick = { s.cycleFontScale() },
-                        )
-                    }
-                }
+            if (newMemory) {
+                val memState = rememberTextFieldState()
+                InputDialog(
+                    state = memState,
+                    onDismissRequest = { newMemory = false },
+                    title = "新增长期记忆",
+                    placeholder = "输入需要助手长期记住的偏好或背景",
+                    dismissAction = CouiDialogAction("取消", onClick = { newMemory = false }),
+                    confirmAction = CouiDialogAction(
+                        text = "添加",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            val content = memState.text.toString().trim()
+                            if (content.isNotEmpty()) s.addMemory(content)
+                            newMemory = false
+                        },
+                    ),
+                )
+            }
 
-                item {
-                    Group(title = "工作区与账号") {
-                        SettingItem(
-                            title = "当前工作区",
-                            summary = s.work.host,
-                            value = s.work.label,
-                            valueColor = cs.accent,
-                            onClick = { s.nextWorkspace() },
-                        )
-                        Divider()
-                        SettingItem(
-                            title = "添加自定义工作区",
-                            value = "新增",
-                            valueColor = cs.accent,
-                            onClick = { newWorkspace = true },
-                        )
-                        s.workspaces.drop(4).forEach { w ->
-                            Divider()
-                            SettingItem(
-                                title = "自定义 · ${w.label}",
-                                summary = w.host,
-                                value = "删除",
-                                valueColor = cs.accent,
-                                onClick = { s.removeWorkspace(w.host) },
-                            )
-                        }
-                        Divider()
-                        SettingItem(
-                            title = "OAuth 登录状态",
-                            value = if (s.authReady) "已登录（重新授权）" else "未登录（点此登录）",
-                            valueColor = if (s.authReady) cs.onSurfaceVariant else cs.accent,
-                            onClick = { s.startOAuthLogin() },
-                        )
-                        s.accounts.forEach { name ->
-                            Divider()
-                            SettingItem(
-                                title = "账号 · $name",
-                                value = if (name == s.account) "当前" else "切换",
-                                valueColor = if (name == s.account) cs.accent else cs.onSurfaceVariant,
-                                onClick = { s.switchAccount(name) },
-                            )
-                        }
-                        Divider()
-                        SettingItem(
-                            title = "保存当前凭据为账号",
-                            value = "另存",
-                            valueColor = cs.accent,
-                            onClick = { newAccount = true },
-                        )
-                    }
-                }
+            if (newCron) {
+                val cronState = rememberTextFieldState("0 9 * * * | 总结今日待办")
+                InputDialog(
+                    state = cronState,
+                    onDismissRequest = { newCron = false },
+                    title = "新增定时任务",
+                    placeholder = "格式：Cron表达式 | 任务指令",
+                    dismissAction = CouiDialogAction("取消", onClick = { newCron = false }),
+                    confirmAction = CouiDialogAction(
+                        text = "添加",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            val raw = cronState.text.toString().trim()
+                            val idx = raw.indexOf("|")
+                            if (idx > 0) {
+                                val sched = raw.substring(0, idx).trim()
+                                val prompt = raw.substring(idx + 1).trim()
+                                if (sched.isNotEmpty() && prompt.isNotEmpty()) s.addCronTask(sched, prompt)
+                            }
+                            newCron = false
+                        },
+                    ),
+                )
+            }
 
-                item {
-                    Group(title = "运行环境") {
-                        SettingItem(
-                            title = "运行时",
-                            value = if (s.runtimeReady) "就绪" else "缺失",
-                            valueColor = if (s.runtimeReady) cs.onSurfaceVariant else cs.accent,
-                        )
-                        Divider()
-                        SettingItem(
-                            title = "Root 授权",
-                            value = if (s.suReady) "su 可用" else "未找到 su",
-                            valueColor = if (s.suReady) cs.onSurfaceVariant else cs.accent,
-                        )
-                        Divider()
-                        SettingItem(
-                            title = "ACP 通道",
-                            value = s.acpState,
-                            valueColor = if (s.acpState == "已连接") cs.accent else cs.onSurfaceVariant,
-                        )
-                        Divider()
-                        SettingItem("当前模型", s.model, cs.onSurfaceVariant)
-                        Divider()
-                        SettingItem("agy 版本", s.version.ifEmpty { "读取中…" }, cs.onSurfaceVariant)
-                        Divider()
-                        SettingItem("额度", s.quota.ifEmpty { "读取中…" }, cs.onSurfaceVariant)
-                    }
-                }
-
-                item {
-                    Group(title = "扩展与会话维护") {
-                        SettingItem(
-                            title = "MCP 服务",
-                            value = s.mcpCount.ifEmpty { "读取中…" },
-                            valueColor = cs.onSurfaceVariant,
-                            onClick = { s.refreshExtras() },
-                        )
-                        s.mcpServers.forEach { mcp ->
-                            Divider()
-                            SettingItem(
-                                title = "MCP · $mcp",
-                                value = "移除",
-                                valueColor = cs.accent,
-                                onClick = { s.mcpRemove(mcp); s.refreshExtras() },
-                            )
-                        }
-                        Divider()
-                        SettingItem(
-                            title = "添加 MCP 服务",
-                            value = "新增",
-                            valueColor = cs.accent,
-                            onClick = { newMcp = true },
-                        )
-                        Divider()
-                        SettingItem(
-                            title = "插件",
-                            value = s.pluginCount.ifEmpty { "读取中…" },
-                            valueColor = cs.onSurfaceVariant,
-                            onClick = { s.refreshExtras() },
-                        )
-                        Divider()
-                        SettingItem(
-                            title = "压缩当前会话",
-                            value = "/compact",
-                            valueColor = cs.onSurfaceVariant,
-                            onClick = { s.compactCurrent() },
-                        )
-                        Divider()
-                        SettingItem(
-                            title = "清理服务端会话",
-                            value = "清理",
-                            valueColor = cs.onSurfaceVariant,
-                            onClick = { s.cleanServerSessions() },
-                        )
-                    }
-                }
-
-                item {
-                    Group(
-                        title = "备份与更新",
-                        footer = if (s.initLog.isNotEmpty()) s.initLog else "原生 android_arm64 运行时位于 /data/local/tmp/agy/bin/antigravity。",
+            logPreview?.let { text ->
+                Dialog(
+                    onDismissRequest = { logPreview = null },
+                    title = "诊断日志（最近 80 行）",
+                    confirmAction = CouiDialogAction("关闭", style = CouiButtonStyle.Primary, onClick = { logPreview = null }),
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
                     ) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Button(
-                                    text = if (s.initializing) "处理中…" else "下载/重装运行时",
-                                    onClick = { s.downloadRuntime() },
-                                    enabled = !s.initializing,
-                                    style = CouiButtonStyle.Primary,
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Button(
-                                    text = if (s.initializing) "处理中…" else "检查更新",
-                                    onClick = { s.updateRuntime() },
-                                    enabled = !s.initializing,
-                                )
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Row {
-                                Button(text = "导出会话", onClick = { s.exportSessions() })
-                                Spacer(Modifier.width(10.dp))
-                                Button(text = "导入会话", onClick = { importLauncher.launch("application/json") })
-                                Spacer(Modifier.width(10.dp))
-                                Button(text = "新对话", onClick = { s.newSession(); onClose() })
-                            }
-                        }
+                        androidx.compose.material3.Text(
+                            text = text.take(6000),
+                            color = cs.onSurface,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        )
                     }
                 }
+            }
+
+            if (newPersona) {
+                val personaState = rememberTextFieldState()
+                InputDialog(
+                    state = personaState,
+                    onDismissRequest = { newPersona = false },
+                    title = "新增自定义角色",
+                    placeholder = "角色名 | 提示词",
+                    dismissAction = CouiDialogAction("取消", onClick = { newPersona = false }),
+                    confirmAction = CouiDialogAction(
+                        text = "添加",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            val raw = personaState.text.toString().trim()
+                            val sepIdx = raw.indexOf('|').let { if (it >= 0) it else raw.indexOf('｜') }
+                            if (sepIdx > 0) {
+                                val name = raw.substring(0, sepIdx).trim()
+                                val prompt = raw.substring(sepIdx + 1).trim()
+                                if (name.isNotEmpty() && prompt.isNotEmpty()) {
+                                    s.addPersona(name, prompt)
+                                }
+                            }
+                            newPersona = false
+                        },
+                    ),
+                )
             }
 
             if (newAccount) {
@@ -416,6 +1132,84 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                     onCancel = { newWorkspace = false },
                     onConfirm = { label, host -> s.addWorkspace(label, host); newWorkspace = false },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsLazyList(
+    pad: PaddingValues,
+    content: LazyListScope.() -> Unit,
+) {
+    val overscroll = rememberCouiOverscrollEffect()
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        overscrollEffect = overscroll,
+        contentPadding = PaddingValues(
+            top = pad.calculateTopPadding() + 4.dp,
+            bottom = pad.calculateBottomPadding() + 28.dp,
+        ),
+        content = content,
+    )
+}
+
+@Composable
+private fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
+    val cs = CouiTheme.colorScheme
+    val overlayOk = AndroidSettings.canDrawOverlays(ctx)
+    val checks = listOf(
+        Triple("无障碍", s.a11yReady) {
+            runCatching {
+                ctx.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        },
+        Triple("悬浮窗", overlayOk) {
+            runCatching {
+                ctx.startActivity(
+                    Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        },
+        Triple("Root", s.suReady) { s.refreshRuntime() },
+        Triple("Bridge", s.bridgePort > 0) { s.refreshRuntime() },
+        Triple("运行时", s.runtimeReady) { s.refreshRuntime() },
+    )
+    val okCount = checks.count { it.second }
+    val allOk = okCount == checks.size
+    Group(title = "健康体检") {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (allOk) "全部能力已就绪" else "有 ${checks.size - okCount} 项待授权/未就绪",
+                    kind = CouiTextKind.ItemTitle,
+                    color = if (allOk) Color(0xFF4CAF50) else Color(0xFFE53935),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "$okCount/${checks.size}",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth()) {
+                checks.forEachIndexed { idx, (label, ok, action) ->
+                    if (idx > 0) Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (ok) "✓ $label" else "! $label",
+                        kind = CouiTextKind.GroupFooter,
+                        color = if (ok) Color(0xFF4CAF50) else Color(0xFFE53935),
+                        modifier = Modifier
+                            .background(
+                                if (ok) Color(0xFF4CAF50).copy(alpha = 0.12f) else Color(0xFFE53935).copy(alpha = 0.12f),
+                                RoundedCornerShape(10.dp),
+                            )
+                            .clickable { action() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
     }

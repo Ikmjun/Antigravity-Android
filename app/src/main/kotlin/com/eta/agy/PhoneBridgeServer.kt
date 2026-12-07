@@ -160,6 +160,24 @@ class PhoneBridgeServer(
                     val vhOut = parseViewHierarchyFile(File(vhPath), pkg)
                     if (vhOut.isNotEmpty()) return 200 to vhOut
                 }
+                val srcPath = query["src"].orEmpty()
+                if (srcPath.isNotEmpty()) {
+                    val ocrNodes = OcrFallback.recognizeNodes(srcPath, pkg)
+                    if (ocrNodes.isNotEmpty()) {
+                        val combinedText = ocrNodes.joinToString(" ") { it.text }
+                        if (SecurityGuard.isBlockedScreenText(combinedText)) {
+                            return 200 to "[SECURITY_BLOCKED]"
+                        }
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(srcPath, opts)
+                        val dm = context.resources.displayMetrics
+                        val rw = if (opts.outWidth > 0) opts.outWidth else dm.widthPixels
+                        val rh = if (opts.outHeight > 0) opts.outHeight else dm.heightPixels
+                        val rootRect = Rect(0, 0, rw, rh)
+                        UiSnapshotHolder.update("ocr", pkg, rootRect, ocrNodes)
+                        return 200 to AgyAccessibilityService.formatNodes("ocr", pkg, rootRect, ocrNodes)
+                    }
+                }
                 200 to ""
             }
 
@@ -263,6 +281,27 @@ class PhoneBridgeServer(
                 val msg = body.trim().ifEmpty { "确认执行此敏感操作？" }
                 val ok = overlay.confirm(msg)
                 200 to if (ok) "APPROVED" else "DENIED"
+            }
+
+            "/vdisplay/status" -> {
+                val id = VirtualDisplayManager.currentDisplayId()
+                200 to if (id >= 0) "ON $id" else "OFF"
+            }
+
+            "/vdisplay/start" -> {
+                val id = VirtualDisplayManager.ensureStarted(context)
+                200 to if (id >= 0) "OK $id" else "ERR"
+            }
+
+            "/vdisplay/stop" -> {
+                VirtualDisplayManager.stop()
+                200 to "OK"
+            }
+
+            "/vdisplay/capture" -> {
+                val out = query["out"].orEmpty()
+                val ok = out.isNotEmpty() && VirtualDisplayManager.captureToFile(out)
+                200 to if (ok) "OK" else "ERR"
             }
 
             else -> 404 to "NOT_FOUND"

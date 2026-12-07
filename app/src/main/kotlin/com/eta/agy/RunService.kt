@@ -1,5 +1,7 @@
 package com.eta.agy
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,11 +9,13 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -33,22 +37,56 @@ class RunService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private var overlay: View? = null
+    private var statusDotView: View? = null
+    private var dotPulseAnimator: ObjectAnimator? = null
     private var statusView: TextView? = null
+    private var stopBtnView: TextView? = null
+    private var allowBtnView: TextView? = null
+    private var denyBtnView: TextView? = null
     private var wm: WindowManager? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private val main = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         ensureChannels(this)
-        startForeground(RUN_NOTIFICATION_ID, buildRunning(this))
+        acquireWakeLock()
+        val notification = buildRunning(this)
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                RUN_NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(RUN_NOTIFICATION_ID, notification)
+        }
         showOverlay()
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
         hideOverlay()
+        releaseWakeLock()
         super.onDestroy()
+    }
+
+    private fun acquireWakeLock() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "agy:run_service")
+            wl.setReferenceCounted(false)
+            wl.acquire(WAKE_LOCK_TIMEOUT_MS)
+            wakeLock = wl
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        }
+        wakeLock = null
     }
 
     private fun showOverlay() {
@@ -62,13 +100,28 @@ class RunService : Service() {
             val pill = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(8), dp(10), dp(8))
+                setPadding(dp(12), dp(8), dp(10), dp(8))
                 visibility = if (overlayHidden) View.INVISIBLE else View.VISIBLE
                 background = GradientDrawable().apply {
-                    setColor(0xEB141619.toInt())
-                    cornerRadius = dp(22).toFloat()
-                    setStroke(dp(1), 0x88C8A24B.toInt())
+                    setColor(0xEB18191C.toInt())
+                    cornerRadius = dp(24).toFloat()
+                    setStroke(dp(1), 0x33FFFFFF.toInt())
                 }
+            }
+            val statusDot = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xFFC8A24B.toInt())
+                }
+            }
+            val dotLp = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                marginEnd = dp(8)
+            }
+            val pulse = ObjectAnimator.ofFloat(statusDot, View.ALPHA, 1f, 0.35f).apply {
+                duration = 900L
+                repeatMode = ValueAnimator.REVERSE
+                repeatCount = ValueAnimator.INFINITE
+                start()
             }
             val tv = TextView(this).apply {
                 text = currentStatus
@@ -87,11 +140,41 @@ class RunService : Service() {
                     cornerRadius = dp(12).toFloat()
                 }
                 setOnClickListener {
+                    AgentHaptics.warn(this@RunService)
                     (application as? AgyApp)?.session?.stop()
                 }
             }
+            val allowBtn = TextView(this).apply {
+                text = "允许"
+                textSize = 12f
+                setTextColor(0xFF101215.toInt())
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = GradientDrawable().apply {
+                    setColor(0xFF66BB6A.toInt())
+                    cornerRadius = dp(12).toFloat()
+                }
+                visibility = View.GONE
+            }
+            val denyBtn = TextView(this).apply {
+                text = "拒绝"
+                textSize = 12f
+                setTextColor(0xFFF1EFEA.toInt())
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = GradientDrawable().apply {
+                    setColor(0xFFE53935.toInt())
+                    cornerRadius = dp(12).toFloat()
+                }
+                visibility = View.GONE
+            }
+            val denyLp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(6) }
+            pill.addView(statusDot, dotLp)
             pill.addView(tv)
             pill.addView(stopBtn)
+            pill.addView(allowBtn)
+            pill.addView(denyBtn, denyLp)
 
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -145,15 +228,65 @@ class RunService : Service() {
 
             manager.addView(pill, lp)
             overlay = pill
+            statusDotView = statusDot
+            dotPulseAnimator = pulse
             statusView = tv
+            stopBtnView = stopBtn
+            allowBtnView = allowBtn
+            denyBtnView = denyBtn
             wm = manager
+            applyPendingPerm(currentPendingPerm)
+        }
+    }
+
+    private fun applyPendingPerm(perm: PermRequest?) {
+        (statusDotView?.background as? GradientDrawable)?.setColor(
+            if (perm != null) 0xFFFFB300.toInt() else 0xFFC8A24B.toInt(),
+        )
+        if (perm != null) {
+            val label = perm.tool.ifEmpty { perm.title }.take(14)
+            statusView?.text = "审批: $label"
+            stopBtnView?.visibility = View.GONE
+            val allowId = perm.options.firstOrNull { it.first.contains("allow", ignoreCase = true) }?.first
+                ?: perm.options.firstOrNull()?.first
+                ?: "allow"
+            val denyId = perm.options.firstOrNull {
+                it.first.contains("reject", ignoreCase = true) ||
+                    it.first.contains("deny", ignoreCase = true) ||
+                    it.first.contains("cancel", ignoreCase = true)
+            }?.first ?: perm.options.lastOrNull()?.first ?: "reject"
+            allowBtnView?.apply {
+                visibility = View.VISIBLE
+                setOnClickListener {
+                    AgentHaptics.confirm(this@RunService)
+                    (application as? AgyApp)?.session?.approvePerm(allowId)
+                }
+            }
+            denyBtnView?.apply {
+                visibility = View.VISIBLE
+                setOnClickListener {
+                    AgentHaptics.warn(this@RunService)
+                    (application as? AgyApp)?.session?.approvePerm(denyId)
+                }
+            }
+        } else {
+            statusView?.text = currentStatus
+            stopBtnView?.visibility = View.VISIBLE
+            allowBtnView?.visibility = View.GONE
+            denyBtnView?.visibility = View.GONE
         }
     }
 
     private fun hideOverlay() {
+        runCatching { dotPulseAnimator?.cancel() }
+        dotPulseAnimator = null
+        statusDotView = null
         runCatching { overlay?.let { wm?.removeView(it) } }
         overlay = null
         statusView = null
+        stopBtnView = null
+        allowBtnView = null
+        denyBtnView = null
         wm = null
     }
 
@@ -162,6 +295,7 @@ class RunService : Service() {
     companion object {
         const val RUN_NOTIFICATION_ID = 1001
         const val DONE_NOTIFICATION_ID = 1002
+        private const val WAKE_LOCK_TIMEOUT_MS = 30 * 60 * 1000L
         private const val CHANNEL_RUN = "agy_run"
         private const val CHANNEL_DONE = "agy_done"
 
@@ -173,6 +307,9 @@ class RunService : Service() {
 
         @Volatile
         private var currentStatus = "agy · 运行中"
+
+        @Volatile
+        private var currentPendingPerm: PermRequest? = null
 
         fun setOverlayHidden(hidden: Boolean) {
             overlayHidden = hidden
@@ -186,7 +323,17 @@ class RunService : Service() {
             currentStatus = text.take(24)
             val svc = instance ?: return
             svc.main.post {
-                svc.statusView?.text = currentStatus
+                if (currentPendingPerm == null) {
+                    svc.statusView?.text = currentStatus
+                }
+            }
+        }
+
+        fun updatePendingPerm(perm: PermRequest?) {
+            currentPendingPerm = perm
+            val svc = instance ?: return
+            svc.main.post {
+                svc.applyPendingPerm(perm)
             }
         }
 

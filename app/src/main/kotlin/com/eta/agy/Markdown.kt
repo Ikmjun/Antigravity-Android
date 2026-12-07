@@ -3,26 +3,29 @@ package com.eta.agy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.TextLinkStyles
@@ -42,7 +45,7 @@ import androidx.compose.ui.unit.sp
  */
 sealed interface MdBlock {
     data class Paragraph(val text: String) : MdBlock
-    data class Heading(val text: String) : MdBlock
+    data class Heading(val text: String, val level: Int = 2) : MdBlock
     data class Code(val lang: String, val body: String) : MdBlock
     data class Bullet(val text: String) : MdBlock
     data class Ordered(val index: String, val text: String) : MdBlock
@@ -116,7 +119,9 @@ fun parseMarkdown(src: String): List<MdBlock> {
 
             line.trimStart().startsWith("#") -> {
                 flushPara()
-                blocks.add(MdBlock.Heading(line.trimStart().trimStart('#').trim()))
+                val trimmed = line.trimStart()
+                val level = trimmed.takeWhile { it == '#' }.length.coerceIn(1, 4)
+                blocks.add(MdBlock.Heading(trimmed.trimStart('#').trim(), level))
             }
 
             line.trimStart().startsWith("- ") || line.trimStart().startsWith("* ") -> {
@@ -242,118 +247,247 @@ fun MarkdownBody(
     fontScale: Float = 1.0f,
     onCopy: (String) -> Unit = {},
 ) {
-    val blocks = parseMarkdown(text)
+    val blocks = remember(text) { parseMarkdown(text) }
     if (blocks.isEmpty()) return
+
+    val bodySize = (15.5f * fontScale).sp
+    val bodyLineHeight = (24.5f * fontScale).sp
+    val bodyLetterSpacing = 0.2.sp
+    val inlineCodeBg = muted.copy(alpha = 0.16f)
+
     Column(Modifier.fillMaxWidth()) {
-        blocks.forEach { block ->
+        blocks.forEachIndexed { idx, block ->
+            val isFirst = idx == 0
+            val isLast = idx == blocks.lastIndex
             when (block) {
                 is MdBlock.Code -> {
                     val scroll = rememberScrollState()
+                    val codeShape = RoundedCornerShape(12.dp)
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 5.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(color.copy(alpha = 0.05f))
-                            .border(1.dp, muted.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+                            .padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp)
+                            .clip(codeShape)
+                            .background(color.copy(alpha = 0.055f))
+                            .border(1.dp, muted.copy(alpha = 0.22f), codeShape),
                     ) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .background(color.copy(alpha = 0.04f))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .background(color.copy(alpha = 0.045f))
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = block.lang.ifEmpty { "code" },
                                 color = muted,
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
                                 fontFamily = FontFamily.Monospace,
                             )
                             Spacer(Modifier.weight(1f))
-                            Text(
-                                text = "复制",
-                                color = accent,
-                                fontSize = 11.sp,
-                                modifier = Modifier.clickable { onCopy(block.body) },
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(accent.copy(alpha = 0.12f))
+                                    .clickable { onCopy(block.body) }
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "复制",
+                                    color = accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
-                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(muted.copy(alpha = 0.2f)))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(0.5.dp)
+                                .background(muted.copy(alpha = 0.18f)),
+                        )
                         Text(
                             text = block.body,
                             color = color,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
+                            fontSize = (12.5f * fontScale).sp,
+                            lineHeight = (19.5f * fontScale).sp,
                             softWrap = false,
-                            modifier = Modifier.horizontalScroll(scroll).padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(scroll)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                         )
                     }
                 }
 
-                is MdBlock.Heading -> Text(
-                    text = block.text,
-                    color = color,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 18.sp,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
-                )
-
-                is MdBlock.Bullet -> Row(Modifier.padding(vertical = 1.dp)) {
-                    Text(text = "·", color = accent, fontSize = 15.sp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(inlineMarkdown(block.text, muted.copy(alpha = 0.25f), accent), color = color, fontSize = (15f * fontScale).sp, lineHeight = (22f * fontScale).sp)
+                is MdBlock.Heading -> {
+                    val headingSize = when (block.level) {
+                        1 -> (20f * fontScale).sp
+                        2 -> (18f * fontScale).sp
+                        3 -> (16.5f * fontScale).sp
+                        else -> (15.5f * fontScale).sp
+                    }
+                    val headingLineHeight = when (block.level) {
+                        1 -> (27f * fontScale).sp
+                        2 -> (25f * fontScale).sp
+                        3 -> (23f * fontScale).sp
+                        else -> (22f * fontScale).sp
+                    }
+                    Text(
+                        text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                        color = color,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = headingSize,
+                        lineHeight = headingLineHeight,
+                        letterSpacing = 0.15.sp,
+                        modifier = Modifier.padding(
+                            top = if (isFirst) 2.dp else 12.dp,
+                            bottom = 4.dp,
+                        ),
+                    )
                 }
 
-                is MdBlock.Ordered -> Row(Modifier.padding(vertical = 1.dp)) {
-                    Text(text = block.index + ".", color = accent, fontSize = 15.sp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(inlineMarkdown(block.text, muted.copy(alpha = 0.25f), accent), color = color, fontSize = (15f * fontScale).sp, lineHeight = (22f * fontScale).sp)
-                }
-
-                is MdBlock.Quote -> Row(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                is MdBlock.Bullet -> Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
                     Box(
-                        Modifier
-                            .padding(top = 3.dp)
-                            .width(3.dp)
-                            .height(18.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(accent),
-                    )
+                        modifier = Modifier
+                            .width(16.dp)
+                            .padding(top = (9.5f * fontScale).dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.85f)),
+                        )
+                    }
                     Text(
-                        text = inlineMarkdown(block.text, muted.copy(alpha = 0.25f), accent),
-                        color = muted,
-                        fontSize = (15f * fontScale).sp,
-                        lineHeight = (22f * fontScale).sp,
-                        modifier = Modifier.padding(start = 10.dp),
+                        text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                        color = color,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = bodySize,
+                        lineHeight = bodyLineHeight,
+                        letterSpacing = bodyLetterSpacing,
+                        modifier = Modifier.weight(1f),
                     )
                 }
 
-                is MdBlock.Table -> Column(
-                    Modifier
+                is MdBlock.Ordered -> Row(
+                    modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 5.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, muted.copy(alpha = 0.3f), RoundedCornerShape(12.dp)),
+                        .padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
+                    Text(
+                        text = "${block.index}.",
+                        color = accent,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = bodySize,
+                        lineHeight = bodyLineHeight,
+                        modifier = Modifier.widthIn(min = 24.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                        color = color,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = bodySize,
+                        lineHeight = bodyLineHeight,
+                        letterSpacing = bodyLetterSpacing,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                is MdBlock.Quote -> {
+                    val quoteShape = RoundedCornerShape(10.dp)
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp)
+                            .clip(quoteShape)
+                            .background(color.copy(alpha = 0.045f))
+                            .height(IntrinsicSize.Min)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(accent),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                            color = muted,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = (14.5f * fontScale).sp,
+                            lineHeight = bodyLineHeight,
+                            letterSpacing = bodyLetterSpacing,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                is MdBlock.Table -> {
+                    val tableShape = RoundedCornerShape(12.dp)
+                    Column(
                         Modifier
                             .fillMaxWidth()
-                            .background(color.copy(alpha = 0.06f))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp)
+                            .clip(tableShape)
+                            .border(1.dp, muted.copy(alpha = 0.25f), tableShape),
                     ) {
-                        block.header.forEach { h ->
-                            Text(text = h, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(accent.copy(alpha = 0.08f))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                        ) {
+                            block.header.forEachIndexed { colIdx, h ->
+                                if (colIdx > 0) Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = inlineMarkdown(h, inlineCodeBg, accent),
+                                    color = color,
+                                    fontSize = (13.5f * fontScale).sp,
+                                    lineHeight = (20f * fontScale).sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
-                    }
-                    block.rows.forEach { row ->
-                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(muted.copy(alpha = 0.2f)))
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
-                            row.forEach { c ->
-                                Text(text = c, color = color, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        block.rows.forEach { row ->
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(0.5.dp)
+                                    .background(muted.copy(alpha = 0.18f)),
+                            )
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                row.forEachIndexed { colIdx, c ->
+                                    if (colIdx > 0) Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = inlineMarkdown(c, inlineCodeBg, accent),
+                                        color = color,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = (13.5f * fontScale).sp,
+                                        lineHeight = (20f * fontScale).sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
                         }
                     }
@@ -363,19 +497,21 @@ fun MarkdownBody(
                     text = latexLite(block.body),
                     color = color,
                     fontFamily = FontFamily.Serif,
-                    fontSize = 16.sp,
-                    lineHeight = 26.sp,
+                    fontSize = (16f * fontScale).sp,
+                    lineHeight = (26f * fontScale).sp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 6.dp),
                 )
 
                 is MdBlock.Paragraph -> Text(
-                    text = inlineMarkdown(block.text, muted.copy(alpha = 0.25f), accent),
+                    text = inlineMarkdown(block.text, inlineCodeBg, accent),
                     color = color,
-                    fontSize = (15f * fontScale).sp,
-                    lineHeight = (23f * fontScale).sp,
-                    modifier = Modifier.padding(vertical = 2.dp),
+                    fontWeight = FontWeight.Normal,
+                    fontSize = bodySize,
+                    lineHeight = bodyLineHeight,
+                    letterSpacing = bodyLetterSpacing,
+                    modifier = Modifier.padding(bottom = if (isLast) 0.dp else 8.dp),
                 )
             }
         }

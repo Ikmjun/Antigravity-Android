@@ -64,6 +64,14 @@ data class PermRequest(
     val options: List<Pair<String, String>>,
 )
 
+data class CronTask(
+    val id: String,
+    val schedule: String,
+    val prompt: String,
+    val enabled: Boolean = true,
+    val lastRunAt: Long = 0L,
+)
+
 /** 一次进行中的 run：会话 + 回合下标 + 累计正文 + 工具 id 映射 + 快照与重试上下文。 */
 private class RunCtx(
     val sessionId: String,
@@ -114,6 +122,12 @@ class AgySession(private val context: Context) {
         private set
     var splitMode by mutableStateOf(true)
         private set
+    var virtualDisplayMode by mutableStateOf(false)
+        private set
+    var virtualDisplayId by mutableStateOf(-1)
+        private set
+    var virtualDisplayPaused by mutableStateOf(false)
+        private set
     var initializing by mutableStateOf(false)
         private set
     var initLog by mutableStateOf("")
@@ -144,6 +158,22 @@ class AgySession(private val context: Context) {
         private set
     val savedFlows = mutableStateListOf<Pair<String, String>>()
 
+    // CLI settings.json 同步配置
+    var toolPermission by mutableStateOf("request-review")
+    var agentMode by mutableStateOf("auto")
+    var enableTerminalSandbox by mutableStateOf(false)
+    var allowNonWorkspaceAccess by mutableStateOf(false)
+    var proxyUrl by mutableStateOf("")
+    var orchestratorPlanner by mutableStateOf("")
+    var orchestratorExecutor by mutableStateOf("")
+
+    // Skills、定时任务与长期记忆
+    var skillList by mutableStateOf<List<Pair<String, Boolean>>>(emptyList())
+    var cronTasks by mutableStateOf<List<CronTask>>(emptyList())
+    var memories by mutableStateOf<List<MemoryItem>>(emptyList())
+    var personas by mutableStateOf<List<Persona>>(emptyList())
+    var activePersonaId by mutableStateOf("default")
+
     /** 每个会话是否正在跑（抽屉里显示）。 */
     val runningSessions = mutableStateListOf<String>()
 
@@ -154,6 +184,7 @@ class AgySession(private val context: Context) {
     private val acpSessions = HashMap<String, String>()   // 我们的会话 id -> ACP session id
     private val runs = HashMap<String, RunCtx>()          // 我们的会话 id -> 进行中的 run
     private val waiting = HashMap<String, MutableList<Pair<String, List<Uri>>>>() // 同会话排队
+    private val justCompacted = HashSet<String>()         // 已自动压缩过的会话，防止连续触发
     private val main = Handler(Looper.getMainLooper())
     private val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
 
@@ -171,10 +202,28 @@ class AgySession(private val context: Context) {
         model = prefs.getString("model", "gemini-4-neon-high")
             ?: "gemini-4-neon-high"
         splitMode = prefs.getBoolean("split_mode", true)
+        virtualDisplayMode = prefs.getBoolean("virtual_display_mode", false)
+        if (virtualDisplayMode) {
+            virtualDisplayId = VirtualDisplayManager.ensureStarted(context)
+        }
         themeMode = prefs.getInt("theme_mode", 0)
         fontScale = prefs.getFloat("font_scale", 1.0f)
         loadCustomWorkspaces(prefs.getString("custom_workspaces", null))
         loadSavedFlows(prefs.getString("saved_flows", null))
+        loadCliSettingsFromPrefs(prefs)
+        loadCronTasks()
+        CronScheduler.rescheduleAll(context)
+        main.post {
+            val pending = CronScheduler.consumePendingPrompts(context)
+            for (p in pending) {
+                newSession()
+                send(p, emptyList())
+            }
+        }
+        memories = MemoryStore.load(context)
+        personas = PersonaStore.load(context)
+        val savedPersonaId = prefs.getString("active_persona_id", "default") ?: "default"
+        activePersonaId = if (personas.any { it.id == savedPersonaId }) savedPersonaId else "default"
         Thread {
             refreshQuota()
             loadVersion()
@@ -231,10 +280,26 @@ class AgySession(private val context: Context) {
     }
 
     fun renameSession(id: String, title: String) {
-        sessions.firstOrNull { it.id == id }?.let {
-            it.title = title
-            it.updatedAt = System.currentTimeMillis()
+        val idx = sessions.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            sessions[idx] = sessions[idx].copy(title = title, updatedAt = System.currentTimeMillis())
         }
+        save()
+    }
+
+    fun togglePinSession(id: String) {
+        val idx = sessions.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val s = sessions[idx]
+        sessions[idx] = s.copy(pinned = !s.pinned, updatedAt = System.currentTimeMillis())
+        save()
+    }
+
+    fun toggleArchiveSession(id: String) {
+        val idx = sessions.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val s = sessions[idx]
+        sessions[idx] = s.copy(archived = !s.archived, updatedAt = System.currentTimeMillis())
         save()
     }
 
@@ -370,10 +435,15 @@ class AgySession(private val context: Context) {
         save()
     }
 
+    private fun updatePendingPerm(perm: PermRequest?) {
+        pendingPerm = perm
+        RunService.updatePendingPerm(perm)
+    }
+
     fun approvePerm(optionId: String) {
         val p = pendingPerm ?: return
         approveAs(p.requestId, optionId)
-        pendingPerm = null
+        updatePendingPerm(null)
     }
 
     private fun approveAs(requestId: Int, optionId: String) {
@@ -381,9 +451,87 @@ class AgySession(private val context: Context) {
             .put("outcome", "selected").put("optionId", optionId)))
     }
 
+    private fun extractAutoTitle(prompt: String): String {
+        val cleaned = prompt
+            .replace(Regex("""[\r\n\t]+"""), " ")
+            .replace(Regex("""[，。！？、；：""''（）()【】\[\]{}<>《》.,!?;:"'`~@#$%^&*_+=|\\/\-]+"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (cleaned.isEmpty()) return "新对话"
+        return cleaned.take(12).trim()
+    }
+
+    private fun maybeUpdateAutoTitle(session: Session, prompt: String) {
+        if (session.title.isNotBlank() && session.title != "新对话") return
+        val autoTitle = if (prompt.isNotBlank()) extractAutoTitle(prompt) else "图片对话"
+        if (autoTitle.isBlank() || autoTitle == "新对话") return
+        val now = System.currentTimeMillis()
+        session.title = autoTitle
+        session.updatedAt = now
+        val idx = sessions.indexOfFirst { it.id == session.id }
+        if (idx >= 0) sessions[idx] = sessions[idx].copy(title = autoTitle, updatedAt = now)
+    }
+
+    fun currentPersona(): Persona =
+        personas.firstOrNull { it.id == activePersonaId }
+            ?: personas.firstOrNull()
+            ?: PersonaStore.builtIns.first()
+
+    fun selectPersona(id: String) {
+        if (personas.none { it.id == id }) return
+        activePersonaId = id
+        context.getSharedPreferences("agy", 0).edit().putString("active_persona_id", id).apply()
+    }
+
+    fun addPersona(name: String, prompt: String) {
+        val n = name.trim()
+        val p = prompt.trim()
+        if (n.isEmpty() || p.isEmpty()) return
+        val item = Persona(
+            id = "custom-" + UUID.randomUUID().toString().take(8),
+            name = n,
+            prompt = p,
+            builtin = false,
+        )
+        val updated = personas + item
+        personas = updated
+        PersonaStore.save(context, updated)
+    }
+
+    fun removePersona(id: String) {
+        val target = personas.firstOrNull { it.id == id } ?: return
+        if (target.builtin) return
+        val updated = personas.filterNot { it.id == id }
+        personas = updated
+        PersonaStore.save(context, updated)
+        if (activePersonaId == id) {
+            selectPersona("default")
+        }
+    }
+
     private fun start(session: Session, prompt: String, images: List<Uri>) {
-        if (session.turns.isEmpty() && session.title == "新对话") {
-            session.title = prompt.replace('\n', ' ').take(24).ifEmpty { "图片" }
+        val isFirstTurn = session.turns.isEmpty() && (session.id != currentId || turns.isEmpty())
+        if (session.turns.isEmpty()) {
+            maybeUpdateAutoTitle(session, prompt)
+        }
+        val personaPrompt = if (isFirstTurn) currentPersona().prompt.trim() else ""
+        val acpPrompt = if (isFirstTurn && prompt.isNotBlank() && (personaPrompt.isNotEmpty() || memories.isNotEmpty())) {
+            buildString {
+                if (personaPrompt.isNotEmpty()) {
+                    append("[角色设定] ")
+                    append(personaPrompt)
+                    append("\n\n")
+                }
+                if (memories.isNotEmpty()) {
+                    val summary = memories.take(5).joinToString("\n") { "- ${it.content}" }
+                    append("[长期记忆]\n")
+                    append(summary)
+                    append("\n\n")
+                }
+                append(prompt)
+            }
+        } else {
+            prompt
         }
         val copiedImages = images.mapIndexedNotNull { idxImg, uri ->
             runCatching {
@@ -418,7 +566,7 @@ class AgySession(private val context: Context) {
 
         Thread {
             captureGitSnapshot(session, ctx)
-            runPrompt(session, prompt, copiedImages)
+            runPrompt(session, acpPrompt, copiedImages)
         }.start()
     }
 
@@ -496,13 +644,38 @@ class AgySession(private val context: Context) {
                     }
                 }
             }
-            pendingPerm = null
+            updatePendingPerm(null)
+            if (ctx != null && ctx.prompt.isNotBlank()) {
+                sessionOf(sessionId)?.let { maybeUpdateAutoTitle(it, ctx.prompt) }
+            }
             save()
             pumpWaiting(sessionId)
             if (err == null && stopped != "cancelled") {
                 val body = ctx?.acc?.toString().orEmpty()
                 if (body.isNotBlank()) {
                     RunService.notifyDone(context, "agy 回复好了", body.take(120), sessionId)
+                }
+            }
+            val isCompactTurn = ctx?.prompt?.trim() == "/compact"
+            if (isCompactTurn) {
+                justCompacted.add(sessionId)
+            } else if (contextLimit > 0 && contextUsed.toFloat() / contextLimit < 0.78f) {
+                justCompacted.remove(sessionId)
+            } else if (
+                sessionId == currentId &&
+                err == null &&
+                stopped != "cancelled" &&
+                !running &&
+                contextLimit > 0 &&
+                contextUsed.toFloat() / contextLimit >= 0.78f &&
+                !justCompacted.contains(sessionId)
+            ) {
+                justCompacted.add(sessionId)
+                val pct = (contextUsed.toLong() * 100 / contextLimit).toInt()
+                initLog = "上下文已达 ${pct}%，自动静默压缩中…"
+                RunService.updateStatus("agy · 自动压缩")
+                main.post {
+                    if (!running && currentId == sessionId) compactCurrent()
                 }
             }
         }
@@ -624,6 +797,50 @@ class AgySession(private val context: Context) {
         }.start()
     }
 
+    /** 在后台线程读取该轮改动内容（git diff）回调给 UI。 */
+    fun loadTurnDiff(turnIndex: Int, onResult: (String) -> Unit) {
+        val t = turns.getOrNull(turnIndex)
+        if (t == null) {
+            main.post { onResult("") }
+            return
+        }
+        val host = t.snapshotHost.ifEmpty { work.host }
+        val ref = t.snapshotRef
+        Thread {
+            val diff = runCatching {
+                val targetRef = if (ref.isNotEmpty()) shq(ref) else "HEAD"
+                val p = execSu("git -C ${shq(host)} diff $targetRef 2>/dev/null")
+                val text = p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                if (text.isNotBlank()) {
+                    text.take(20000)
+                } else if (t.changedFiles.isNotEmpty()) {
+                    t.changedFiles.joinToString("\n") { "M $it" }
+                } else {
+                    ""
+                }
+            }.getOrDefault("")
+            main.post { onResult(diff.ifBlank { "无代码改动" }) }
+        }.start()
+    }
+
+    /** 在后台线程读取最近 80 行本包 logcat / 异常日志回调给 UI。 */
+    fun loadRecentLogs(onResult: (String) -> Unit) {
+        Thread {
+            val pid = android.os.Process.myPid()
+            val logs = runCatching {
+                val p = execSu("logcat -d -t 80 --pid=$pid 2>/dev/null")
+                val out = p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                if (out.isNotBlank()) {
+                    out
+                } else {
+                    val p2 = execSu("logcat -d -t 80 *:W 2>/dev/null")
+                    p2.inputStream.bufferedReader().readText().also { p2.waitFor() }
+                }
+            }.getOrDefault("")
+            main.post { onResult(logs.trim().ifEmpty { "暂无日志" }) }
+        }.start()
+    }
+
     private fun sessionOf(id: String): Session? = sessions.firstOrNull { it.id == id }
 
     private fun getTurn(sessionId: String, index: Int): Turn? =
@@ -654,6 +871,7 @@ class AgySession(private val context: Context) {
         val bridgeEnv = PhoneBridgeServer.bridgeEnvPath.ifEmpty { File(context.filesDir, "bridge.env").absolutePath }
         val tmpDir = PhoneCtlInstaller.tmpDir(context)
         val cmd = "mkdir -p $HOME_DIR ${shq(tmpDir)}; " +
+            proxyEnvPrefix() +
             "HOME=$HOME_DIR " +
             "AGY_BRIDGE_ENV=${shq(bridgeEnv)} " +
             "AGY_TMP_DIR=${shq(tmpDir)} " +
@@ -732,7 +950,7 @@ class AgySession(private val context: Context) {
                 val allow = opts.firstOrNull { it.first == "allow" }?.first ?: opts.firstOrNull()?.first
                 if (allow != null) approveAs(req.requestId, allow)
             } else {
-                main.post { pendingPerm = req }
+                main.post { updatePendingPerm(req) }
             }
             return
         }
@@ -790,7 +1008,7 @@ class AgySession(private val context: Context) {
                 if (hit != null) {
                     cancel(sessionId)
                     main.post {
-                        pendingPerm = null
+                        updatePendingPerm(null)
                         turns.add(Turn(Role.Agent, "已拦截：这次操作碰到了「" + hit + "」，涉及支付/银行，按安全红线不执行。", "安全 · 已拦截", status = RunStatus.FAILED))
                         save()
                     }
@@ -867,7 +1085,7 @@ class AgySession(private val context: Context) {
 
     fun loadVersion() {
         val out = runCatching {
-            val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE --version")
+            val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE --version")
             p.inputStream.bufferedReader().readText().also { p.waitFor() }
         }.getOrNull()?.trim().orEmpty()
         if (out.isNotEmpty()) main.post { version = out.lines().first() }
@@ -875,7 +1093,7 @@ class AgySession(private val context: Context) {
 
     fun loadModels() {
         val out = runCatching {
-            val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE models")
+            val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE models")
             p.inputStream.bufferedReader().readText().also { p.waitFor() }
         }.getOrNull().orEmpty()
         val list = out.lineSequence().map { it.trim() }
@@ -905,7 +1123,7 @@ class AgySession(private val context: Context) {
 
     private fun refreshQuota() {
         val out = runCatching {
-            val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE usage")
+            val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE usage")
             p.inputStream.bufferedReader().readText().also { p.waitFor() }
         }.getOrNull() ?: return
         val g = Regex("Gemini Models\\s+Weekly Limit Remaining\\s+(\\d+)%").find(out)?.groupValues?.get(1)
@@ -974,7 +1192,7 @@ class AgySession(private val context: Context) {
         initLog = "更新中…"
         Thread {
             val out = runCatching {
-                val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE update")
+                val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE update")
                 p.inputStream.bufferedReader().readText().also { p.waitFor() }
             }.getOrElse { "失败：" + it.message }
             main.post {
@@ -1054,7 +1272,7 @@ class AgySession(private val context: Context) {
         Thread {
             main.post { initLog = "正在启动 OAuth 登录…" }
             runCatching {
-                val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE auth login")
+                val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE auth login")
                 val urlRe = Regex("""https?://[^\s"'<>]+""")
                 var opened = false
                 p.inputStream.bufferedReader().useLines { lines ->
@@ -1149,6 +1367,39 @@ class AgySession(private val context: Context) {
         acpState = "未连接"
     }
 
+    fun toggleVirtualDisplayMode() {
+        virtualDisplayMode = !virtualDisplayMode
+        context.getSharedPreferences("agy", 0).edit().putBoolean("virtual_display_mode", virtualDisplayMode).apply()
+        if (virtualDisplayMode) {
+            virtualDisplayId = VirtualDisplayManager.ensureStarted(context)
+            if (virtualDisplayId <= 0) {
+                virtualDisplayMode = false
+                context.getSharedPreferences("agy", 0).edit().putBoolean("virtual_display_mode", false).apply()
+            }
+        } else {
+            VirtualDisplayManager.stop()
+            virtualDisplayId = -1
+            virtualDisplayPaused = false
+        }
+    }
+
+    fun toggleVirtualDisplayPause() {
+        virtualDisplayPaused = !virtualDisplayPaused
+        VirtualDisplayManager.setPaused(virtualDisplayPaused)
+    }
+
+    fun addMemory(text: String) {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return
+        memories = listOf(MemoryItem(UUID.randomUUID().toString(), cleaned)) + memories
+        MemoryStore.save(context, memories)
+    }
+
+    fun removeMemory(id: String) {
+        memories = memories.filterNot { it.id == id }
+        MemoryStore.save(context, memories)
+    }
+
     fun addWorkspace(label: String, host: String) {
         val cleanLabel = label.trim()
         val cleanHost = host.trim()
@@ -1206,17 +1457,195 @@ class AgySession(private val context: Context) {
     var account by mutableStateOf("default")
         private set
 
+    // ---------- CLI 配置同步 ----------
+
+    private fun proxyEnvPrefix(): String {
+        val p = proxyUrl.trim()
+        if (p.isEmpty()) return ""
+        val q = shq(p)
+        return "HTTPS_PROXY=$q HTTP_PROXY=$q ALL_PROXY=$q https_proxy=$q http_proxy=$q all_proxy=$q "
+    }
+
+    private fun loadCliSettingsFromPrefs(prefs: android.content.SharedPreferences) {
+        if (prefs.contains("tool_permission")) {
+            toolPermission = prefs.getString("tool_permission", "request-review") ?: "request-review"
+            autoApprove = (toolPermission == "always-proceed")
+        } else {
+            toolPermission = if (autoApprove) "always-proceed" else "request-review"
+        }
+        agentMode = prefs.getString("agent_mode", "auto") ?: "auto"
+        enableTerminalSandbox = prefs.getBoolean("enable_terminal_sandbox", false)
+        allowNonWorkspaceAccess = prefs.getBoolean("allow_non_workspace_access", false)
+        proxyUrl = prefs.getString("proxy_url", "") ?: ""
+        orchestratorPlanner = prefs.getString("orchestrator_planner", "") ?: ""
+        orchestratorExecutor = prefs.getString("orchestrator_executor", "") ?: ""
+    }
+
+    fun updateCliSettings(
+        toolPermission: String = this.toolPermission,
+        agentMode: String = this.agentMode,
+        enableTerminalSandbox: Boolean = this.enableTerminalSandbox,
+        allowNonWorkspaceAccess: Boolean = this.allowNonWorkspaceAccess,
+        proxyUrl: String = this.proxyUrl,
+        orchestratorPlanner: String = this.orchestratorPlanner,
+        orchestratorExecutor: String = this.orchestratorExecutor,
+    ) {
+        this.toolPermission = toolPermission
+        this.agentMode = agentMode
+        this.enableTerminalSandbox = enableTerminalSandbox
+        this.allowNonWorkspaceAccess = allowNonWorkspaceAccess
+        this.proxyUrl = proxyUrl.trim()
+        this.orchestratorPlanner = orchestratorPlanner.trim()
+        this.orchestratorExecutor = orchestratorExecutor.trim()
+        this.autoApprove = (toolPermission == "always-proceed")
+        current()?.let { it.auto = this.autoApprove }
+
+        context.getSharedPreferences("agy", 0).edit()
+            .putString("tool_permission", this.toolPermission)
+            .putString("agent_mode", this.agentMode)
+            .putBoolean("enable_terminal_sandbox", this.enableTerminalSandbox)
+            .putBoolean("allow_non_workspace_access", this.allowNonWorkspaceAccess)
+            .putString("proxy_url", this.proxyUrl)
+            .putString("orchestrator_planner", this.orchestratorPlanner)
+            .putString("orchestrator_executor", this.orchestratorExecutor)
+            .apply()
+        save()
+        syncCliSettingsToDisk()
+    }
+
+    private fun syncCliSettingsToDisk() {
+        val disabled = context.getSharedPreferences("agy", 0)
+            .getStringSet("disabled_skills", emptySet())?.toList().orEmpty()
+        val tp = toolPermission
+        val am = agentMode
+        val sandbox = enableTerminalSandbox
+        val nonWs = allowNonWorkspaceAccess
+        val planner = orchestratorPlanner
+        val executor = orchestratorExecutor
+        Thread {
+            runCatching {
+                val settingsPath = "$HOME_DIR/.gemini/antigravity-cli/settings.json"
+                val existing = runCatching {
+                    val p = execSu("cat ${shq(settingsPath)} 2>/dev/null")
+                    p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                }.getOrDefault("")
+                val root = runCatching {
+                    if (existing.trim().startsWith("{")) JSONObject(existing) else JSONObject()
+                }.getOrDefault(JSONObject())
+                root.put("toolPermission", tp)
+                root.put("agentMode", am)
+                root.put("enableTerminalSandbox", sandbox)
+                root.put("allowNonWorkspaceAccess", nonWs)
+                if (planner.isNotEmpty() || executor.isNotEmpty()) {
+                    val orch = root.optJSONObject("orchestrator") ?: JSONObject()
+                    if (planner.isNotEmpty()) orch.put("planner", planner) else orch.remove("planner")
+                    if (executor.isNotEmpty()) orch.put("executor", executor) else orch.remove("executor")
+                    root.put("orchestrator", orch)
+                }
+                val disabledArr = JSONArray()
+                disabled.sorted().forEach { disabledArr.put(it) }
+                root.put("disabledSkills", disabledArr)
+
+                val tmp = File(context.cacheDir, "agy-settings.json")
+                tmp.writeText(root.toString(2))
+                execSu(
+                    "mkdir -p ${shq("$HOME_DIR/.gemini/antigravity-cli")} && " +
+                        "cp ${shq(tmp.absolutePath)} ${shq(settingsPath)} && chmod 644 ${shq(settingsPath)}",
+                ).waitFor()
+            }
+        }.start()
+    }
+
+    // ---------- 定时任务 ----------
+
+    private fun loadCronTasks() {
+        cronTasks = CronScheduler.loadTasksFromDisk(context)
+    }
+
+    private fun saveCronTasks() {
+        CronScheduler.saveTasksToDisk(context, cronTasks)
+    }
+
+    fun addCronTask(schedule: String, prompt: String) {
+        val s = schedule.trim()
+        val p = prompt.trim()
+        if (s.isEmpty() || p.isEmpty()) return
+        val task = CronTask(UUID.randomUUID().toString(), s, p, true)
+        cronTasks = cronTasks + task
+        saveCronTasks()
+        CronScheduler.schedule(context, task)
+    }
+
+    fun removeCronTask(id: String) {
+        cronTasks = cronTasks.filterNot { it.id == id }
+        saveCronTasks()
+        CronScheduler.cancel(context, id)
+    }
+
     // ---------- 扩展 ----------
 
     fun refreshExtras() {
         Thread {
             val mcp = mcpList()
             val plugins = pluginList()
+            val skills = scanSkills()
             main.post {
                 mcpServers.clear()
                 mcpServers.addAll(mcp)
                 mcpCount = if (mcp.isEmpty()) "未配置" else mcp.size.toString() + " 个"
                 pluginCount = if (plugins.isEmpty()) "未安装" else plugins.size.toString() + " 个"
+                skillList = skills
+            }
+        }.start()
+    }
+
+    private fun disabledSkillsDir(): File = File(context.filesDir, "skills-disabled")
+
+    private fun scanSkills(): List<Pair<String, Boolean>> {
+        val builtinDir = "$HOME_DIR/.gemini/antigravity-cli/builtin/skills"
+        val disabledDir = disabledSkillsDir().absolutePath
+        val enabledOut = runCatching {
+            val p = execSu("ls -1 ${shq(builtinDir)} 2>/dev/null")
+            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        }.getOrDefault("")
+        val disabledOut = runCatching {
+            val p = execSu("ls -1 ${shq(disabledDir)} 2>/dev/null")
+            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        }.getOrDefault("")
+        val map = LinkedHashMap<String, Boolean>()
+        disabledOut.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith(".") }
+            .forEach { map[it] = false }
+        enabledOut.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith(".") }
+            .forEach { map[it] = true }
+        return map.entries.sortedBy { it.key }.map { it.key to it.value }
+    }
+
+    fun toggleSkill(name: String) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty() || cleanName.contains('/') || cleanName.contains("..")) return
+        val currentlyEnabled = skillList.firstOrNull { it.first == cleanName }?.second ?: true
+        val builtinPath = "$HOME_DIR/.gemini/antigravity-cli/builtin/skills/$cleanName"
+        val disabledDir = disabledSkillsDir().absolutePath
+        val disabledPath = "$disabledDir/$cleanName"
+        Thread {
+            val cmd = if (currentlyEnabled) {
+                "mkdir -p ${shq(disabledDir)} && mv ${shq(builtinPath)} ${shq(disabledPath)}"
+            } else {
+                "mkdir -p ${shq("$HOME_DIR/.gemini/antigravity-cli/builtin/skills")} && mv ${shq(disabledPath)} ${shq(builtinPath)}"
+            }
+            runCatching { execSu(cmd).waitFor() }
+            val refreshed = scanSkills()
+            main.post {
+                acpSessions.clear()
+                client?.stop()
+                client = null
+                acpState = "未连接"
+                initLog = "技能 $cleanName 已生效，需重连"
+                skillList = refreshed
             }
         }.start()
     }
@@ -1262,7 +1691,7 @@ class AgySession(private val context: Context) {
     }
 
     private fun runCli(args: String): String = runCatching {
-        val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE " + args)
+        val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE " + args)
         p.inputStream.bufferedReader().readText().also { p.waitFor() }
     }.getOrDefault("")
 

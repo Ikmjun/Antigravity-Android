@@ -126,6 +126,35 @@ bridge_call() {
     return 1
 }
 
+vdisp_id() {
+    local st
+    st=${'$'}(bridge_call GET "/vdisplay/status" "" 2>/dev/null)
+    case "${'$'}st" in
+        "ON "*) printf '%s' "${'$'}{st#ON }" ;;
+    esac
+}
+
+cmd_vdisplay() {
+    case "${'$'}1" in
+        on|start)
+            bridge_call GET "/vdisplay/start" "" 2>/dev/null
+            echo ""
+            ;;
+        off|stop)
+            bridge_call GET "/vdisplay/stop" "" 2>/dev/null
+            echo ""
+            ;;
+        status|"")
+            bridge_call GET "/vdisplay/status" "" 2>/dev/null
+            echo ""
+            ;;
+        *)
+            echo "Usage: phone-ctl vdisplay {on|off|status}" >&2
+            return 1
+            ;;
+    esac
+}
+
 cmd_info() {
     echo "=== SCREEN ==="
     wm size 2>/dev/null
@@ -178,12 +207,20 @@ cmd_screen() {
         NODES=${'$'}(bridge_call GET "/parse_ui" "" 2>/dev/null)
     fi
 
-    bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
-    sleep 0.10
-    rm -f "${'$'}TMP/screen_raw.png"
-    screencap -p "${'$'}TMP/screen_raw.png" 2>/dev/null
-    chmod 644 "${'$'}TMP/screen_raw.png" 2>/dev/null
-    bridge_call GET "/overlay/show" "" >/dev/null 2>&1
+    local img="${'$'}TMP/screen_raw.png"
+    local vd vcap=""
+    rm -f "${'$'}img"
+    vd=${'$'}(vdisp_id)
+    if [ -n "${'$'}vd" ]; then
+        vcap=${'$'}(bridge_call GET "/vdisplay/capture?out=${'$'}img" "" 2>/dev/null)
+    fi
+    if [ "${'$'}vcap" != "OK" ] || [ ! -s "${'$'}img" ]; then
+        bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
+        sleep 0.10
+        screencap -p "${'$'}img" 2>/dev/null
+        bridge_call GET "/overlay/show" "" >/dev/null 2>&1
+    fi
+    chmod 644 "${'$'}img" 2>/dev/null
 
     case "${'$'}NODES" in
         TARGET_ENGINE=*) ;;
@@ -225,13 +262,18 @@ wait_ui_change() {
 
 cmd_tap() {
     enforce_financial_guard
-    local prev
+    local prev vd
     prev=${'$'}(bridge_call GET "/ui_sig" "" 2>/dev/null)
-    bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
-    sleep 0.03
-    input tap "${'$'}1" "${'$'}2"
-    bridge_call GET "/overlay/show" "" >/dev/null 2>&1
-    bridge_call GET "/fx/tap?x=${'$'}1&y=${'$'}2" "" >/dev/null 2>&1 &
+    vd=${'$'}(vdisp_id)
+    if [ -n "${'$'}vd" ]; then
+        input -d "${'$'}vd" tap "${'$'}1" "${'$'}2"
+    else
+        bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
+        sleep 0.03
+        input tap "${'$'}1" "${'$'}2"
+        bridge_call GET "/overlay/show" "" >/dev/null 2>&1
+        bridge_call GET "/fx/tap?x=${'$'}1&y=${'$'}2" "" >/dev/null 2>&1 &
+    fi
     echo "TAPPED (${'$'}1, ${'$'}2)"
     wait_ui_change "${'$'}prev" 850
     quick_ui_summary
@@ -344,11 +386,17 @@ cmd_longpress() {
 cmd_swipe() {
     enforce_financial_guard
     local dur="${'$'}{5:-320}"
-    bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
-    sleep 0.05
-    bridge_call GET "/fx/swipe?x1=${'$'}1&y1=${'$'}2&x2=${'$'}3&y2=${'$'}4&dur=${'$'}dur" "" >/dev/null 2>&1 &
-    input swipe "${'$'}1" "${'$'}2" "${'$'}3" "${'$'}4" "${'$'}dur"
-    bridge_call GET "/overlay/show" "" >/dev/null 2>&1
+    local vd
+    vd=${'$'}(vdisp_id)
+    if [ -n "${'$'}vd" ]; then
+        input -d "${'$'}vd" swipe "${'$'}1" "${'$'}2" "${'$'}3" "${'$'}4" "${'$'}dur"
+    else
+        bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
+        sleep 0.05
+        bridge_call GET "/fx/swipe?x1=${'$'}1&y1=${'$'}2&x2=${'$'}3&y2=${'$'}4&dur=${'$'}dur" "" >/dev/null 2>&1 &
+        input swipe "${'$'}1" "${'$'}2" "${'$'}3" "${'$'}4" "${'$'}dur"
+        bridge_call GET "/overlay/show" "" >/dev/null 2>&1
+    fi
     echo "SWIPED (${'$'}1,${'$'}2)->(${'$'}3,${'$'}4) ${'$'}dur ms"
 }
 
@@ -369,22 +417,24 @@ cmd_text() {
 }
 
 cmd_key() {
-    local prev
+    local prev vd inp="input"
     prev=${'$'}(bridge_call GET "/ui_sig" "" 2>/dev/null)
+    vd=${'$'}(vdisp_id)
+    if [ -n "${'$'}vd" ]; then inp="input -d ${'$'}vd"; fi
     case "${'$'}1" in
-        HOME|home) input keyevent 3 ;;
-        BACK|back) input keyevent 4 ;;
-        RECENTS|recents) input keyevent 187 ;;
-        ENTER|enter) input keyevent 66 ;;
-        DEL|del|BACKSPACE) input keyevent 67 ;;
+        HOME|home) ${'$'}inp keyevent 3 ;;
+        BACK|back) ${'$'}inp keyevent 4 ;;
+        RECENTS|recents) ${'$'}inp keyevent 187 ;;
+        ENTER|enter) ${'$'}inp keyevent 66 ;;
+        DEL|del|BACKSPACE) ${'$'}inp keyevent 67 ;;
         CLEAR|clear)
-            input keyevent 123
-            input keyevent --longpress 67 67 67 67 67
+            ${'$'}inp keyevent 123
+            ${'$'}inp keyevent --longpress 67 67 67 67 67
             ;;
-        POWER|power) input keyevent 26 ;;
-        VOL_UP) input keyevent 24 ;;
-        VOL_DOWN) input keyevent 25 ;;
-        *) input keyevent "${'$'}1" ;;
+        POWER|power) ${'$'}inp keyevent 26 ;;
+        VOL_UP) ${'$'}inp keyevent 24 ;;
+        VOL_DOWN) ${'$'}inp keyevent 25 ;;
+        *) ${'$'}inp keyevent "${'$'}1" ;;
     esac
     echo "KEY ${'$'}1"
     wait_ui_change "${'$'}prev" 800
@@ -451,6 +501,26 @@ cmd_app() {
     if is_blocked_financial_name "${'$'}pkg"; then
         echo "[SECURITY_BLOCKED] 最底层安全红线：禁止打开任何银行或支付软件 (${'$'}pkg)！" >&2
         exit 99
+    fi
+    local vd
+    vd=${'$'}(vdisp_id)
+    if [ -n "${'$'}vd" ]; then
+        local comp
+        comp=${'$'}(cmd package resolve-activity --brief "${'$'}pkg" 2>/dev/null | tail -n 1)
+        case "${'$'}comp" in
+            */*)
+                am start --user 0 --display "${'$'}vd" -n "${'$'}comp" >/dev/null 2>&1
+                ;;
+            *)
+                am start --user 0 --display "${'$'}vd" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "${'$'}pkg" >/dev/null 2>&1
+                ;;
+        esac
+        if [ ${'$'}? -ne 0 ]; then
+            echo "LAUNCH_FAILED ${'$'}pkg (display=${'$'}vd)"
+            return 1
+        fi
+        echo "LAUNCHED_VDISPLAY ${'$'}pkg (display=${'$'}vd)"
+        return 0
     fi
     monkey -p "${'$'}pkg" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
     if [ ${'$'}? -ne 0 ]; then
@@ -852,6 +922,25 @@ cmd_ask() {
     echo "${'$'}{RES:-DENIED}"
 }
 
+cmd_sms() {
+    local n="${'$'}{1:-10}"
+    content query --uri content://sms/inbox --projection address:body:date --sort "date DESC" 2>/dev/null | head -n "${'$'}n"
+}
+
+cmd_calendar() {
+    local n="${'$'}{1:-10}"
+    content query --uri content://com.android.calendar/events --projection title:dtstart:eventLocation 2>/dev/null | tail -n "${'$'}n"
+}
+
+cmd_notify() {
+    local n="${'$'}{1:-20}"
+    dumpsys notification --noredact 2>/dev/null | grep -E "android\.title=|android\.text=" | head -n "${'$'}n"
+}
+
+cmd_clipboard() {
+    cmd clipboard get-text 2>/dev/null || service call clipboard 2 i32 1 2>/dev/null
+}
+
 case "${'$'}1" in
     info) cmd_info ;;
     screen) cmd_screen ;;
@@ -872,9 +961,14 @@ case "${'$'}1" in
     app) cmd_app "${'$'}2" ;;
     apps) cmd_apps ;;
     ask) shift; cmd_ask "${'$'}@" ;;
+    sms) cmd_sms "${'$'}2" ;;
+    calendar) cmd_calendar "${'$'}2" ;;
+    notify) cmd_notify "${'$'}2" ;;
+    clipboard) cmd_clipboard ;;
+    vdisplay) cmd_vdisplay "${'$'}2" ;;
     wait) sleep "${'$'}{2:-1}"; echo "WAITED ${'$'}{2:-1}s" ;;
     *)
-        echo "Usage: phone-ctl {flow|goto|find-click|send-any|look|open|screen|click|send|type|tap|swipe|key|ask|info|apps}"
+        echo "Usage: phone-ctl {flow|goto|find-click|send-any|look|open|screen|click|send|type|tap|swipe|key|vdisplay|ask|info|apps|sms|calendar|notify|clipboard}"
         exit 1
         ;;
 esac

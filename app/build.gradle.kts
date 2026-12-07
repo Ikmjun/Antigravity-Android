@@ -59,4 +59,7 @@ dependencies {
     // COUI-Kit：settings.gradle.kts 里按源码复合构建，版本号不参与解析
     implementation("io.github.itoseo:coui:17.0.0")
     implementation("io.github.itoseo:coui-icons:17.0.0")
+
+    // 端侧中文 OCR 兜底（无障碍/VH 均不可用时）
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 }

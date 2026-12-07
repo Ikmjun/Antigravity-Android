@@ -21,6 +21,8 @@ data class Session(
     var turns: List<Turn> = emptyList(),
     var contextUsed: Int = 0,
     var contextLimit: Int = 1_000_000,
+    val pinned: Boolean = false,
+    val archived: Boolean = false,
 )
 
 class SessionStore(private val file: File) {
@@ -57,6 +59,8 @@ class SessionStore(private val file: File) {
                         turns = turns,
                         contextUsed = o.optInt("contextUsed", 0),
                         contextLimit = o.optInt("contextLimit", 1_000_000).coerceAtLeast(1),
+                        pinned = o.optBoolean("pinned", false),
+                        archived = o.optBoolean("archived", false),
                     ),
                 )
             }
@@ -82,6 +86,8 @@ class SessionStore(private val file: File) {
                         .put("model", s.model ?: "")
                         .put("contextUsed", s.contextUsed)
                         .put("contextLimit", s.contextLimit)
+                        .put("pinned", s.pinned)
+                        .put("archived", s.archived)
                         .put("turns", turns),
                 )
             }
