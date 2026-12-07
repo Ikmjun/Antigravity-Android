@@ -207,6 +207,45 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             Text(text = "  ·  ", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
                             Text(text = s.acpState, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
                         }
+                        if (s.contextUsed > 0) {
+                            val limit = s.contextLimit.coerceAtLeast(1)
+                            val ratio = (s.contextUsed.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
+                            val warn = ratio >= 0.75f
+                            val barColor = if (warn) Color(0xFFE53935) else cs.accent
+                            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "上下文 ${s.contextUsed / 1000}k / ${limit / 1000}k (${(ratio * 100).toInt()}%)",
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = if (warn) barColor else cs.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    if (warn && !s.running) {
+                                        Text(
+                                            text = "快满了 · 点此压缩",
+                                            kind = CouiTextKind.GroupFooter,
+                                            color = barColor,
+                                            modifier = Modifier.clickable { s.compactCurrent() },
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(cs.outlineVariant.copy(alpha = 0.5f)),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(ratio.coerceAtLeast(0.02f))
+                                            .height(3.dp)
+                                            .background(barColor),
+                                    )
+                                }
+                            }
+                        }
                     }
                 },
                 bottomBar = {
@@ -286,6 +325,10 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 onToggleTool = { ti -> s.toggleTool(i, ti) },
                                 onEdit = { editTarget = i to turn.text },
                                 onImageClick = { previewImage = it },
+                                onRevert = {
+                                    s.revertTurn(i)
+                                    Toast.makeText(ctx, "正在撤销本次改动…", Toast.LENGTH_SHORT).show()
+                                },
                                 showRegenerate = i == s.turns.lastIndex &&
                                     turn.role == Role.Agent && !s.running && turn.text.isNotBlank(),
                                 onRegenerate = { s.regenerate() },
@@ -485,6 +528,7 @@ private fun TurnRow(
     onToggleTool: (Int) -> Unit,
     onEdit: () -> Unit,
     onImageClick: (String) -> Unit,
+    onRevert: () -> Unit,
     showRegenerate: Boolean,
     onRegenerate: () -> Unit,
 ) {
@@ -525,6 +569,44 @@ private fun TurnRow(
 
         if (turn.imagePath != null) {
             Thumb(turn.imagePath) { onImageClick(turn.imagePath) }
+        }
+
+        if (turn.changedFiles.isNotEmpty() && !turn.running) {
+            Spacer(Modifier.height(8.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(CouiShape(14.dp, 3f))
+                    .background(cs.card)
+                    .border(1.dp, cs.outlineVariant, CouiShape(14.dp, 3f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (turn.reverted) "已撤销本次改动（${turn.changedFiles.size} 个文件）"
+                        else "本次改动 ${turn.changedFiles.size} 个文件",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurface,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (!turn.reverted && turn.snapshotRef.isNotEmpty()) {
+                        Text(
+                            text = "撤销这次",
+                            kind = CouiTextKind.ItemValue,
+                            color = cs.accent,
+                            modifier = Modifier.clickable { onRevert() },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                val shown = turn.changedFiles.take(5)
+                Text(
+                    text = shown.joinToString("\n") +
+                        if (turn.changedFiles.size > 5) "\n… 等共 ${turn.changedFiles.size} 个文件" else "",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                )
+            }
         }
 
         if (turn.role == Role.User) {

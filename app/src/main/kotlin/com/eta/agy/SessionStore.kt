@@ -96,6 +96,8 @@ class SessionStore(private val file: File) {
                     .put("imagePath", c.imagePath ?: ""),
             )
         }
+        val changed = JSONArray()
+        t.changedFiles.forEach { changed.put(it) }
         return JSONObject()
             .put("role", t.role.name)
             .put("text", t.text)
@@ -104,6 +106,10 @@ class SessionStore(private val file: File) {
             .put("thought", t.thought)
             .put("runId", t.runId)
             .put("status", t.status.name)
+            .put("changedFiles", changed)
+            .put("snapshotRef", t.snapshotRef)
+            .put("snapshotHost", t.snapshotHost)
+            .put("reverted", t.reverted)
             .put("tools", tools)
     }
 
@@ -125,6 +131,13 @@ class SessionStore(private val file: File) {
                 )
             }
         }
+        val changedFiles = mutableListOf<String>()
+        o.optJSONArray("changedFiles")?.let { ca ->
+            for (j in 0 until ca.length()) {
+                val f = ca.optString(j)
+                if (f.isNotEmpty()) changedFiles.add(f)
+            }
+        }
         return Turn(
             role = runCatching { Role.valueOf(o.optString("role", "Agent")) }.getOrDefault(Role.Agent),
             text = o.optString("text"),
@@ -135,6 +148,10 @@ class SessionStore(private val file: File) {
             runId = o.optString("runId"),
             status = runCatching { RunStatus.valueOf(o.optString("status", "FINISHED")) }
                 .getOrDefault(RunStatus.FINISHED),
+            changedFiles = changedFiles,
+            snapshotRef = o.optString("snapshotRef"),
+            snapshotHost = o.optString("snapshotHost"),
+            reverted = o.optBoolean("reverted"),
         )
     }
 }

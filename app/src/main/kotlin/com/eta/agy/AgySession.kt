@@ -42,6 +42,10 @@ data class Turn(
     val thought: Int = 0,
     val runId: String = "",
     val status: RunStatus = RunStatus.FINISHED,
+    val changedFiles: List<String> = emptyList(),
+    val snapshotRef: String = "",
+    val snapshotHost: String = "",
+    val reverted: Boolean = false,
 ) {
     val running: Boolean get() = status == RunStatus.RUNNING
     val failed: Boolean get() = status == RunStatus.FAILED
@@ -56,10 +60,20 @@ data class PermRequest(
     val options: List<Pair<String, String>>,
 )
 
-/** 一次进行中的 run：会话 + 回合下标 + 累计正文 + 工具 id 映射。 */
-private class RunCtx(val sessionId: String, var index: Int) {
+/** 一次进行中的 run：会话 + 回合下标 + 累计正文 + 工具 id 映射 + 快照与重试上下文。 */
+private class RunCtx(
+    val sessionId: String,
+    var index: Int,
+    val prompt: String = "",
+    val imagePath: String? = null,
+    val mimeType: String = "image/jpeg",
+    val retried: Boolean = false,
+) {
     val acc = StringBuilder()
     val toolIds = HashMap<String, Int>()
+    @Volatile var snapshotRef: String = ""
+    @Volatile var snapshotHost: String = ""
+    @Volatile var untrackedBefore: Set<String> = emptySet()
 }
 
 /**
@@ -111,6 +125,10 @@ class AgySession(private val context: Context) {
     var pluginCount by mutableStateOf("")
         private set
     var acpState by mutableStateOf("未连接")
+        private set
+    var contextUsed by mutableStateOf(0)
+        private set
+    var contextLimit by mutableStateOf(1_000_000)
         private set
 
     /** 每个会话是否正在跑（抽屉里显示）。 */
@@ -368,13 +386,17 @@ class AgySession(private val context: Context) {
         }
         val idx = if (session.id == currentId) turns.lastIndex else session.turns.lastIndex
         ensureWorkspaceDocs(workspaces.getOrElse(session.workspace) { workspaces[0] }.host)
-        runs[session.id] = RunCtx(session.id, idx)
+        val ctx = RunCtx(session.id, idx, prompt, thumb, mime, retried = false)
+        runs[session.id] = ctx
         if (!runningSessions.contains(session.id)) runningSessions.add(session.id)
         RunService.updateStatus("agy · 思考中")
         RunService.start(context)
         save()
 
-        Thread { runPrompt(session, prompt, thumb, mime) }.start()
+        Thread {
+            captureGitSnapshot(session, ctx)
+            runPrompt(session, prompt, thumb, mime)
+        }.start()
     }
 
     private fun runPrompt(session: Session, prompt: String, imagePath: String?, mimeType: String) {
@@ -411,8 +433,14 @@ class AgySession(private val context: Context) {
 
         main.post {
             val ctx = runs.remove(sessionId)
+            val errMsg = err?.optString("message").orEmpty()
+            if (err != null && ctx != null && !ctx.retried && shouldAutoRetry(errMsg)) {
+                retryRun(sessionId, ctx, errMsg)
+                return@post
+            }
             runningSessions.remove(sessionId)
             if (runs.isEmpty()) RunService.stop(context)
+            if (tokens > 0) contextUsed = tokens
             if (ctx != null) {
                 val old = getTurn(sessionId, ctx.index)
                 if (old != null) {
@@ -424,14 +452,19 @@ class AgySession(private val context: Context) {
                     setTurn(sessionId, ctx.index, old.copy(
                         text = ctx.acc.toString(),
                         meta = when {
-                            err != null -> "失败 · " + err.optString("message")
+                            err != null -> "失败 · $errMsg"
                             stopped == "cancelled" -> "agy · 已停止"
                             tokens > 0 -> "agy · ${tokens / 1000}k tok"
                             else -> "agy · 完成"
                         },
                         thought = thought,
                         status = status,
+                        snapshotRef = ctx.snapshotRef,
+                        snapshotHost = ctx.snapshotHost,
                     ))
+                    if (ctx.snapshotRef.isNotEmpty() && ctx.snapshotHost.isNotEmpty()) {
+                        Thread { computeChangedFiles(sessionId, ctx) }.start()
+                    }
                 }
             }
             pendingPerm = null
@@ -449,6 +482,10 @@ class AgySession(private val context: Context) {
     private fun fail(session: Session, msg: String) {
         main.post {
             val ctx = runs.remove(session.id)
+            if (ctx != null && !ctx.retried && shouldAutoRetry(msg)) {
+                retryRun(session.id, ctx, msg)
+                return@post
+            }
             runningSessions.remove(session.id)
             if (runs.isEmpty()) RunService.stop(context)
             ctx?.let { c ->
@@ -456,6 +493,102 @@ class AgySession(private val context: Context) {
             }
             save()
         }
+    }
+
+    private fun shouldAutoRetry(errMsg: String): Boolean {
+        if (errMsg.isBlank()) return false
+        val low = errMsg.lowercase()
+        return !low.contains("security_blocked") && !low.contains("cancel")
+    }
+
+    private fun retryRun(sessionId: String, prev: RunCtx, errMsg: String) {
+        val session = sessionOf(sessionId) ?: return
+        val retryCtx = RunCtx(sessionId, prev.index, prev.prompt, prev.imagePath, prev.mimeType, retried = true).apply {
+            snapshotRef = prev.snapshotRef
+            snapshotHost = prev.snapshotHost
+            untrackedBefore = prev.untrackedBefore
+        }
+        runs[sessionId] = retryCtx
+        getTurn(sessionId, prev.index)?.let {
+            setTurn(sessionId, prev.index, it.copy(text = "", meta = "agy · 失败自动重试中…", status = RunStatus.RUNNING))
+        }
+        RunService.updateStatus("agy · 自动重试中")
+        val retryPrompt = "上一轮执行失败，报错信息如下：\n$errMsg\n\n请根据报错修正后重新完成任务：\n${prev.prompt}"
+        Thread { runPrompt(session, retryPrompt, prev.imagePath, prev.mimeType) }.start()
+    }
+
+    private fun captureGitSnapshot(session: Session, ctx: RunCtx) {
+        val host = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
+        runCatching {
+            val check = execSu("git -C ${shq(host)} rev-parse --is-inside-work-tree 2>/dev/null")
+            val inside = check.inputStream.bufferedReader().readText().trim().also { check.waitFor() }
+            if (inside != "true") return
+            val stashP = execSu("git -C ${shq(host)} stash create 2>/dev/null")
+            val stashRef = stashP.inputStream.bufferedReader().readText().trim().also { stashP.waitFor() }
+            val ref = stashRef.ifEmpty {
+                val headP = execSu("git -C ${shq(host)} rev-parse HEAD 2>/dev/null")
+                headP.inputStream.bufferedReader().readText().trim().also { headP.waitFor() }
+            }
+            val untrackedP = execSu("git -C ${shq(host)} ls-files --others --exclude-standard 2>/dev/null")
+            val untracked = untrackedP.inputStream.bufferedReader().readText().lines()
+                .map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                .also { untrackedP.waitFor() }
+            if (ref.isNotEmpty()) {
+                ctx.snapshotRef = ref
+                ctx.snapshotHost = host
+                ctx.untrackedBefore = untracked
+            }
+        }
+    }
+
+    private fun computeChangedFiles(sessionId: String, ctx: RunCtx) {
+        val host = ctx.snapshotHost
+        val ref = ctx.snapshotRef
+        val changed = runCatching {
+            val diffP = execSu("git -C ${shq(host)} diff --name-only ${shq(ref)} 2>/dev/null")
+            val tracked = diffP.inputStream.bufferedReader().readText().lines()
+                .map { it.trim() }.filter { it.isNotEmpty() }.also { diffP.waitFor() }
+            val untP = execSu("git -C ${shq(host)} ls-files --others --exclude-standard 2>/dev/null")
+            val added = untP.inputStream.bufferedReader().readText().lines()
+                .map { it.trim() }.filter { it.isNotEmpty() && !ctx.untrackedBefore.contains(it) }
+                .also { untP.waitFor() }
+            (tracked + added).distinct()
+        }.getOrDefault(emptyList())
+        if (changed.isEmpty()) return
+        main.post {
+            getTurn(sessionId, ctx.index)?.let {
+                setTurn(sessionId, ctx.index, it.copy(changedFiles = changed))
+                save()
+            }
+        }
+    }
+
+    /** 一键撤销某一轮对工作区文件的改动。 */
+    fun revertTurn(turnIndex: Int) {
+        val sessionId = currentId ?: return
+        val t = turns.getOrNull(turnIndex) ?: return
+        if (t.reverted || t.snapshotRef.isEmpty() || t.snapshotHost.isEmpty() || t.changedFiles.isEmpty()) return
+        Thread {
+            val host = t.snapshotHost
+            val ref = t.snapshotRef
+            val cmds = t.changedFiles.joinToString("; ") { path ->
+                "if git -C ${shq(host)} cat-file -e ${shq("$ref:$path")} 2>/dev/null; then " +
+                    "git -C ${shq(host)} checkout ${shq(ref)} -- ${shq(path)}; " +
+                    "else rm -f ${shq("$host/$path")}; fi"
+            }
+            val ok = runCatching { execSu(cmds).waitFor() == 0 }.getOrDefault(false)
+            main.post {
+                if (ok) {
+                    getTurn(sessionId, turnIndex)?.let {
+                        setTurn(sessionId, turnIndex, it.copy(reverted = true))
+                    }
+                    initLog = "已撤销 ${t.changedFiles.size} 个文件的改动"
+                    save()
+                } else {
+                    initLog = "撤销失败，请检查工作区状态"
+                }
+            }
+        }.start()
     }
 
     private fun sessionOf(id: String): Session? = sessions.firstOrNull { it.id == id }
@@ -648,6 +781,18 @@ class AgySession(private val context: Context) {
                         )
                     }
                     setTurn(sessionId, ctx.index, cur.copy(tools = list))
+                }
+            }
+
+            "usage_update" -> {
+                val u = update.optJSONObject("usage") ?: update
+                val used = u.optInt("used", u.optInt("totalTokens", u.optInt("contextTokens", 0)))
+                val size = u.optInt("size", u.optInt("limit", u.optInt("maxTokens", 0)))
+                if (used > 0 || size > 0) {
+                    main.post {
+                        if (used > 0) contextUsed = used
+                        if (size > 0) contextLimit = size
+                    }
                 }
             }
 
