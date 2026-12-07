@@ -1,4 +1,4 @@
-package com.eta.agy
+package com.agyapp.client
 
 import android.app.ActivityOptions
 import android.content.Context

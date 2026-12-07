@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.eta.agy"
+    namespace = "com.agyapp.client"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
-        applicationId = "com.eta.agy"
+        applicationId = "com.agyapp.client"
         minSdk = 33
         targetSdk = 37
         versionCode = 1

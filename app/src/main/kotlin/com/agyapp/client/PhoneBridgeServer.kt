@@ -1,4 +1,4 @@
-package com.eta.agy
+package com.agyapp.client
 
 import android.content.ClipData
 import android.content.ClipboardManager

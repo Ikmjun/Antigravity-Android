@@ -1,4 +1,4 @@
-package com.eta.agy
+package com.agyapp.client
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring

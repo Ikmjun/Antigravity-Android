@@ -1,4 +1,4 @@
-package com.eta.agy
+package com.agyapp.client
 
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -17,7 +17,7 @@ import java.util.UUID
  */
 object CronScheduler {
 
-    const val ACTION_CRON_FIRE = "com.eta.agy.CRON_FIRE"
+    const val ACTION_CRON_FIRE = "com.agyapp.client.CRON_FIRE"
     const val EXTRA_TASK_ID = "task_id"
 
     private const val CRON_FILE = "cron_tasks.json"

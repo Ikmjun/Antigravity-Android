@@ -1,4 +1,4 @@
-package com.eta.agy
+package com.agyapp.client
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle

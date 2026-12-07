@@ -1,4 +1,4 @@
-package com.eta.agy
+package com.agyapp.client
 
 import android.content.Context
 import java.io.File
@@ -50,8 +50,8 @@ exec /system/bin/sh "${'$'}@"
 #!/system/bin/sh
 # agyapp phone-ctl - 通用极速无障碍/SoM 控屏引擎
 
-SELF_PKG="com.eta.agy"
-SELF_ACT="com.eta.agy/.MainActivity"
+SELF_PKG="com.agyapp.client"
+SELF_ACT="com.agyapp.client/.MainActivity"
 NATIVE_AGY="/data/local/tmp/agy/bin/antigravity"
 AGY_HOME="/data/local/tmp/agy/home"
 ENV_FILE="${'$'}{AGY_BRIDGE_ENV:-$defaultBridgeEnv}"

@@ -1,4 +1,4 @@
-package com.eta.agy
+package com.agyapp.client
 
 import org.json.JSONObject
 import java.io.BufferedReader

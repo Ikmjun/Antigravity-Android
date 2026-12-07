@@ -25,7 +25,9 @@
 
     <application
         android:name=".AgyApp"
-        android:label="agy"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Agy">
         <activity
@@ -72,7 +74,7 @@
             android:name=".CronReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="com.eta.agy.CRON_FIRE" />
+                <action android:name="com.agyapp.client.CRON_FIRE" />
             </intent-filter>
         </receiver>
 

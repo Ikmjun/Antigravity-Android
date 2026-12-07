@@ -1,4 +1,4 @@
-package com.eta.agy
+package com.agyapp.client
 
 import org.json.JSONArray
 import org.json.JSONObject

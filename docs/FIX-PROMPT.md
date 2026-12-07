@@ -1,6 +1,6 @@
 # agyapp 施工单（合并版）
 
-> 交给 FoldAgy 执行。工程 `/workspace/agyapp`，包名 `com.eta.agy`。
+> 交给 FoldAgy 执行。工程 `/workspace/agyapp`，包名 `com.agyapp.client`。
 > 分四段：P0 空壳修复 / P1 清理 / P2 行为说明 / P3 COUI 合规改造。
 > 改完自己 `sh build.sh assembleDebug` 通过后交回构建方验证。
 
@@ -10,7 +10,7 @@
 
 现状：`AgySession` 有 `loadCronTasks/saveCronTasks/addCronTask/removeCronTask`，`SettingsScreen` 有增删 UI，全工程无 `AlarmManager`/`WorkManager`/任何定时器，任务永不执行。
 
-1. 新增 `CronScheduler.kt`（object）：`parse(schedule)` 支持 `*`、`*/n`、`a,b`、`a-b`；`nextTrigger(schedule, from)` 本地时区算下一次；`schedule(ctx, task)` 用 `AlarmManager.setExactAndAllowWhileIdle(RTC_WAKEUP, next, pi)`，PendingIntent action 固定 `com.eta.agy.CRON_FIRE`、`requestCode = task.id.hashCode()`，set 前先 cancel；`rescheduleAll(ctx)`、`onFired(ctx, taskId)`（写回 `lastRunAt` 后重排）。
+1. 新增 `CronScheduler.kt`（object）：`parse(schedule)` 支持 `*`、`*/n`、`a,b`、`a-b`；`nextTrigger(schedule, from)` 本地时区算下一次；`schedule(ctx, task)` 用 `AlarmManager.setExactAndAllowWhileIdle(RTC_WAKEUP, next, pi)`，PendingIntent action 固定 `com.agyapp.client.CRON_FIRE`、`requestCode = task.id.hashCode()`，set 前先 cancel；`rescheduleAll(ctx)`、`onFired(ctx, taskId)`（写回 `lastRunAt` 后重排）。
 2. 新增 `CronReceiver`（`exported=false`）：`onReceive` 启 `RunService`（已存在）并交 `task.prompt`；进程内已有 `AgySession`（`AgyApp` 单例）则复用它新建会话 `send(prompt, emptyList())`；否则存 `pending_cron.json` 等 Application 起来消费。
 3. 同一 `taskId` 59 秒内不重复执行。
 4. `BootReceiver` 调 `CronScheduler.rescheduleAll()`。
@@ -311,7 +311,7 @@ dm.createVirtualDisplay(DISPLAY_NAME, WIDTH, HEIGHT, densityDpi, targetSurface, 
 - 消息流里没有「连接中」这类状态行，状态只在顶栏或底栏出现一次；
 - 深色主题下气泡文字仍可读。
 
-## P5 包名彻底更换（com.eta.agy → com.agyapp.client）
+## P5 包名彻底更换（com.agyapp.client → com.agyapp.client）
 
 已定：`applicationId`、`namespace`、代码目录、`package` 行全部换成 `com.agyapp.client`，不留 eta 痕迹。
 
@@ -320,7 +320,7 @@ dm.createVirtualDisplay(DISPLAY_NAME, WIDTH, HEIGHT, densityDpi, targetSurface, 
 1. `app/build.gradle.kts`：第 7 行 `namespace = "com.agyapp.client"`、第 11 行 `applicationId = "com.agyapp.client"`。
 2. 目录移动：`git mv app/src/main/kotlin/com/eta/agy app/src/main/kotlin/com/agyapp/client`
    （移动后 `com/eta` 空目录要删掉，不要留空壳）。
-3. 30 个 `.kt` 文件首行 `package com.eta.agy` → `package com.agyapp.client`；
+3. 30 个 `.kt` 文件首行 `package com.agyapp.client` → `package com.agyapp.client`；
    同包内没有跨包 import，不需要改 import。
 4. `PhoneCtlInstaller.kt:53-54`：
    `SELF_PKG="com.agyapp.client"`、`SELF_ACT="com.agyapp.client/.MainActivity"`。
@@ -330,7 +330,7 @@ dm.createVirtualDisplay(DISPLAY_NAME, WIDTH, HEIGHT, densityDpi, targetSurface, 
 7. 数据说明（写进提交信息，不必做自动迁移）：换包名 = 全新应用，
    `sessions.json`、`cron_tasks.json`、`bridge.env`、`memories.json`、`personas.json`、SharedPreferences
    都不会继承；无障碍 / 悬浮窗 / 电池白名单 / 通知权限要重新授权。
-   旧包 `com.eta.agy` 与新包可共存，卸载旧包前先把会话导出（设置 → 备份与更新 → 导出会话）。
+   旧包 `com.agyapp.client` 与新包可共存，卸载旧包前先把会话导出（设置 → 备份与更新 → 导出会话）。
 
 验收：
 

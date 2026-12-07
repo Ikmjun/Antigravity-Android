@@ -1,4 +1,4 @@
-package com.eta.agy
+package com.agyapp.client
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
