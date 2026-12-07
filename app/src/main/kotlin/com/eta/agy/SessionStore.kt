@@ -1,0 +1,140 @@
+package com.eta.agy
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+/**
+ * 会话表：一个会话持有历史与配置，一个 run 持有一次执行。
+ * 落盘为 sessions.json（所有会话 + 当前会话 id）。
+ */
+data class Session(
+    val id: String,
+    var title: String,
+    var createdAt: Long,
+    var updatedAt: Long,
+    var agyId: String? = null,
+    var workspace: Int = 0,
+    var auto: Boolean = false,
+    var model: String? = null,
+    var turns: List<Turn> = emptyList(),
+)
+
+class SessionStore(private val file: File) {
+
+    fun load(): Pair<List<Session>, String?> {
+        if (!file.exists()) return emptyList<Session>() to null
+        return parse(file.readText())
+    }
+
+    /** 解析一份 sessions.json 文本（导入用）。 */
+    fun loadFromText(text: String): List<Session> = parse(text).first
+
+    private fun parse(text: String): Pair<List<Session>, String?> {
+        return runCatching {
+            val root = JSONObject(text)
+            val arr = root.optJSONArray("sessions") ?: JSONArray()
+            val list = ArrayList<Session>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val turns = ArrayList<Turn>()
+                o.optJSONArray("turns")?.let { ta ->
+                    for (j in 0 until ta.length()) turns.add(turnFrom(ta.getJSONObject(j)))
+                }
+                list.add(
+                    Session(
+                        id = o.optString("id", UUID.randomUUID().toString()),
+                        title = o.optString("title", "新对话"),
+                        createdAt = o.optLong("createdAt", 0L),
+                        updatedAt = o.optLong("updatedAt", 0L),
+                        agyId = o.optString("agyId").ifEmpty { null },
+                        workspace = o.optInt("workspace"),
+                        auto = o.optBoolean("auto"),
+                        model = o.optString("model").ifEmpty { null },
+                        turns = turns,
+                    ),
+                )
+            }
+            list to root.optString("current").ifEmpty { null }
+        }.getOrDefault(emptyList<Session>() to null)
+    }
+
+    fun save(sessions: List<Session>, currentId: String?) {
+        runCatching {
+            val arr = JSONArray()
+            sessions.forEach { s ->
+                val turns = JSONArray()
+                s.turns.forEach { turns.put(turnTo(it)) }
+                arr.put(
+                    JSONObject()
+                        .put("id", s.id)
+                        .put("title", s.title)
+                        .put("createdAt", s.createdAt)
+                        .put("updatedAt", s.updatedAt)
+                        .put("agyId", s.agyId ?: "")
+                        .put("workspace", s.workspace)
+                        .put("auto", s.auto)
+                        .put("model", s.model ?: "")
+                        .put("turns", turns),
+                )
+            }
+            JSONObject().put("sessions", arr).put("current", currentId ?: "").toString().let { file.writeText(it) }
+        }
+    }
+
+    private fun turnTo(t: Turn): JSONObject {
+        val tools = JSONArray()
+        t.tools.forEach { c ->
+            tools.put(
+                JSONObject()
+                    .put("name", c.name)
+                    .put("detail", c.detail)
+                    .put("output", c.output)
+                    .put("failed", c.failed)
+                    .put("expanded", c.expanded)
+                    .put("imagePath", c.imagePath ?: ""),
+            )
+        }
+        return JSONObject()
+            .put("role", t.role.name)
+            .put("text", t.text)
+            .put("meta", t.meta)
+            .put("imagePath", t.imagePath ?: "")
+            .put("thought", t.thought)
+            .put("runId", t.runId)
+            .put("status", t.status.name)
+            .put("tools", tools)
+    }
+
+    private fun turnFrom(o: JSONObject): Turn {
+        val tools = mutableListOf<ToolCall>()
+        o.optJSONArray("tools")?.let { ta ->
+            for (j in 0 until ta.length()) {
+                val c = ta.getJSONObject(j)
+                tools.add(
+                    ToolCall(
+                        name = c.optString("name"),
+                        detail = c.optString("detail"),
+                        output = c.optString("output"),
+                        running = false,
+                        failed = c.optBoolean("failed"),
+                        expanded = c.optBoolean("expanded"),
+                        imagePath = c.optString("imagePath").ifEmpty { null },
+                    ),
+                )
+            }
+        }
+        return Turn(
+            role = runCatching { Role.valueOf(o.optString("role", "Agent")) }.getOrDefault(Role.Agent),
+            text = o.optString("text"),
+            meta = o.optString("meta"),
+            tools = tools,
+            thought = o.optInt("thought"),
+            imagePath = o.optString("imagePath").ifEmpty { null },
+            runId = o.optString("runId"),
+            status = runCatching { RunStatus.valueOf(o.optString("status", "FINISHED")) }
+                .getOrDefault(RunStatus.FINISHED),
+        )
+    }
+}

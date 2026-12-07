@@ -1,0 +1,664 @@
+package com.eta.agy
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.speech.RecognizerIntent
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.itos.coui.button.Button
+import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.Scaffold
+import com.itos.coui.messageinput.CouiMessageInputAction
+import com.itos.coui.messageinput.MessageInputBar
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
+import com.itos.coui.theme.CouiTheme
+import com.itos.coui.topappbar.TopAppBar
+
+@Composable
+fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
+    CouiTheme {
+        val cs = CouiTheme.colorScheme
+        val ctx = LocalContext.current
+        val clipboard = LocalClipboardManager.current
+        val input = rememberTextFieldState()
+        val listState = rememberLazyListState()
+
+        var drawerOpen by remember { mutableStateOf(false) }
+        var modelPicker by remember { mutableStateOf(false) }
+        var renameTarget by remember { mutableStateOf<Session?>(null) }
+        var attachment by remember { mutableStateOf<Uri?>(null) }
+        var editTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
+        var previewImage by remember { mutableStateOf<String?>(null) }
+        var listening by remember { mutableStateOf(false) }
+        var voiceTick by remember { mutableStateOf(0) }
+
+        fun copy(text: String) {
+            clipboard.setText(AnnotatedString(text))
+            Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show()
+        }
+
+        val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            val said = if (res.resultCode == Activity.RESULT_OK)
+                res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() else null
+            if (!said.isNullOrBlank()) {
+                val old = input.text.toString()
+                input.edit { replace(0, length, if (old.isBlank()) said else old + said) }
+            }
+            if (listening) voiceTick++
+        }
+
+        LaunchedEffect(voiceTick) {
+            if (voiceTick > 0 && listening) {
+                runCatching {
+                    voiceLauncher.launch(
+                        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN"),
+                    )
+                }
+            }
+        }
+
+        val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            if (uri != null) {
+                attachment = uri
+                Toast.makeText(ctx, "已附图，发送时随消息一起给模型", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        LaunchedEffect(s.turns.size, s.turns.lastOrNull()?.text, s.turns.lastOrNull()?.tools?.size) {
+            if (s.turns.isNotEmpty()) listState.animateScrollToItem(s.turns.lastIndex)
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                // 只在左边缘 24dp 起手的横滑接管，避免吃掉列表滚动
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (down.position.x > 24.dp.toPx()) return@awaitEachGesture
+                        var dragged = 0f
+                        var active = false
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) break
+                            val dx = ch.position.x - down.position.x
+                            if (!active && dx > 40.dp.toPx()) active = true
+                            if (active) {
+                                dragged = dx
+                                ch.consume()
+                            }
+                        }
+                        if (active && dragged > size.width * 0.25f) drawerOpen = true
+                    }
+                },
+        ) {
+            Scaffold(
+                topBar = {
+                    Column {
+                        TopAppBar(
+                            title = { Text(text = "agy", kind = CouiTextKind.TopBar) },
+                            navigationIcon = {
+                                Text(
+                                    text = "菜单",
+                                    kind = CouiTextKind.ItemValue,
+                                    color = cs.accent,
+                                    modifier = Modifier.clickable { drawerOpen = true },
+                                )
+                            },
+                            actions = {
+                                Text(
+                                    text = s.model.removePrefix("gemini-4-"),
+                                    kind = CouiTextKind.ItemValue,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.clickable { modelPicker = true },
+                                )
+                                Spacer(Modifier.width(14.dp))
+                                Text(
+                                    text = "设置",
+                                    kind = CouiTextKind.ItemValue,
+                                    color = cs.accent,
+                                    modifier = Modifier.clickable { onOpenSettings() },
+                                )
+                                Spacer(Modifier.width(16.dp))
+                            },
+                        )
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = s.work.label,
+                                kind = CouiTextKind.GroupFooter,
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier.clickable { s.nextWorkspace() },
+                            )
+                            Text(text = "  ·  ", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                            Text(
+                                text = if (s.autoApprove) "自动批准" else "逐个审批",
+                                kind = CouiTextKind.GroupFooter,
+                                color = if (s.autoApprove) cs.onSurfaceVariant else cs.accent,
+                                modifier = Modifier.clickable { s.autoApprove = !s.autoApprove },
+                            )
+                            if (s.quota.isNotEmpty()) {
+                                Text(text = "  ·  ", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                                Text(text = s.quota, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                            }
+                            Text(text = "  ·  ", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                            Text(text = s.acpState, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                        }
+                    }
+                },
+                bottomBar = {
+                    Column {
+                        s.pendingPerm?.let { perm -> PermissionCard(perm, s) }
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            MessageInputBar(
+                                state = input,
+                                onSubmit = { submit(s, input, attachment) { attachment = null } },
+                                placeholder = when {
+                                    s.running -> "正在跑，可以继续排队"
+                                    attachment != null -> "已附图，点右侧发送"
+                                    else -> "说点什么"
+                                },
+                                leadingAction = CouiMessageInputAction(
+                                    icon = rememberVectorPainter(CouiIcons.Filled.Photo),
+                                    contentDescription = "附图",
+                                    onClick = { pickImage.launch("image/*") },
+                                ),
+                                trailingAction = CouiMessageInputAction(
+                                    icon = rememberVectorPainter(CouiIcons.Filled.Microphone),
+                                    contentDescription = "语音输入",
+                                    onClick = {
+                                        listening = !listening
+                                        if (listening) {
+                                            runCatching {
+                                                voiceLauncher.launch(
+                                                    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN"),
+                                                )
+                                            }
+                                        }
+                                    },
+                                ),
+                                primaryAction = if (s.running) {
+                                    CouiMessageInputAction(
+                                        icon = rememberVectorPainter(CouiIcons.Outlined.Close),
+                                        contentDescription = "停止",
+                                        onClick = { s.stop() },
+                                    )
+                                } else {
+                                    CouiMessageInputAction(
+                                        icon = rememberVectorPainter(CouiIcons.Outlined.Send),
+                                        contentDescription = "发送",
+                                        onClick = { submit(s, input, attachment) { attachment = null } },
+                                    )
+                                },
+                            )
+                        }
+                    }
+                },
+            ) { padding ->
+                if (s.turns.isEmpty()) {
+                    Box(Modifier.fillMaxSize().padding(padding).padding(horizontal = 24.dp, vertical = 28.dp)) {
+                        Text(
+                            text = if (!s.runtimeReady)
+                                "运行时缺失，去右上角「设置」里点「重新初始化运行时」。"
+                            else
+                                "当前工作区：${s.work.label}（${s.work.host}）\n通道：${s.acpState} · 权限：${if (s.autoApprove) "自动批准" else "逐个审批"}\n说点什么，它会跑命令、改文件，过程显示在这里。",
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().padding(padding),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                    ) {
+                        itemsIndexed(s.turns) { i, turn ->
+                            TurnRow(
+                                turn = turn,
+                                turnIndex = i,
+                                onCopy = { copy(turn.text) },
+                                onCopyBlock = { copy(it) },
+                                onToggleTool = { ti -> s.toggleTool(i, ti) },
+                                onEdit = { editTarget = i to turn.text },
+                                onImageClick = { previewImage = it },
+                                showRegenerate = i == s.turns.lastIndex &&
+                                    turn.role == Role.Agent && !s.running && turn.text.isNotBlank(),
+                                onRegenerate = { s.regenerate() },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (modelPicker) {
+                OverlayScrim { modelPicker = false }
+                LazyColumn(Modifier.fillMaxWidth().background(cs.background).padding(vertical = 12.dp)) {
+                    item {
+                        Text(
+                            text = "选择模型（session/set_model）",
+                            kind = CouiTextKind.GroupFooter,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    items(s.models) { id ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                s.pickModel(id); modelPicker = false
+                            }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                text = id,
+                                kind = CouiTextKind.ItemSummary,
+                                color = if (id == s.model) cs.accent else cs.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (drawerOpen) {
+                DrawerContent(
+                    s = s,
+                    onPick = { s.select(it.id); drawerOpen = false },
+                    onDelete = { s.deleteSession(it.id) },
+                    onRename = { renameTarget = it },
+                    onFork = { target ->
+                        if (target.id != s.currentId) s.select(target.id)
+                        s.forkCurrent()
+                        drawerOpen = false
+                    },
+                    onNew = { s.newSession(); drawerOpen = false },
+                    onSettings = { drawerOpen = false; onOpenSettings() },
+                    onClose = { drawerOpen = false },
+                )
+            }
+
+            editTarget?.let { (idx, text) ->
+                EditDialog(
+                    initial = text,
+                    onCancel = { editTarget = null },
+                    onConfirm = { newText ->
+                        s.editAndResend(idx, newText)
+                        editTarget = null
+                    },
+                )
+            }
+
+            renameTarget?.let { target ->
+                RenameDialog(
+                    initial = target.title,
+                    onCancel = { renameTarget = null },
+                    onConfirm = { title ->
+                        s.renameSession(target.id, title)
+                        renameTarget = null
+                    },
+                )
+            }
+
+            previewImage?.let { path ->
+                ImagePreviewOverlay(path) { previewImage = null }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionCard(perm: PermRequest, s: AgySession) {
+    val cs = CouiTheme.colorScheme
+    val allow = perm.options.firstOrNull { it.first == "allow" }?.first ?: perm.options.firstOrNull()?.first
+    val deny = perm.options.firstOrNull { it.first == "deny" }?.first ?: perm.options.lastOrNull()?.first
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .border(1.dp, cs.accent, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+    ) {
+        Text(
+            text = "需要批准 · " + perm.tool.ifEmpty { perm.title },
+            kind = CouiTextKind.ItemTitle,
+            color = cs.onSurface,
+        )
+        if (perm.title.isNotEmpty() && perm.title != perm.tool) {
+            Text(text = perm.title, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row {
+            Spacer(Modifier.weight(1f))
+            Button(text = "拒绝", onClick = { deny?.let { s.approvePerm(it) } })
+            Spacer(Modifier.width(10.dp))
+            Button(text = "允许", onClick = { allow?.let { s.approvePerm(it) } }, style = CouiButtonStyle.Primary)
+        }
+    }
+}
+
+@Composable
+private fun Thumb(path: String, onClick: () -> Unit) {
+    val cs = CouiTheme.colorScheme
+    val bmp = remember(path) { runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull() } ?: return
+    Image(
+        bitmap = bmp.asImageBitmap(),
+        contentDescription = null,
+        modifier = Modifier
+            .padding(top = 6.dp)
+            .height(120.dp)
+            .border(1.dp, cs.outlineVariant, RoundedCornerShape(10.dp))
+            .clickable { onClick() },
+    )
+}
+
+@Composable
+private fun ImagePreviewOverlay(path: String, onClose: () -> Unit) {
+    val bmp = remember(path) { runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull() }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xE6000000))
+            .clickable { onClose() },
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+            )
+        }
+        Text(
+            text = "关闭",
+            kind = CouiTextKind.ItemTitle,
+            color = Color.White,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 42.dp, end = 20.dp)
+                .clickable { onClose() },
+        )
+    }
+}
+
+@Composable
+private fun EditDialog(initial: String, onCancel: () -> Unit, onConfirm: (String) -> Unit) {
+    val cs = CouiTheme.colorScheme
+    var value by remember { mutableStateOf(initial) }
+    Box(Modifier.fillMaxSize()) {
+        OverlayScrim(onCancel)
+        Column(
+            Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth(0.9f)
+                .background(cs.background, RoundedCornerShape(20.dp))
+                .padding(16.dp),
+        ) {
+            Text(text = "编辑后重发（会丢弃之后的消息）", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+            Spacer(Modifier.height(10.dp))
+            BasicTextField(
+                value = value,
+                onValueChange = { value = it },
+                textStyle = TextStyle(fontSize = 15.sp, color = cs.onSurface),
+                cursorBrush = SolidColor(cs.accent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(110.dp)
+                    .background(cs.surface.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(1f))
+                Button(text = "取消", onClick = onCancel)
+                Spacer(Modifier.width(10.dp))
+                Button(
+                    text = "重发",
+                    onClick = { if (value.isNotBlank()) onConfirm(value.trim()) else onCancel() },
+                    style = CouiButtonStyle.Primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayScrim(onClick: () -> Unit) {
+    val cs = CouiTheme.colorScheme
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(cs.surface.copy(alpha = 0.45f))
+            .clickable { onClick() },
+    )
+}
+
+@Composable
+private fun RenameDialog(initial: String, onCancel: () -> Unit, onConfirm: (String) -> Unit) {
+    val cs = CouiTheme.colorScheme
+    var value by remember { mutableStateOf(initial) }
+    Box(Modifier.fillMaxSize()) {
+        OverlayScrim(onCancel)
+        Column(
+            Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth(0.86f)
+                .background(cs.background, RoundedCornerShape(20.dp))
+                .padding(16.dp),
+        ) {
+            Text(text = "重命名会话", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+            Spacer(Modifier.height(10.dp))
+            BasicTextField(
+                value = value,
+                onValueChange = { value = it },
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 15.sp, color = cs.onSurface),
+                cursorBrush = SolidColor(cs.accent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(cs.surface.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(1f))
+                Button(text = "取消", onClick = onCancel)
+                Spacer(Modifier.width(10.dp))
+                Button(
+                    text = "确定",
+                    onClick = { if (value.isNotBlank()) onConfirm(value.trim()) else onCancel() },
+                    style = CouiButtonStyle.Primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TurnRow(
+    turn: Turn,
+    turnIndex: Int,
+    onCopy: () -> Unit,
+    onCopyBlock: (String) -> Unit,
+    onToggleTool: (Int) -> Unit,
+    onEdit: () -> Unit,
+    onImageClick: (String) -> Unit,
+    showRegenerate: Boolean,
+    onRegenerate: () -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val metaColor = when {
+        turn.failed || turn.running -> cs.accent
+        else -> cs.onSurfaceVariant
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .combinedClickable(onClick = {}, onLongClick = onCopy),
+    ) {
+        Row {
+            Text(text = turn.meta, kind = CouiTextKind.GroupFooter, color = metaColor)
+            if (turn.thought > 0) {
+                Spacer(Modifier.width(8.dp))
+                Text(text = "思考 ${turn.thought}", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+            }
+        }
+
+        turn.tools.forEachIndexed { ti, call -> ToolCard(call, onImageClick) { onToggleTool(ti) } }
+
+        if (turn.text.isNotEmpty()) {
+            if (turn.role == Role.Agent) {
+                MarkdownBody(
+                    text = turn.text,
+                    color = cs.onSurface,
+                    muted = cs.onSurfaceVariant,
+                    accent = cs.accent,
+                    onCopy = onCopyBlock,
+                )
+            } else {
+                Text(text = turn.text, kind = CouiTextKind.ItemTitle, color = cs.onSurfaceVariant)
+            }
+        }
+
+        if (turn.imagePath != null) {
+            Thumb(turn.imagePath) { onImageClick(turn.imagePath) }
+        }
+
+        if (turn.role == Role.User) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "编辑重发",
+                kind = CouiTextKind.GroupFooter,
+                color = cs.accent,
+                modifier = Modifier.clickable { onEdit() },
+            )
+        }
+
+        if (showRegenerate) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "重新生成",
+                kind = CouiTextKind.GroupFooter,
+                color = cs.accent,
+                modifier = Modifier.clickable { onRegenerate() },
+            )
+        }
+    }
+}
+
+/** 工具调用卡片：名字 + 参数摘要 + 输出（超过 4 行折叠），失败时边框变强调色。 */
+@Composable
+private fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onToggle: () -> Unit) {
+    val cs = CouiTheme.colorScheme
+    val expanded = call.expanded
+    val status = when {
+        call.running -> "运行中"
+        call.failed -> "失败"
+        else -> "完成"
+    }
+    val edge = when {
+        call.failed -> cs.accent
+        call.running -> cs.accent.copy(alpha = 0.6f)
+        else -> cs.outlineVariant
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+            .border(1.dp, edge, RoundedCornerShape(12.dp))
+            .clickable { onToggle() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row {
+            Text(text = call.name, kind = CouiTextKind.ItemValue, color = cs.onSurface)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = status,
+                kind = CouiTextKind.GroupFooter,
+                color = if (call.failed || call.running) cs.accent else cs.onSurfaceVariant,
+            )
+        }
+        if (call.detail.isNotEmpty()) {
+            Text(text = call.detail, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+        }
+        if (call.imagePath != null) {
+            Thumb(call.imagePath) { onImageClick(call.imagePath) }
+        }
+        if (call.output.isNotBlank()) {
+            val lines = call.output.trim().lines()
+            val shown = if (expanded) lines else lines.take(4)
+            Text(text = shown.joinToString("\n"), kind = CouiTextKind.GroupFooter, color = cs.onSurface)
+            if (lines.size > 4) {
+                Text(
+                    text = if (expanded) "收起" else "展开 ${lines.size} 行",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.accent,
+                )
+            }
+        }
+    }
+}
+
+private fun submit(s: AgySession, state: TextFieldState, attachment: Uri?, onSent: () -> Unit) {
+    val text = state.text.toString().trim()
+    if (text.isEmpty() && attachment == null) return
+    s.send(text, attachment)
+    state.clearText()
+    onSent()
+}

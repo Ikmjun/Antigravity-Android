@@ -1,0 +1,1056 @@
+package com.eta.agy
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+enum class Role { User, Agent }
+
+enum class RunStatus { RUNNING, FINISHED, CANCELLED, FAILED }
+
+data class ToolCall(
+    val name: String,
+    val detail: String,
+    val output: String = "",
+    val running: Boolean = true,
+    val failed: Boolean = false,
+    val expanded: Boolean = false,
+    val imagePath: String? = null,
+)
+
+data class Turn(
+    val role: Role,
+    val text: String,
+    val meta: String,
+    val imagePath: String? = null,
+    val tools: List<ToolCall> = emptyList(),
+    val thought: Int = 0,
+    val runId: String = "",
+    val status: RunStatus = RunStatus.FINISHED,
+) {
+    val running: Boolean get() = status == RunStatus.RUNNING
+    val failed: Boolean get() = status == RunStatus.FAILED
+}
+
+data class Workspace(val label: String, val host: String)
+
+data class PermRequest(
+    val requestId: Int,
+    val tool: String,
+    val title: String,
+    val options: List<Pair<String, String>>,
+)
+
+/** 一次进行中的 run：会话 + 回合下标 + 累计正文 + 工具 id 映射。 */
+private class RunCtx(val sessionId: String, var index: Int) {
+    val acc = StringBuilder()
+    val toolIds = HashMap<String, Int>()
+}
+
+/**
+ * 会话与执行分离；执行走 ACP 常驻进程。
+ * 多个会话可以各跑各的（一个 agy acp 进程承载多个 session）。
+ */
+class AgySession(private val context: Context) {
+
+    val workspaces = mutableStateListOf(
+        Workspace("余额岛", "/data/local/tmp/eta/balance-island"),
+        Workspace("NexioUI", "/data/local/tmp/eta/NexioUI"),
+        Workspace("agyapp", "/data/local/tmp/eta/agyapp"),
+        Workspace("整个 eta", "/data/local/tmp/eta"),
+    )
+
+    private val store = SessionStore(File(context.filesDir, "sessions.json"))
+    val sessions = mutableStateListOf<Session>()
+    var currentId by mutableStateOf<String?>(null)
+        private set
+
+    val turns = mutableStateListOf<Turn>()
+
+    var autoApprove by mutableStateOf(true)
+    var workIndex by mutableStateOf(0)
+    var quota by mutableStateOf("")
+    var version by mutableStateOf("")
+    var runtimeReady by mutableStateOf(File(NATIVE).exists())
+        private set
+    var suReady by mutableStateOf(File("/system/bin/su").exists())
+        private set
+    var a11yReady by mutableStateOf(AgyAccessibilityService.isReady())
+        private set
+    var bridgePort by mutableStateOf(PhoneBridgeServer.activePort)
+        private set
+    var splitMode by mutableStateOf(true)
+        private set
+    var initializing by mutableStateOf(false)
+        private set
+    var initLog by mutableStateOf("")
+        private set
+    var model by mutableStateOf("gemini-4-neon-high")
+        private set
+    val models = mutableStateListOf<String>()
+    var pendingPerm by mutableStateOf<PermRequest?>(null)
+        private set
+    val mcpServers = mutableStateListOf<String>()
+    var mcpCount by mutableStateOf("")
+        private set
+    var pluginCount by mutableStateOf("")
+        private set
+    var acpState by mutableStateOf("未连接")
+        private set
+
+    /** 每个会话是否正在跑（抽屉里显示）。 */
+    val runningSessions = mutableStateListOf<String>()
+
+    val work: Workspace get() = workspaces.getOrElse(workIndex) { workspaces[0] }
+    val running: Boolean get() = currentId != null && runningSessions.contains(currentId)
+
+    private var client: AcpClient? = null
+    private val acpSessions = HashMap<String, String>()   // 我们的会话 id -> ACP session id
+    private val runs = HashMap<String, RunCtx>()          // 我们的会话 id -> 进行中的 run
+    private val waiting = HashMap<String, MutableList<Pair<String, Uri?>>>() // 同会话排队
+    private val main = Handler(Looper.getMainLooper())
+    private val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+    init {
+        val (loaded, current) = store.load()
+        sessions.addAll(loaded)
+        if (sessions.isEmpty()) {
+            val s = newSessionObject()
+            sessions.add(s)
+            select(s.id)
+        } else {
+            select(current ?: sessions.first().id)
+        }
+        val prefs = context.getSharedPreferences("agy", 0)
+        model = prefs.getString("model", "gemini-4-neon-high")
+            ?: "gemini-4-neon-high"
+        splitMode = prefs.getBoolean("split_mode", true)
+        loadCustomWorkspaces(prefs.getString("custom_workspaces", null))
+        Thread {
+            refreshQuota()
+            loadVersion()
+            loadModels()
+        }.start()
+    }
+
+    // ---------- 会话 ----------
+
+    private fun newSessionObject(title: String = "新对话", agyId: String? = null, workspace: Int = workIndex): Session {
+        val now = System.currentTimeMillis()
+        return Session(UUID.randomUUID().toString(), title, now, now, agyId, workspace)
+    }
+
+    fun newSession() {
+        flushCurrent()
+        val s = newSessionObject()
+        sessions.add(0, s)
+        select(s.id)
+    }
+
+    fun select(id: String) {
+        flushCurrent()
+        val s = sessions.firstOrNull { it.id == id } ?: return
+        currentId = id
+        autoApprove = s.auto
+        workIndex = s.workspace
+        s.model?.let { model = it }
+        turns.clear()
+        turns.addAll(s.turns)
+        if (model.isNotEmpty()) acpSessions[id]?.let { sid ->
+            client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", model))
+        }
+        save()
+    }
+
+    fun deleteSession(id: String) {
+        val idx = sessions.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        if (runningSessions.contains(id)) cancel(id)
+        sessions.removeAt(idx)
+        acpSessions.remove(id)
+        if (currentId == id) {
+            val next = sessions.firstOrNull()
+            if (next == null) {
+                val fresh = newSessionObject(); sessions.add(fresh); select(fresh.id)
+            } else {
+                currentId = null; select(next.id)
+            }
+        }
+        save()
+    }
+
+    fun renameSession(id: String, title: String) {
+        sessions.firstOrNull { it.id == id }?.let {
+            it.title = title
+            it.updatedAt = System.currentTimeMillis()
+        }
+        save()
+    }
+
+    /** 从当前会话复制一份分支，接在服务端的 session/fork 上。 */
+    fun forkCurrent() {
+        val s = current() ?: return
+        val acpSid = acpSessions[s.id]
+        if (acpSid == null) {
+            val copy = newSessionObject(s.title + "（副本）", null, s.workspace)
+            copy.turns = turns.toList()
+            sessions.add(0, copy)
+            select(copy.id)
+            return
+        }
+        Thread {
+            ensureClient()
+            val resp = rpc("session/fork", JSONObject().put("sessionId", acpSid), 20000)
+            val newSid = resp?.optJSONObject("result")?.optString("sessionId")
+            main.post {
+                if (newSid.isNullOrEmpty()) {
+                    val copy = newSessionObject(s.title + "（副本）", null, s.workspace)
+                    copy.turns = turns.toList()
+                    sessions.add(0, copy)
+                    select(copy.id)
+                } else {
+                    flushCurrent()
+                    val copy = newSessionObject(s.title + "（副本）", newSid, s.workspace)
+                    copy.turns = turns.toList()
+                    sessions.add(0, copy)
+                    acpSessions[copy.id] = newSid
+                    select(copy.id)
+                }
+            }
+        }.start()
+    }
+
+    fun flushCurrent() {
+        current()?.let { it.turns = turns.toList() }
+    }
+
+    fun save() {
+        flushCurrent()
+        store.save(sessions.toList(), currentId)
+    }
+
+    private fun current(): Session? = sessions.firstOrNull { it.id == currentId }
+
+    // ---------- 执行 ----------
+
+    fun send(prompt: String, image: Uri? = null) {
+        val text = prompt.trim()
+        if (text.isEmpty() && image == null) return
+        val session = current() ?: return
+        if (runs.containsKey(session.id)) {
+            waiting.getOrPut(session.id) { mutableListOf() }.add(text to image)
+            return
+        }
+        start(session, text, image)
+    }
+
+    fun cancel(sessionId: String? = null) {
+        val id = sessionId ?: currentId ?: return
+        val sid = acpSessions[id] ?: return
+        client?.notify("session/cancel", JSONObject().put("sessionId", sid))
+        val ctx = runs[id]
+        if (ctx != null) {
+            getTurn(id, ctx.index)?.let {
+                setTurn(id, ctx.index, it.copy(status = RunStatus.CANCELLED, meta = "agy · 已停止"))
+            }
+        }
+        runs.remove(id)
+        runningSessions.remove(id)
+        save()
+    }
+
+    fun stop() { cancel() }
+
+    /** 重新生成：丢掉最后一条助手回复，用最后一条用户消息重发。 */
+    fun regenerate() {
+        val session = current() ?: return
+        if (runs.containsKey(session.id)) return
+        val lastUser = turns.lastOrNull { it.role == Role.User } ?: return
+        val idx = turns.indexOfLast { it.role == Role.User }
+        if (idx >= 0 && idx + 1 < turns.size && turns[idx + 1].role == Role.Agent) {
+            turns.removeAt(idx + 1)
+        }
+        flushCurrent()
+        start(session, lastUser.text, null)
+    }
+
+    private fun pumpWaiting(sessionId: String) {
+        val list = waiting[sessionId] ?: return
+        if (list.isEmpty()) return
+        val (prompt, image) = list.removeAt(0)
+        sessionOf(sessionId)?.let { start(it, prompt, image) }
+    }
+
+    /** 编辑某条用户消息后重发：截断该条之后的历史，再发。 */
+    fun editAndResend(index: Int, newText: String) {
+        val session = current() ?: return
+        if (runs.containsKey(session.id)) return
+        if (index !in turns.indices) return
+        while (turns.size > index) turns.removeAt(turns.lastIndex)
+        flushCurrent(); save()
+        start(session, newText.trim(), null)
+    }
+
+    /** 合并一份导出的 sessions.json。 */
+    fun importSessions(uri: Uri) {
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull() ?: return
+        val parsed = runCatching { SessionStore(File(context.filesDir, "sessions.json")).loadFromText(text) }.getOrNull() ?: return
+        val existing = sessions.map { it.id }.toHashSet()
+        val added = parsed.filterNot { existing.contains(it.id) }
+        sessions.addAll(added)
+        save()
+        main.post { initLog = "已导入 ${added.size} 个会话" }
+    }
+
+    /** 工具卡片展开/收起，状态随会话落盘。 */
+    fun toggleTool(turnIndex: Int, toolIndex: Int) {
+        val t = turns.getOrNull(turnIndex) ?: return
+        val tools = t.tools.toMutableList()
+        if (toolIndex !in tools.indices) return
+        tools[toolIndex] = tools[toolIndex].copy(expanded = !tools[toolIndex].expanded)
+        turns[turnIndex] = t.copy(tools = tools)
+        save()
+    }
+
+    fun approvePerm(optionId: String) {
+        val p = pendingPerm ?: return
+        approveAs(p.requestId, optionId)
+        pendingPerm = null
+    }
+
+    private fun approveAs(requestId: Int, optionId: String) {
+        client?.respond(requestId, JSONObject().put("outcome", JSONObject()
+            .put("outcome", "selected").put("optionId", optionId)))
+    }
+
+    private fun start(session: Session, prompt: String, image: Uri?) {
+        if (session.turns.isEmpty() && session.title == "新对话") {
+            session.title = prompt.replace('\n', ' ').take(24).ifEmpty { "图片" }
+        }
+        val base = if (session.id == currentId) turns else MutableList(session.turns.size) { session.turns[it] }.also { session.turns = it }
+        val thumb = image?.let { uri ->
+            runCatching {
+                val f = File(context.cacheDir, "img-" + System.currentTimeMillis() + ".jpg")
+                context.contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { i.copyTo(it) } }
+                f.absolutePath
+            }.getOrNull()
+        }
+        val userTurn = Turn(
+            Role.User,
+            if (prompt.isEmpty()) "（图片）" else prompt,
+            "你 · ${clock.format(Date())}",
+            imagePath = thumb,
+        )
+        val agentTurn = Turn(Role.Agent, "", "agy · 连接中", status = RunStatus.RUNNING)
+        if (session.id == currentId) {
+            turns.add(userTurn); turns.add(agentTurn)
+        } else {
+            session.turns = session.turns + userTurn + agentTurn
+        }
+        val idx = if (session.id == currentId) turns.lastIndex else session.turns.lastIndex
+        ensureWorkspaceDocs(workspaces.getOrElse(session.workspace) { workspaces[0] }.host)
+        runs[session.id] = RunCtx(session.id, idx)
+        if (!runningSessions.contains(session.id)) runningSessions.add(session.id)
+        RunService.updateStatus("agy · 思考中")
+        RunService.start(context)
+        save()
+
+        Thread { runPrompt(session, prompt, image) }.start()
+    }
+
+    private fun runPrompt(session: Session, prompt: String, image: Uri?) {
+        try {
+            ensureClient()
+            val sid = ensureSession(session) ?: run { fail(session, "会话建立失败"); return }
+            val arr = JSONArray()
+            if (prompt.isNotEmpty()) arr.put(JSONObject().put("type", "text").put("text", prompt))
+            if (image != null) {
+                val bytes = context.contentResolver.openInputStream(image)?.use { it.readBytes() }
+                if (bytes != null) {
+                    arr.put(
+                        JSONObject().put("type", "image")
+                            .put("mimeType", context.contentResolver.getType(image) ?: "image/jpeg")
+                            .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)),
+                    )
+                }
+            }
+            val params = JSONObject().put("sessionId", sid).put("prompt", arr)
+            client?.request("session/prompt", params) { resp -> finalizeTurn(session.id, resp) }
+        } catch (t: Throwable) {
+            fail(session, t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    private fun finalizeTurn(sessionId: String, resp: JSONObject?) {
+        val result = resp?.optJSONObject("result")
+        val err = resp?.optJSONObject("error")
+        val stopped = result?.optString("stopReason")
+        val usage = result?.optJSONObject("usage")
+        val tokens = usage?.optInt("totalTokens", 0) ?: 0
+        val thought = usage?.optInt("thoughtTokens", 0) ?: 0
+
+        main.post {
+            val ctx = runs.remove(sessionId)
+            runningSessions.remove(sessionId)
+            if (runs.isEmpty()) RunService.stop(context)
+            if (ctx != null) {
+                val old = getTurn(sessionId, ctx.index)
+                if (old != null) {
+                    val status = when {
+                        err != null -> RunStatus.FAILED
+                        stopped == "cancelled" -> RunStatus.CANCELLED
+                        else -> RunStatus.FINISHED
+                    }
+                    setTurn(sessionId, ctx.index, old.copy(
+                        text = ctx.acc.toString(),
+                        meta = when {
+                            err != null -> "失败 · " + err.optString("message")
+                            stopped == "cancelled" -> "agy · 已停止"
+                            tokens > 0 -> "agy · ${tokens / 1000}k tok"
+                            else -> "agy · 完成"
+                        },
+                        thought = thought,
+                        status = status,
+                    ))
+                }
+            }
+            pendingPerm = null
+            save()
+            pumpWaiting(sessionId)
+            if (err == null && stopped != "cancelled") {
+                val body = ctx?.acc?.toString().orEmpty()
+                if (body.isNotBlank()) {
+                    RunService.notifyDone(context, "agy 回复好了", body.take(120), sessionId)
+                }
+            }
+        }
+    }
+
+    private fun fail(session: Session, msg: String) {
+        main.post {
+            val ctx = runs.remove(session.id)
+            runningSessions.remove(session.id)
+            if (runs.isEmpty()) RunService.stop(context)
+            ctx?.let { c ->
+                getTurn(session.id, c.index)?.let { setTurn(session.id, c.index, it.copy(text = msg, status = RunStatus.FAILED, meta = "agy · 失败")) }
+            }
+            save()
+        }
+    }
+
+    private fun sessionOf(id: String): Session? = sessions.firstOrNull { it.id == id }
+
+    private fun getTurn(sessionId: String, index: Int): Turn? =
+        if (sessionId == currentId) turns.getOrNull(index) else sessionOf(sessionId)?.turns?.getOrNull(index)
+
+    private fun setTurn(sessionId: String, index: Int, turn: Turn) {
+        if (sessionId == currentId) {
+            if (index in turns.indices) turns[index] = turn
+        } else {
+            val s = sessionOf(sessionId) ?: return
+            val list = s.turns.toMutableList()
+            if (index in list.indices) {
+                list[index] = turn
+                s.turns = list
+            }
+        }
+    }
+
+    // ---------- ACP ----------
+
+    private fun ensureClient(): Boolean {
+        if (client?.alive() == true) return true
+        val c = AcpClient(
+            onServer = { onServerMessage(it) },
+            onExit = { msg -> main.post { acpState = msg } },
+        )
+        val binDir = PhoneCtlInstaller.ensureInstalled(context)
+        val bridgeEnv = PhoneBridgeServer.bridgeEnvPath.ifEmpty { File(context.filesDir, "bridge.env").absolutePath }
+        val tmpDir = PhoneCtlInstaller.tmpDir(context)
+        val cmd = "mkdir -p $HOME_DIR ${shq(tmpDir)}; " +
+            "HOME=$HOME_DIR " +
+            "AGY_BRIDGE_ENV=${shq(bridgeEnv)} " +
+            "AGY_TMP_DIR=${shq(tmpDir)} " +
+            "AGY_LAUNCH_MODE=${if (splitMode) "SPLIT" else "FULL"} " +
+            "PATH=${shq(binDir)}:/system/bin:/system/xbin:/vendor/bin " +
+            "exec $NATIVE acp"
+        if (!c.start(cmd)) return false
+        client = c
+        main.post { acpState = "启动中…" }
+        val init = rpc("initialize", JSONObject()
+            .put("protocolVersion", 1)
+            .put("clientCapabilities", JSONObject()
+                .put("fs", JSONObject().put("readTextFile", true).put("writeTextFile", false))
+                .put("terminal", false))
+            .put("_meta", JSONObject().put("antigravity", JSONObject()
+                .put("systemPrompt", JSONObject().put("append", SYSTEM_APPEND)))), 30000)
+        if (init == null) { main.post { acpState = "initialize 超时" }; return false }
+        main.post { acpState = "已连接" }
+        return true
+    }
+
+    private fun ensureSession(session: Session): String? {
+        acpSessions[session.id]?.let { return it }
+        val cwdPath = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
+        val extra = JSONArray()
+        workspaces.map { it.host }.distinct().filter { it != cwdPath }.forEach { extra.put(it) }
+        val base = JSONObject()
+            .put("cwd", cwdPath)
+            .put("additionalDirectories", extra)
+            .put("mcpServers", JSONArray())
+        val method = if (session.agyId != null) "session/load" else "session/new"
+        session.agyId?.let { base.put("sessionId", it) }
+        val resp = rpc(method, base, 30000) ?: return null
+        val res = resp.optJSONObject("result") ?: return null
+        val sid = res.optString("sessionId").ifEmpty { return null }
+        acpSessions[session.id] = sid
+        session.agyId = sid
+        res.optJSONObject("models")?.optJSONArray("availableModels")?.let { arr ->
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) list.add(arr.getJSONObject(i).optString("modelId"))
+            main.post { if (models.isEmpty()) models.addAll(list) }
+        }
+        val wanted = session.model ?: model
+        if (wanted.isNotEmpty()) {
+            client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))
+            session.model = wanted
+        }
+        return sid
+    }
+
+    private fun rpc(method: String, params: JSONObject, timeoutMs: Long): JSONObject? {
+        val c = client ?: return null
+        val latch = CountDownLatch(1)
+        var out: JSONObject? = null
+        c.request(method, params) { r -> out = r; latch.countDown() }
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        return out
+    }
+
+    private fun onServerMessage(o: JSONObject) {
+        val method = o.optString("method")
+        val id = o.optInt("id", -1)
+
+        if (method == "session/request_permission") {
+            val p = o.optJSONObject("params") ?: return
+            val tool = p.optJSONObject("toolCall")
+            val opts = mutableListOf<Pair<String, String>>()
+            p.optJSONArray("options")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val op = arr.getJSONObject(i)
+                    opts.add(op.optString("optionId") to op.optString("name"))
+                }
+            }
+            val req = PermRequest(id, tool?.optString("name").orEmpty(), tool?.optString("title").orEmpty(), opts)
+            if (autoApprove) {
+                val allow = opts.firstOrNull { it.first == "allow" }?.first ?: opts.firstOrNull()?.first
+                if (allow != null) approveAs(req.requestId, allow)
+            } else {
+                main.post { pendingPerm = req }
+            }
+            return
+        }
+        if (method != "session/update") return
+
+        val params = o.optJSONObject("params") ?: return
+        val update = params.optJSONObject("update") ?: return
+        val acpSid = params.optString("sessionId")
+        val sessionId = acpSessions.entries.firstOrNull { it.value == acpSid }?.key ?: return
+        val ctx = runs[sessionId] ?: return
+
+        when (update.optString("sessionUpdate")) {
+            "agent_message_chunk" -> {
+                val text = update.optJSONObject("content")?.optString("text").orEmpty()
+                if (text.isNotEmpty()) {
+                    ctx.acc.append(text)
+                    val snap = ctx.acc.toString()
+                    main.post { getTurn(sessionId, ctx.index)?.let { setTurn(sessionId, ctx.index, it.copy(text = snap)) } }
+                }
+            }
+
+            "tool_call", "tool_call_update" -> {
+                val hay = (update.optString("name") + " " + update.optString("title") + " " +
+                    update.optJSONObject("args")?.toString().orEmpty())
+                val hit = BLOCKED.firstOrNull { hay.contains(it, true) }
+                if (hit != null) {
+                    cancel(sessionId)
+                    main.post {
+                        pendingPerm = null
+                        turns.add(Turn(Role.Agent, "已拦截：这次操作碰到了「" + hit + "」，涉及支付/银行，按安全红线不执行。", "安全 · 已拦截", status = RunStatus.FAILED))
+                        save()
+                    }
+                    return
+                }
+                val tcId = update.optString("toolCallId")
+                val name = update.optString("name").ifEmpty { "tool" }
+                val title = update.optString("title")
+                val status = update.optString("status")
+                val detail = title.ifEmpty {
+                    update.optJSONObject("args")?.let { a ->
+                        a.keys().asSequence().firstOrNull()?.let { k -> a.optString(k) } ?: ""
+                    }.orEmpty()
+                }.take(120)
+                val outText = StringBuilder()
+                var imgPath: String? = null
+                update.optJSONArray("content")?.let { arr ->
+                    for (k in 0 until arr.length()) {
+                        val item = arr.optJSONObject(k) ?: continue
+                        val inner = item.optJSONObject("content") ?: item
+                        inner.optString("text").takeIf { it.isNotEmpty() }?.let { outText.append(it).append('\n') }
+                        if (inner.optString("type") == "image" || inner.optString("mimeType").startsWith("image/")) {
+                            val b64 = inner.optString("data")
+                            if (b64.isNotEmpty()) {
+                                imgPath = runCatching {
+                                    val f = File(context.cacheDir, "tool-" + System.currentTimeMillis() + ".png")
+                                    f.writeBytes(Base64.decode(b64, Base64.DEFAULT))
+                                    f.absolutePath
+                                }.getOrNull()
+                            }
+                        }
+                    }
+                }
+                val done = status == "completed" || status == "failed"
+                RunService.updateStatus(if (done) "agy · 生成中" else "agy · $name")
+                main.post {
+                    val cur = getTurn(sessionId, ctx.index) ?: return@post
+                    val list = cur.tools.toMutableList()
+                    val idx = ctx.toolIds[tcId]
+                    if (idx == null) {
+                        ctx.toolIds[tcId] = list.size
+                        list.add(ToolCall(name, detail, "", !done, status == "failed"))
+                    } else if (idx < list.size) {
+                        list[idx] = list[idx].copy(
+                            running = !done,
+                            failed = status == "failed",
+                            detail = if (detail.isNotEmpty()) detail else list[idx].detail,
+                            output = if (outText.isNotEmpty()) outText.toString().trimEnd() else list[idx].output,
+                            imagePath = imgPath ?: list[idx].imagePath,
+                        )
+                    }
+                    setTurn(sessionId, ctx.index, cur.copy(tools = list))
+                }
+            }
+
+            "session_info_update" -> {
+                val title = update.optString("title")
+                if (title.isNotEmpty()) main.post {
+                    sessionOf(sessionId)?.let { it.title = title; it.updatedAt = System.currentTimeMillis(); save() }
+                }
+            }
+        }
+    }
+
+    // ---------- 其它 ----------
+
+    fun pickModel(id: String) {
+        model = id
+        context.getSharedPreferences("agy", 0).edit().putString("model", id).apply()
+        current()?.let { it.model = id; save() }
+        val sid = acpSessions[currentId] ?: return
+        client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", id))
+    }
+
+    fun loadVersion() {
+        val out = runCatching {
+            val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE --version")
+            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        }.getOrNull()?.trim().orEmpty()
+        if (out.isNotEmpty()) main.post { version = out.lines().first() }
+    }
+
+    fun loadModels() {
+        val out = runCatching {
+            val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE models")
+            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        }.getOrNull().orEmpty()
+        val list = out.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("Fetching") }
+            .map { it.substringBefore('\t').trim() }
+            .filter { it.contains('-') && !it.contains(' ') }
+            .toList()
+        if (list.isNotEmpty() && models.isEmpty()) main.post { models.addAll(list) }
+    }
+
+    /** 导出会话表到共享存储，方便备份/换机。 */
+    fun exportSessions() {
+        Thread {
+            val name = "agy-sessions-" + System.currentTimeMillis() / 1000 + ".json"
+            save()
+            val out = runCatching {
+                execSu(
+                    "cp " + shq(File(context.filesDir, "sessions.json").absolutePath) +
+                        " " + shq("/sdcard/Download/$name") + " && chmod 644 " + shq("/sdcard/Download/$name"),
+                ).waitFor()
+            }
+            main.post {
+                initLog = if (out.isSuccess) "已导出 /sdcard/Download/$name" else "导出失败"
+            }
+        }.start()
+    }
+
+    private fun refreshQuota() {
+        val out = runCatching {
+            val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE usage")
+            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        }.getOrNull() ?: return
+        val g = Regex("Gemini Models\\s+Weekly Limit Remaining\\s+(\\d+)%").find(out)?.groupValues?.get(1)
+        val c = Regex("Claude and GPT models\\s+Weekly Limit Remaining\\s+(\\d+)%").find(out)?.groupValues?.get(1)
+        if (g != null) main.post {
+            quota = buildString {
+                append("G ").append(g).append('%')
+                if (c != null) append(" · C ").append(c).append('%')
+            }
+        }
+    }
+
+    /** 拉官方 manifest，下载 android_arm64 原生包并安装到 /data/local/tmp/agy/bin。 */
+    fun downloadRuntime() {
+        if (initializing) return
+        initializing = true
+        initLog = "读取版本清单…"
+        Thread {
+            try {
+                val manifestText = runCatching {
+                    java.net.URL(MANIFEST).openStream().bufferedReader().readText()
+                }.getOrElse { initLog = "清单拉取失败：" + (it.message ?: ""); initializing = false; return@Thread }
+                val obj = JSONObject(manifestText)
+                val version = obj.optString("version")
+                val url = obj.optString("url")
+                if (url.isEmpty()) {
+                    main.post { initLog = "清单里没有下载地址"; initializing = false }
+                    return@Thread
+                }
+                main.post { initLog = "下载 " + version + "…" }
+                val tgz = File(context.cacheDir, "agy-cli.tgz")
+                java.net.URL(url).openStream().use { input -> tgz.outputStream().use { input.copyTo(it) } }
+                val expect = obj.optString("sha512")
+                if (expect.isNotEmpty()) {
+                    main.post { initLog = "校验 sha512…" }
+                    val actual = sha512Of(tgz)
+                    if (!actual.equals(expect, ignoreCase = true)) {
+                        tgz.delete()
+                        main.post { initLog = "校验失败：包损坏或被篡改（期望 " + expect.take(12) + "… 实际 " + actual.take(12) + "…）"; initializing = false }
+                        return@Thread
+                    }
+                }
+                main.post { initLog = "解包安装…" }
+                val cmd = "mkdir -p /data/local/tmp/agy/bin /data/local/tmp/agy/tmp; rm -rf /data/local/tmp/agy/tmp/*; " +
+                    shq("/data/adb/ksu/bin/busybox") + " tar -xzf " + shq(tgz.absolutePath) +
+                    " -C /data/local/tmp/agy/tmp && cp -f /data/local/tmp/agy/tmp/antigravity " + NATIVE +
+                    " && chmod 755 " + NATIVE
+                val p = execSu(cmd)
+                val out = p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                main.post {
+                    refreshRuntime()
+                    initLog = if (File(NATIVE).exists()) "已安装 " + version else ("安装失败 " + out).take(200)
+                    initializing = false
+                    loadVersion()
+                }
+            } catch (t: Throwable) {
+                main.post { initLog = "失败：" + (t.message ?: t.javaClass.simpleName); initializing = false }
+            }
+        }.start()
+    }
+
+    /** 让二进制自己更新（agy update），成功后刷新版本号。 */
+    fun updateRuntime() {
+        if (initializing) return
+        initializing = true
+        initLog = "更新中…"
+        Thread {
+            val out = runCatching {
+                val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE update")
+                p.inputStream.bufferedReader().readText().also { p.waitFor() }
+            }.getOrElse { "失败：" + it.message }
+            main.post {
+                initLog = out.trim().ifEmpty { "已是最新" }.take(400)
+                initializing = false
+                loadVersion()
+            }
+        }.start()
+    }
+
+    private fun sha512Of(f: File): String = runCatching {
+        val md = java.security.MessageDigest.getInstance("SHA-512")
+        f.inputStream().use { ins ->
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrDefault("")
+
+    fun initRuntime() = downloadRuntime()
+
+    fun refreshRuntime() {
+        runtimeReady = File(NATIVE).exists()
+        suReady = File("/system/bin/su").exists()
+        a11yReady = AgyAccessibilityService.isReady()
+        bridgePort = PhoneBridgeServer.activePort
+    }
+
+    fun nextWorkspace() {
+        workIndex = (workIndex + 1) % workspaces.size
+        current()?.workspace = workIndex
+        acpSessions.clear()
+        client?.stop(); client = null
+        acpState = "未连接"
+        save()
+    }
+
+    fun toggleSplitMode() {
+        splitMode = !splitMode
+        context.getSharedPreferences("agy", 0).edit().putBoolean("split_mode", splitMode).apply()
+        acpSessions.clear()
+        client?.stop(); client = null
+        acpState = "未连接"
+    }
+
+    fun addWorkspace(label: String, host: String) {
+        val cleanLabel = label.trim()
+        val cleanHost = host.trim()
+        if (cleanLabel.isEmpty() || cleanHost.isEmpty()) return
+        if (workspaces.none { it.host == cleanHost }) {
+            workspaces.add(Workspace(cleanLabel, cleanHost))
+            saveCustomWorkspaces()
+        }
+        workIndex = workspaces.indexOfFirst { it.host == cleanHost }.coerceAtLeast(0)
+        current()?.workspace = workIndex
+        acpSessions.clear()
+        client?.stop(); client = null
+        acpState = "未连接"
+        save()
+    }
+
+    private fun loadCustomWorkspaces(raw: String?) {
+        if (raw.isNullOrBlank()) return
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val label = o.optString("label").trim()
+                val host = o.optString("host").trim()
+                if (label.isNotEmpty() && host.isNotEmpty() && workspaces.none { it.host == host }) {
+                    workspaces.add(Workspace(label, host))
+                }
+            }
+        }
+    }
+
+    private fun saveCustomWorkspaces() {
+        val arr = JSONArray()
+        workspaces.drop(4).forEach { w ->
+            arr.put(JSONObject().put("label", w.label).put("host", w.host))
+        }
+        context.getSharedPreferences("agy", 0).edit().putString("custom_workspaces", arr.toString()).apply()
+    }
+
+    private fun execSu(cmd: String): Process {
+        var last: java.io.IOException? = null
+        for (path in SU_CANDIDATES) {
+            try {
+                return ProcessBuilder(path, "-c", cmd).redirectErrorStream(true).start()
+            } catch (e: java.io.IOException) {
+                last = e
+            }
+        }
+        throw last ?: java.io.IOException("找不到可执行的 su")
+    }
+
+    // ---------- 多账号 ----------
+
+    val accounts = mutableStateListOf<String>()
+    var account by mutableStateOf("default")
+        private set
+
+    // ---------- 扩展 ----------
+
+    fun refreshExtras() {
+        Thread {
+            val mcp = mcpList()
+            val plugins = pluginList()
+            main.post {
+                mcpServers.clear()
+                mcpServers.addAll(mcp)
+                mcpCount = if (mcp.isEmpty()) "未配置" else mcp.size.toString() + " 个"
+                pluginCount = if (plugins.isEmpty()) "未安装" else plugins.size.toString() + " 个"
+            }
+        }.start()
+    }
+
+    fun mcpList(): List<String> = runCli("mcp list")
+        .lines().map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("No MCP") && !it.startsWith("ERROR") }
+
+    fun mcpAdd(name: String, url: String) {
+        Thread { runCli("mcp add " + shq(name) + " " + shq(url)); main.post { initLog = "已添加 MCP：" + name } }.start()
+    }
+
+    fun mcpRemove(name: String) {
+        Thread { runCli("mcp remove " + shq(name)); main.post { initLog = "已移除 MCP：" + name } }.start()
+    }
+
+    fun pluginList(): List<String> = runCli("plugin list")
+        .lines().map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("No plugins") && !it.startsWith("ERROR") }
+
+    /** 服务端会话：列出并关掉不属于本地表的。 */
+    fun cleanServerSessions() {
+        Thread {
+            val resp = rpc("session/list", JSONObject(), 15000)
+            val arr = resp?.optJSONObject("result")?.optJSONArray("sessions") ?: return@Thread
+            val known = acpSessions.values.toHashSet()
+            var closed = 0
+            for (i in 0 until arr.length()) {
+                val sid = arr.optJSONObject(i)?.optString("sessionId").orEmpty()
+                if (sid.isEmpty() || known.contains(sid)) continue
+                rpc("session/close", JSONObject().put("sessionId", sid), 8000)
+                closed++
+            }
+            main.post { initLog = "已关闭 " + closed + " 条服务端会话" }
+        }.start()
+    }
+
+    /** 压缩当前会话上下文（ACP 的 /compact 斜杠命令）。 */
+    fun compactCurrent() {
+        val s = current() ?: return
+        if (runs.containsKey(s.id)) return
+        send("/compact")
+    }
+
+    private fun runCli(args: String): String = runCatching {
+        val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE " + args)
+        p.inputStream.bufferedReader().readText().also { p.waitFor() }
+    }.getOrDefault("")
+
+    fun refreshAccounts() {
+        Thread {
+            val out = runCatching {
+                execSu("ls -1 /data/local/tmp/agy/accounts 2>/dev/null").let { p ->
+                    p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                }
+            }.getOrDefault("")
+            val list = out.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            main.post {
+                accounts.clear(); accounts.addAll(list)
+                if (accounts.isNotEmpty() && !accounts.contains(account)) account = accounts.first()
+            }
+        }.start()
+    }
+
+    /** 把当前凭据存成一个账号，再切到它。 */
+    fun saveAsAccount(name: String) {
+        val n = name.trim().ifEmpty { return }
+        Thread {
+            runCatching {
+                execSu(
+                    "mkdir -p /data/local/tmp/agy/accounts/" + shq(n) + "; " +
+                        "rm -rf " + shq("/data/local/tmp/agy/accounts/" + n + "/.gemini") + "; " +
+                        "cp -a " + HOME_DIR + "/.gemini '" + "/data/local/tmp/agy/accounts/" + n + "/'",
+                ).waitFor()
+            }
+            main.post { refreshAccounts() }
+        }.start()
+    }
+
+    /** 切账号：HOME/.gemini 变成指向账号目录的符号链接，并断开 ACP 让它重连。 */
+    fun switchAccount(name: String) {
+        Thread {
+            runCatching {
+                val dir = "/data/local/tmp/agy/accounts/" + shq(name)
+                execSu(
+                    "mkdir -p " + dir + "; rm -rf " + HOME_DIR + "/.gemini; " +
+                        "ln -s " + dir + "/.gemini " + HOME_DIR + "/.gemini",
+                ).waitFor()
+            }
+            main.post {
+                account = name
+                client?.stop(); client = null
+                acpSessions.clear()
+                acpState = "未连接"
+                refreshQuota(); loadVersion()
+            }
+        }.start()
+    }
+
+    /** 首次进某工作区时写一份 AGENTS.md：工程约定 + 手机操作方法。 */
+    fun ensureWorkspaceDocs(host: String) {
+        runCatching {
+            val doc = File(context.cacheDir, "AGENTS.md")
+            if (!doc.exists()) doc.writeText(AGENTS_MD)
+            execSu("test -f " + shq(host + "/AGENTS.md") + " || cp " + shq(doc.absolutePath) + " " + shq(host + "/AGENTS.md"))
+                .waitFor()
+        }
+    }
+
+    private companion object {
+        /** 官方 android_arm64 构建（bionic，可直接在 Android 跑，不需要 chroot）。 */
+        const val NATIVE = "/data/local/tmp/agy/bin/antigravity"
+        const val HOME_DIR = "/data/local/tmp/agy/home"
+        const val MANIFEST =
+            "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/android_arm64.json"
+        val SU_CANDIDATES = listOf("/system/bin/su", "/debug_ramdisk/su", "/system/xbin/su", "su")
+        fun shq(s: String) = "'" + s.replace("'", "'\\''") + "'"
+
+        /** 通过 ACP 追加的系统提示：安全红线 + 手机操作规范。 */
+        val SYSTEM_APPEND = """
+你运行在一台 Android 手机上，可以执行 shell 命令。
+- 操作手机界面：先 `uiautomator dump /sdcard/ui.xml` 看结构，再 `input tap X Y` / `input swipe` / `input text`。
+- 看屏幕：`screencap -p /sdcard/s.png` 再用 view_file 查看图片。
+- 启动应用：`am start -n 包名/Activity`；枚举：`pm list packages`。
+- 安全红线：涉及银行、支付、收银台、付款码、转账、验证码的界面，只观察不操作，不输入不截图外传。
+- 删改文件前先说明影响；只做被要求的事。
+""".trimIndent()
+
+        /** 命中这些词的界面/命令一律不执行：银行、支付、收银台、付款码。 */
+        val BLOCKED = listOf(
+            "收银台", "付款码", "支付", "转账", "银行", "余额宝", "花呗", "白条",
+            "com.icbc", "com.ccb", "com.abchina", "com.bankcomm", "com.cmbchina",
+            "com.eg.android.AlipayGphone", "com.unionpay", "com.tencent.mm.plugin.wallet",
+        )
+
+        val AGENTS_MD = """
+# 工作区约定
+
+- 先读 README / docs 再动手；改动前说明计划，改完说明改了哪些文件。
+- 只做被要求的事，不要顺手重构无关代码。
+- 命令在手机上直接执行（Android shell / toybox），没有 bash 就用 sh。
+
+## 操作这台手机（优先使用内置 `phone-ctl` 控机工具）
+
+- 打开应用（按桌面中文名或包名，宽屏自动分屏到右半屏）：`phone-ctl open <应用名或包名>`
+- 查看当前画面与带编号控件：`phone-ctl screen`（常规文字页直接按 `UI_NODES` 编号操作，无需看图）
+- 多步本地连招：`phone-ctl flow "open:应用名 -> click:按钮 -> send:消息内容"`
+- 按文字查找并点击：`phone-ctl find-click [--back|--scroll] <文字>`
+- 单步操作：`phone-ctl click <编号>` / `phone-ctl type <编号> <中文>` / `phone-ctl send <编号> <中文>` / `phone-ctl send-any <中文>` / `phone-ctl tap <x> <y>` / `phone-ctl swipe <x1> <y1> <x2> <y2>` / `phone-ctl key <BACK|HOME|ENTER>`
+- 系统直达：`phone-ctl goto url <网址>` / `phone-ctl goto alarm <时> <分> [标签]` / `phone-ctl goto settings <wifi|bt|display|sound|battery|apps|accessibility>`
+- 纯图标/图片看不清时：`phone-ctl look "<要找的目标>"`（或用 read_file 查看 `PATH=...` 标号截图）
+- 敏感操作确认：`phone-ctl ask "<说明>"`（收到 `APPROVED` 再执行）
+
+## 安全红线（必须遵守）
+
+- 涉及银行、支付、收银台、付款码、转账、验证码的界面：只看不动，禁止点击、输入、截图外传。
+- 删除、覆盖文件前先说明影响。
+""".trimIndent()
+    }
+}

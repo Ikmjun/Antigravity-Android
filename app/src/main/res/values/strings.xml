@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">为 agy 提供多窗口界面解析、控件点击、UTF-8 文本注入与金融安全红线拦截能力</string>
+</resources>

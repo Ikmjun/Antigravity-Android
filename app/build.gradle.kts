@@ -1,0 +1,62 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "com.eta.agy"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+
+    defaultConfig {
+        applicationId = "com.eta.agy"
+        minSdk = 33
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.2.0"
+    }
+
+    signingConfigs {
+        create("shared") {
+            storeFile = file("/workspace/bingapp/ks.jks")
+            storePassword = "android"
+            keyAlias = "bingproxy"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        debug {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("shared")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures { compose = true }
+
+    sourceSets {
+        getByName("main") {
+            java.srcDirs("src/main/java", "src/main/kotlin")
+        }
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.activity:activity-compose:1.12.0")
+
+    // 与 COUI-Kit 同一套 compose 版本（库按 1.13.0 / material3 1.5.0 编译）
+    implementation("androidx.compose.foundation:foundation:1.13.0")
+    implementation("androidx.compose.runtime:runtime:1.13.0")
+    implementation("androidx.compose.ui:ui:1.13.0")
+    implementation("androidx.compose.animation:animation:1.13.0")
+    implementation("androidx.compose.material3:material3:1.5.0")
+
+    // COUI-Kit：settings.gradle.kts 里按源码复合构建，版本号不参与解析
+    implementation("io.github.itoseo:coui:17.0.0")
+    implementation("io.github.itoseo:coui-icons:17.0.0")
+}
