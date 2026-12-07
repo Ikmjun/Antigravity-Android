@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -56,10 +57,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiSingleChoiceItem
+import com.itos.coui.dialog.Dialog
+import com.itos.coui.dialog.InputDialog
+import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.messageinput.CouiMessageInputAction
 import com.itos.coui.messageinput.MessageInputBar
+import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
@@ -288,31 +295,24 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 }
             }
 
-            if (modelPicker) {
-                OverlayScrim { modelPicker = false }
-                LazyColumn(Modifier.fillMaxWidth().background(cs.background).padding(vertical = 12.dp)) {
-                    item {
-                        Text(
-                            text = "选择模型（session/set_model）",
-                            kind = CouiTextKind.GroupFooter,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
-                    items(s.models) { id ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                s.pickModel(id); modelPicker = false
-                            }.padding(horizontal = 16.dp, vertical = 12.dp),
-                        ) {
-                            Text(
-                                text = id,
-                                kind = CouiTextKind.ItemSummary,
-                                color = if (id == s.model) cs.accent else cs.onSurface,
-                            )
-                        }
-                    }
-                }
+            val modelChoices = remember(s.models.toList(), s.model) {
+                (if (s.models.isNotEmpty()) s.models.toList() else listOf(s.model))
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .map { CouiSingleChoiceItem(it, it) }
+            }
+            if (modelChoices.isNotEmpty()) {
+                SingleChoiceDialog(
+                    visible = modelPicker,
+                    title = "选择模型",
+                    items = modelChoices,
+                    selectedValue = s.model,
+                    onItemSelected = { id ->
+                        s.pickModel(id)
+                        modelPicker = false
+                    },
+                    onDismissRequest = { modelPicker = false },
+                )
             }
 
             if (drawerOpen) {
@@ -344,13 +344,22 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
             }
 
             renameTarget?.let { target ->
-                RenameDialog(
-                    initial = target.title,
-                    onCancel = { renameTarget = null },
-                    onConfirm = { title ->
-                        s.renameSession(target.id, title)
-                        renameTarget = null
-                    },
+                val renameState = rememberTextFieldState(target.title)
+                InputDialog(
+                    state = renameState,
+                    onDismissRequest = { renameTarget = null },
+                    title = "重命名会话",
+                    placeholder = "输入新标题",
+                    dismissAction = CouiDialogAction("取消", onClick = { renameTarget = null }),
+                    confirmAction = CouiDialogAction(
+                        text = "确定",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            val title = renameState.text.toString().trim()
+                            if (title.isNotEmpty()) s.renameSession(target.id, title)
+                            renameTarget = null
+                        },
+                    ),
                 )
             }
 
@@ -370,8 +379,10 @@ private fun PermissionCard(perm: PermRequest, s: AgySession) {
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp)
-            .border(1.dp, cs.accent, RoundedCornerShape(14.dp))
-            .padding(12.dp),
+            .clip(CouiShape(18.dp, 3f))
+            .background(cs.card)
+            .border(1.dp, cs.accent, CouiShape(18.dp, 3f))
+            .padding(14.dp),
     ) {
         Text(
             text = "需要批准 · " + perm.tool.ifEmpty { perm.title },
@@ -439,92 +450,29 @@ private fun ImagePreviewOverlay(path: String, onClose: () -> Unit) {
 private fun EditDialog(initial: String, onCancel: () -> Unit, onConfirm: (String) -> Unit) {
     val cs = CouiTheme.colorScheme
     var value by remember { mutableStateOf(initial) }
-    Box(Modifier.fillMaxSize()) {
-        OverlayScrim(onCancel)
-        Column(
-            Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth(0.9f)
-                .background(cs.background, RoundedCornerShape(20.dp))
-                .padding(16.dp),
-        ) {
-            Text(text = "编辑后重发（会丢弃之后的消息）", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
-            Spacer(Modifier.height(10.dp))
-            BasicTextField(
-                value = value,
-                onValueChange = { value = it },
-                textStyle = TextStyle(fontSize = 15.sp, color = cs.onSurface),
-                cursorBrush = SolidColor(cs.accent),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(110.dp)
-                    .background(cs.surface.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.weight(1f))
-                Button(text = "取消", onClick = onCancel)
-                Spacer(Modifier.width(10.dp))
-                Button(
-                    text = "重发",
-                    onClick = { if (value.isNotBlank()) onConfirm(value.trim()) else onCancel() },
-                    style = CouiButtonStyle.Primary,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun OverlayScrim(onClick: () -> Unit) {
-    val cs = CouiTheme.colorScheme
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(cs.surface.copy(alpha = 0.45f))
-            .clickable { onClick() },
-    )
-}
-
-@Composable
-private fun RenameDialog(initial: String, onCancel: () -> Unit, onConfirm: (String) -> Unit) {
-    val cs = CouiTheme.colorScheme
-    var value by remember { mutableStateOf(initial) }
-    Box(Modifier.fillMaxSize()) {
-        OverlayScrim(onCancel)
-        Column(
-            Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth(0.86f)
-                .background(cs.background, RoundedCornerShape(20.dp))
-                .padding(16.dp),
-        ) {
-            Text(text = "重命名会话", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
-            Spacer(Modifier.height(10.dp))
-            BasicTextField(
-                value = value,
-                onValueChange = { value = it },
-                singleLine = true,
-                textStyle = TextStyle(fontSize = 15.sp, color = cs.onSurface),
-                cursorBrush = SolidColor(cs.accent),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(cs.surface.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.weight(1f))
-                Button(text = "取消", onClick = onCancel)
-                Spacer(Modifier.width(10.dp))
-                Button(
-                    text = "确定",
-                    onClick = { if (value.isNotBlank()) onConfirm(value.trim()) else onCancel() },
-                    style = CouiButtonStyle.Primary,
-                )
-            }
-        }
+    Dialog(
+        onDismissRequest = onCancel,
+        title = "编辑后重发",
+        message = "将截断该条之后的历史消息并重新发送",
+        dismissAction = CouiDialogAction("取消", onClick = onCancel),
+        confirmAction = CouiDialogAction(
+            text = "重发",
+            style = CouiButtonStyle.Primary,
+            onClick = { if (value.isNotBlank()) onConfirm(value.trim()) else onCancel() },
+        ),
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = { value = it },
+            textStyle = TextStyle(fontSize = 15.sp, color = cs.onSurface),
+            cursorBrush = SolidColor(cs.accent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 6.dp)
+                .height(110.dp)
+                .background(cs.surface.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        )
     }
 }
 
@@ -621,9 +569,11 @@ private fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onToggle: (
         Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .border(1.dp, edge, RoundedCornerShape(12.dp))
+            .clip(CouiShape(16.dp, 3f))
+            .background(cs.card)
+            .border(1.dp, edge, CouiShape(16.dp, 3f))
             .clickable { onToggle() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Row {
             Text(text = call.name, kind = CouiTextKind.ItemValue, color = cs.onSurface)

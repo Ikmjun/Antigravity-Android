@@ -10,11 +10,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,10 +26,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.itos.coui.layout.Divider
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
@@ -63,7 +68,8 @@ fun DrawerContent(
                 .widthIn(max = 340.dp)
                 .fillMaxWidth(0.86f)
                 .background(cs.background)
-                .padding(top = 28.dp),
+                .statusBarsPadding()
+                .navigationBarsPadding(),
         ) {
             Row(
                 Modifier.fillMaxWidth().clickable { onNew() }.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -81,8 +87,9 @@ fun DrawerContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .background(cs.surface.copy(alpha = 0.6f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(cs.card)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 decorationBox = { inner ->
                     if (query.isEmpty()) {
                         Text(text = "搜索会话", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
@@ -146,7 +153,7 @@ fun DrawerContent(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Divider()
             Row(Modifier.fillMaxWidth().clickable { onSettings() }.padding(horizontal = 20.dp, vertical = 16.dp)) {
                 Text(text = "设置", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
             }

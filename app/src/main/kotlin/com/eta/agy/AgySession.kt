@@ -271,6 +271,7 @@ class AgySession(private val context: Context) {
         }
         runs.remove(id)
         runningSessions.remove(id)
+        if (runs.isEmpty()) RunService.stop(context)
         save()
     }
 
