@@ -19,6 +19,8 @@ data class Session(
     var auto: Boolean = false,
     var model: String? = null,
     var turns: List<Turn> = emptyList(),
+    var contextUsed: Int = 0,
+    var contextLimit: Int = 1_000_000,
 )
 
 class SessionStore(private val file: File) {
@@ -53,6 +55,8 @@ class SessionStore(private val file: File) {
                         auto = o.optBoolean("auto"),
                         model = o.optString("model").ifEmpty { null },
                         turns = turns,
+                        contextUsed = o.optInt("contextUsed", 0),
+                        contextLimit = o.optInt("contextLimit", 1_000_000).coerceAtLeast(1),
                     ),
                 )
             }
@@ -76,6 +80,8 @@ class SessionStore(private val file: File) {
                         .put("workspace", s.workspace)
                         .put("auto", s.auto)
                         .put("model", s.model ?: "")
+                        .put("contextUsed", s.contextUsed)
+                        .put("contextLimit", s.contextLimit)
                         .put("turns", turns),
                 )
             }
@@ -98,15 +104,22 @@ class SessionStore(private val file: File) {
         }
         val changed = JSONArray()
         t.changedFiles.forEach { changed.put(it) }
+        val imgs = JSONArray()
+        t.imagePaths.forEach { imgs.put(it) }
+        val arts = JSONArray()
+        t.artifacts.forEach { arts.put(it) }
         return JSONObject()
             .put("role", t.role.name)
             .put("text", t.text)
             .put("meta", t.meta)
             .put("imagePath", t.imagePath ?: "")
+            .put("imagePaths", imgs)
             .put("thought", t.thought)
+            .put("thoughtText", t.thoughtText)
             .put("runId", t.runId)
             .put("status", t.status.name)
             .put("changedFiles", changed)
+            .put("artifacts", arts)
             .put("snapshotRef", t.snapshotRef)
             .put("snapshotHost", t.snapshotHost)
             .put("reverted", t.reverted)
@@ -138,17 +151,34 @@ class SessionStore(private val file: File) {
                 if (f.isNotEmpty()) changedFiles.add(f)
             }
         }
+        val imagePaths = mutableListOf<String>()
+        o.optJSONArray("imagePaths")?.let { ia ->
+            for (j in 0 until ia.length()) {
+                val p = ia.optString(j)
+                if (p.isNotEmpty()) imagePaths.add(p)
+            }
+        }
+        val artifacts = mutableListOf<String>()
+        o.optJSONArray("artifacts")?.let { aa ->
+            for (j in 0 until aa.length()) {
+                val p = aa.optString(j)
+                if (p.isNotEmpty()) artifacts.add(p)
+            }
+        }
         return Turn(
             role = runCatching { Role.valueOf(o.optString("role", "Agent")) }.getOrDefault(Role.Agent),
             text = o.optString("text"),
             meta = o.optString("meta"),
             tools = tools,
             thought = o.optInt("thought"),
+            thoughtText = o.optString("thoughtText"),
             imagePath = o.optString("imagePath").ifEmpty { null },
+            imagePaths = imagePaths,
             runId = o.optString("runId"),
             status = runCatching { RunStatus.valueOf(o.optString("status", "FINISHED")) }
                 .getOrDefault(RunStatus.FINISHED),
             changedFiles = changedFiles,
+            artifacts = artifacts,
             snapshotRef = o.optString("snapshotRef"),
             snapshotHost = o.optString("snapshotHost"),
             reverted = o.optBoolean("reverted"),

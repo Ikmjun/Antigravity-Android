@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -50,7 +51,8 @@ import com.itos.coui.topappbar.TopAppBar
 
 @Composable
 fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
-    CouiTheme {
+    val dark = s.resolveDarkTheme(isSystemInDarkTheme())
+    CouiTheme(darkTheme = dark) {
         val cs = CouiTheme.colorScheme
         val ctx = LocalContext.current
         var newAccount by remember { mutableStateOf(false) }
@@ -151,6 +153,62 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             },
                             onClick = { s.autoApprove = !s.autoApprove },
                         )
+                        Divider()
+                        Item(
+                            title = { Text(text = "操作录制（flow 脚本）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                            summary = {
+                                Text(
+                                    text = if (s.recordingFlow) "正在录制点击步骤，切回关闭即保存" else "手动点一遍流程，自动生成可复用控机脚本",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                            trailing = {
+                                Switch(
+                                    checked = s.recordingFlow,
+                                    onCheckedChange = { s.toggleRecording() },
+                                )
+                            },
+                            onClick = { s.toggleRecording() },
+                        )
+                        s.savedFlows.forEachIndexed { idx, (title, _) ->
+                            Divider()
+                            SettingItem(
+                                title = "脚本 · $title",
+                                value = "删除",
+                                valueColor = cs.accent,
+                                onClick = { s.deleteSavedFlow(idx) },
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Group(title = "外观") {
+                        val themeLabel = when (s.themeMode) {
+                            1 -> "深色"
+                            2 -> "浅色"
+                            else -> "跟随系统"
+                        }
+                        SettingItem(
+                            title = "主题外观",
+                            value = themeLabel,
+                            valueColor = cs.accent,
+                            onClick = { s.cycleThemeMode() },
+                        )
+                        Divider()
+                        val fontLabel = when {
+                            s.fontScale < 0.95f -> "小"
+                            s.fontScale > 1.2f -> "特大"
+                            s.fontScale > 1.05f -> "大"
+                            else -> "标准"
+                        }
+                        SettingItem(
+                            title = "正文字号",
+                            value = fontLabel,
+                            valueColor = cs.accent,
+                            onClick = { s.cycleFontScale() },
+                        )
                     }
                 }
 
@@ -169,6 +227,23 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             value = "新增",
                             valueColor = cs.accent,
                             onClick = { newWorkspace = true },
+                        )
+                        s.workspaces.drop(4).forEach { w ->
+                            Divider()
+                            SettingItem(
+                                title = "自定义 · ${w.label}",
+                                summary = w.host,
+                                value = "删除",
+                                valueColor = cs.accent,
+                                onClick = { s.removeWorkspace(w.host) },
+                            )
+                        }
+                        Divider()
+                        SettingItem(
+                            title = "OAuth 登录状态",
+                            value = if (s.authReady) "已登录（重新授权）" else "未登录（点此登录）",
+                            valueColor = if (s.authReady) cs.onSurfaceVariant else cs.accent,
+                            onClick = { s.startOAuthLogin() },
                         )
                         s.accounts.forEach { name ->
                             Divider()
@@ -356,7 +431,6 @@ private fun SettingItem(
 
 @Composable
 private fun McpDialog(onCancel: () -> Unit, onConfirm: (String, String) -> Unit) {
-    val cs = CouiTheme.colorScheme
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     Dialog(

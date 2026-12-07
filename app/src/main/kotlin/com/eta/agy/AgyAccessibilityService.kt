@@ -83,12 +83,43 @@ class AgyAccessibilityService : AccessibilityService() {
         val pkg = ev.packageName?.toString().orEmpty()
         if (pkg == packageName) return
         when (ev.eventType) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                if (recording && !SecurityGuard.isBlockedTarget(pkg)) {
+                    recordClickEvent(ev, pkg)
+                }
+                bumpSignature()
+            }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             AccessibilityEvent.TYPE_VIEW_SCROLLED,
             -> {
                 if (pkg.isNotEmpty()) lastPkg = pkg
                 bumpSignature()
+            }
+        }
+    }
+
+    private fun recordClickEvent(ev: AccessibilityEvent, pkg: String) {
+        val src = ev.source
+        val label = src?.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: src?.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: ev.text?.firstOrNull()?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: ""
+        if (SecurityGuard.isBlockedScreenText(label)) return
+        synchronized(recordLock) {
+            if (pkg.isNotEmpty() && pkg != lastRecordedPkg) {
+                recordedSteps.add("open:$pkg")
+                lastRecordedPkg = pkg
+            }
+            if (label.isNotEmpty()) {
+                val step = "click:${label.replace("->", " ").take(24)}"
+                if (recordedSteps.lastOrNull() != step) recordedSteps.add(step)
+            } else if (src != null) {
+                val r = Rect()
+                src.getBoundsInScreen(r)
+                if (r.width() > 4 && r.height() > 4) {
+                    recordedSteps.add("tap:${r.centerX()},${r.centerY()}")
+                }
             }
         }
     }
@@ -407,6 +438,32 @@ class AgyAccessibilityService : AccessibilityService() {
         private val sigLock = Object()
         @Volatile
         private var lastPkg: String = ""
+
+        @Volatile
+        var recording: Boolean = false
+            private set
+
+        private val recordLock = Any()
+        private val recordedSteps = ArrayList<String>()
+        private var lastRecordedPkg: String = ""
+
+        fun startRecording() {
+            synchronized(recordLock) {
+                recordedSteps.clear()
+                lastRecordedPkg = ""
+                recording = true
+            }
+        }
+
+        fun stopRecording(): String {
+            synchronized(recordLock) {
+                recording = false
+                if (recordedSteps.isEmpty()) return ""
+                val joined = recordedSteps.joinToString(" -> ")
+                recordedSteps.clear()
+                return "phone-ctl flow \"$joined\""
+            }
+        }
 
         fun isReady(): Boolean = instance != null
 

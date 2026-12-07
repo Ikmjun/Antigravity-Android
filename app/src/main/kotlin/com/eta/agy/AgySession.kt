@@ -1,6 +1,7 @@
 package com.eta.agy
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -38,11 +39,14 @@ data class Turn(
     val text: String,
     val meta: String,
     val imagePath: String? = null,
+    val imagePaths: List<String> = emptyList(),
     val tools: List<ToolCall> = emptyList(),
     val thought: Int = 0,
+    val thoughtText: String = "",
     val runId: String = "",
     val status: RunStatus = RunStatus.FINISHED,
     val changedFiles: List<String> = emptyList(),
+    val artifacts: List<String> = emptyList(),
     val snapshotRef: String = "",
     val snapshotHost: String = "",
     val reverted: Boolean = false,
@@ -65,11 +69,11 @@ private class RunCtx(
     val sessionId: String,
     var index: Int,
     val prompt: String = "",
-    val imagePath: String? = null,
-    val mimeType: String = "image/jpeg",
+    val imageFiles: List<Pair<String, String>> = emptyList(),
     val retried: Boolean = false,
 ) {
     val acc = StringBuilder()
+    val thoughtAcc = StringBuilder()
     val toolIds = HashMap<String, Int>()
     @Volatile var snapshotRef: String = ""
     @Volatile var snapshotHost: String = ""
@@ -130,6 +134,15 @@ class AgySession(private val context: Context) {
         private set
     var contextLimit by mutableStateOf(1_000_000)
         private set
+    var authReady by mutableStateOf(File("$HOME_DIR/.gemini/antigravity-oauth-token").exists())
+        private set
+    var themeMode by mutableStateOf(0) // 0=跟随系统, 1=深色, 2=浅色
+        private set
+    var fontScale by mutableStateOf(1.0f)
+        private set
+    var recordingFlow by mutableStateOf(false)
+        private set
+    val savedFlows = mutableStateListOf<Pair<String, String>>()
 
     /** 每个会话是否正在跑（抽屉里显示）。 */
     val runningSessions = mutableStateListOf<String>()
@@ -140,7 +153,7 @@ class AgySession(private val context: Context) {
     private var client: AcpClient? = null
     private val acpSessions = HashMap<String, String>()   // 我们的会话 id -> ACP session id
     private val runs = HashMap<String, RunCtx>()          // 我们的会话 id -> 进行中的 run
-    private val waiting = HashMap<String, MutableList<Pair<String, Uri?>>>() // 同会话排队
+    private val waiting = HashMap<String, MutableList<Pair<String, List<Uri>>>>() // 同会话排队
     private val main = Handler(Looper.getMainLooper())
     private val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
 
@@ -158,7 +171,10 @@ class AgySession(private val context: Context) {
         model = prefs.getString("model", "gemini-4-neon-high")
             ?: "gemini-4-neon-high"
         splitMode = prefs.getBoolean("split_mode", true)
+        themeMode = prefs.getInt("theme_mode", 0)
+        fontScale = prefs.getFloat("font_scale", 1.0f)
         loadCustomWorkspaces(prefs.getString("custom_workspaces", null))
+        loadSavedFlows(prefs.getString("saved_flows", null))
         Thread {
             refreshQuota()
             loadVersion()
@@ -186,6 +202,8 @@ class AgySession(private val context: Context) {
         currentId = id
         autoApprove = s.auto
         workIndex = s.workspace
+        contextUsed = s.contextUsed
+        contextLimit = s.contextLimit.coerceAtLeast(1)
         s.model?.let { model = it }
         turns.clear()
         turns.addAll(s.turns)
@@ -267,14 +285,18 @@ class AgySession(private val context: Context) {
     // ---------- 执行 ----------
 
     fun send(prompt: String, image: Uri? = null) {
+        send(prompt, if (image != null) listOf(image) else emptyList())
+    }
+
+    fun send(prompt: String, images: List<Uri>) {
         val text = prompt.trim()
-        if (text.isEmpty() && image == null) return
+        if (text.isEmpty() && images.isEmpty()) return
         val session = current() ?: return
         if (runs.containsKey(session.id)) {
-            waiting.getOrPut(session.id) { mutableListOf() }.add(text to image)
+            waiting.getOrPut(session.id) { mutableListOf() }.add(text to images)
             return
         }
-        start(session, text, image)
+        start(session, text, images)
     }
 
     fun cancel(sessionId: String? = null) {
@@ -305,14 +327,14 @@ class AgySession(private val context: Context) {
             turns.removeAt(idx + 1)
         }
         flushCurrent()
-        start(session, lastUser.text, null)
+        start(session, lastUser.text, emptyList())
     }
 
     private fun pumpWaiting(sessionId: String) {
         val list = waiting[sessionId] ?: return
         if (list.isEmpty()) return
-        val (prompt, image) = list.removeAt(0)
-        sessionOf(sessionId)?.let { start(it, prompt, image) }
+        val (prompt, images) = list.removeAt(0)
+        sessionOf(sessionId)?.let { start(it, prompt, images) }
     }
 
     /** 编辑某条用户消息后重发：截断该条之后的历史，再发。 */
@@ -322,7 +344,7 @@ class AgySession(private val context: Context) {
         if (index !in turns.indices) return
         while (turns.size > index) turns.removeAt(turns.lastIndex)
         flushCurrent(); save()
-        start(session, newText.trim(), null)
+        start(session, newText.trim(), emptyList())
     }
 
     /** 合并一份导出的 sessions.json。 */
@@ -359,24 +381,25 @@ class AgySession(private val context: Context) {
             .put("outcome", "selected").put("optionId", optionId)))
     }
 
-    private fun start(session: Session, prompt: String, image: Uri?) {
+    private fun start(session: Session, prompt: String, images: List<Uri>) {
         if (session.turns.isEmpty() && session.title == "新对话") {
             session.title = prompt.replace('\n', ' ').take(24).ifEmpty { "图片" }
         }
-        val base = if (session.id == currentId) turns else MutableList(session.turns.size) { session.turns[it] }.also { session.turns = it }
-        val mime = image?.let { runCatching { context.contentResolver.getType(it) }.getOrNull() } ?: "image/jpeg"
-        val thumb = image?.let { uri ->
+        val copiedImages = images.mapIndexedNotNull { idxImg, uri ->
             runCatching {
-                val f = File(context.cacheDir, "img-" + System.currentTimeMillis() + ".jpg")
+                val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: "image/jpeg"
+                val f = File(context.cacheDir, "img-${System.currentTimeMillis()}-$idxImg.jpg")
                 context.contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { i.copyTo(it) } }
-                f.absolutePath
+                f.absolutePath to mime
             }.getOrNull()
         }
+        val paths = copiedImages.map { it.first }
         val userTurn = Turn(
             Role.User,
             if (prompt.isEmpty()) "（图片）" else prompt,
             "你 · ${clock.format(Date())}",
-            imagePath = thumb,
+            imagePath = paths.firstOrNull(),
+            imagePaths = paths,
         )
         val agentTurn = Turn(Role.Agent, "", "agy · 连接中", status = RunStatus.RUNNING)
         if (session.id == currentId) {
@@ -386,7 +409,7 @@ class AgySession(private val context: Context) {
         }
         val idx = if (session.id == currentId) turns.lastIndex else session.turns.lastIndex
         ensureWorkspaceDocs(workspaces.getOrElse(session.workspace) { workspaces[0] }.host)
-        val ctx = RunCtx(session.id, idx, prompt, thumb, mime, retried = false)
+        val ctx = RunCtx(session.id, idx, prompt, copiedImages, retried = false)
         runs[session.id] = ctx
         if (!runningSessions.contains(session.id)) runningSessions.add(session.id)
         RunService.updateStatus("agy · 思考中")
@@ -395,18 +418,18 @@ class AgySession(private val context: Context) {
 
         Thread {
             captureGitSnapshot(session, ctx)
-            runPrompt(session, prompt, thumb, mime)
+            runPrompt(session, prompt, copiedImages)
         }.start()
     }
 
-    private fun runPrompt(session: Session, prompt: String, imagePath: String?, mimeType: String) {
+    private fun runPrompt(session: Session, prompt: String, imageFiles: List<Pair<String, String>>) {
         try {
             ensureClient()
             val sid = ensureSession(session) ?: run { fail(session, "会话建立失败"); return }
             val arr = JSONArray()
             if (prompt.isNotEmpty()) arr.put(JSONObject().put("type", "text").put("text", prompt))
-            if (!imagePath.isNullOrEmpty()) {
-                val f = File(imagePath)
+            for ((path, mimeType) in imageFiles) {
+                val f = File(path)
                 if (f.exists()) {
                     val bytes = f.readBytes()
                     arr.put(
@@ -440,7 +463,10 @@ class AgySession(private val context: Context) {
             }
             runningSessions.remove(sessionId)
             if (runs.isEmpty()) RunService.stop(context)
-            if (tokens > 0) contextUsed = tokens
+            if (tokens > 0) {
+                sessionOf(sessionId)?.contextUsed = tokens
+                if (sessionId == currentId) contextUsed = tokens
+            }
             if (ctx != null) {
                 val old = getTurn(sessionId, ctx.index)
                 if (old != null) {
@@ -449,8 +475,10 @@ class AgySession(private val context: Context) {
                         stopped == "cancelled" -> RunStatus.CANCELLED
                         else -> RunStatus.FINISHED
                     }
+                    val toolArtifacts = old.tools.mapNotNull { it.imagePath }.distinct()
                     setTurn(sessionId, ctx.index, old.copy(
                         text = ctx.acc.toString(),
+                        thoughtText = ctx.thoughtAcc.toString().trim(),
                         meta = when {
                             err != null -> "失败 · $errMsg"
                             stopped == "cancelled" -> "agy · 已停止"
@@ -459,6 +487,7 @@ class AgySession(private val context: Context) {
                         },
                         thought = thought,
                         status = status,
+                        artifacts = (old.artifacts + toolArtifacts).distinct(),
                         snapshotRef = ctx.snapshotRef,
                         snapshotHost = ctx.snapshotHost,
                     ))
@@ -503,7 +532,7 @@ class AgySession(private val context: Context) {
 
     private fun retryRun(sessionId: String, prev: RunCtx, errMsg: String) {
         val session = sessionOf(sessionId) ?: return
-        val retryCtx = RunCtx(sessionId, prev.index, prev.prompt, prev.imagePath, prev.mimeType, retried = true).apply {
+        val retryCtx = RunCtx(sessionId, prev.index, prev.prompt, prev.imageFiles, retried = true).apply {
             snapshotRef = prev.snapshotRef
             snapshotHost = prev.snapshotHost
             untrackedBefore = prev.untrackedBefore
@@ -514,7 +543,7 @@ class AgySession(private val context: Context) {
         }
         RunService.updateStatus("agy · 自动重试中")
         val retryPrompt = "上一轮执行失败，报错信息如下：\n$errMsg\n\n请根据报错修正后重新完成任务：\n${prev.prompt}"
-        Thread { runPrompt(session, retryPrompt, prev.imagePath, prev.mimeType) }.start()
+        Thread { runPrompt(session, retryPrompt, prev.imageFiles) }.start()
     }
 
     private fun captureGitSnapshot(session: Session, ctx: RunCtx) {
@@ -557,7 +586,11 @@ class AgySession(private val context: Context) {
         if (changed.isEmpty()) return
         main.post {
             getTurn(sessionId, ctx.index)?.let {
-                setTurn(sessionId, ctx.index, it.copy(changedFiles = changed))
+                val fullPaths = changed.map { rel -> "${ctx.snapshotHost.trimEnd('/')}/$rel" }
+                setTurn(sessionId, ctx.index, it.copy(
+                    changedFiles = changed,
+                    artifacts = (it.artifacts + fullPaths).distinct(),
+                ))
                 save()
             }
         }
@@ -709,9 +742,38 @@ class AgySession(private val context: Context) {
         val update = params.optJSONObject("update") ?: return
         val acpSid = params.optString("sessionId")
         val sessionId = acpSessions.entries.firstOrNull { it.value == acpSid }?.key ?: return
+
+        if (update.optString("sessionUpdate") == "usage_update") {
+            val u = update.optJSONObject("usage") ?: update
+            val used = u.optInt("used", u.optInt("totalTokens", u.optInt("contextTokens", 0)))
+            val size = u.optInt("size", u.optInt("limit", u.optInt("maxTokens", 0)))
+            if (used > 0 || size > 0) {
+                main.post {
+                    sessionOf(sessionId)?.let { s ->
+                        if (used > 0) s.contextUsed = used
+                        if (size > 0) s.contextLimit = size
+                    }
+                    if (sessionId == currentId) {
+                        if (used > 0) contextUsed = used
+                        if (size > 0) contextLimit = size
+                    }
+                }
+            }
+            return
+        }
+
         val ctx = runs[sessionId] ?: return
 
         when (update.optString("sessionUpdate")) {
+            "agent_thought_chunk" -> {
+                val text = update.optJSONObject("content")?.optString("text").orEmpty()
+                if (text.isNotEmpty()) {
+                    ctx.thoughtAcc.append(text)
+                    val snap = ctx.thoughtAcc.toString()
+                    main.post { getTurn(sessionId, ctx.index)?.let { setTurn(sessionId, ctx.index, it.copy(thoughtText = snap)) } }
+                }
+            }
+
             "agent_message_chunk" -> {
                 val text = update.optJSONObject("content")?.optString("text").orEmpty()
                 if (text.isNotEmpty()) {
@@ -781,18 +843,6 @@ class AgySession(private val context: Context) {
                         )
                     }
                     setTurn(sessionId, ctx.index, cur.copy(tools = list))
-                }
-            }
-
-            "usage_update" -> {
-                val u = update.optJSONObject("usage") ?: update
-                val used = u.optInt("used", u.optInt("totalTokens", u.optInt("contextTokens", 0)))
-                val size = u.optInt("size", u.optInt("limit", u.optInt("maxTokens", 0)))
-                if (used > 0 || size > 0) {
-                    main.post {
-                        if (used > 0) contextUsed = used
-                        if (size > 0) contextLimit = size
-                    }
                 }
             }
 
@@ -955,6 +1005,131 @@ class AgySession(private val context: Context) {
         suReady = File("/system/bin/su").exists()
         a11yReady = AgyAccessibilityService.isReady()
         bridgePort = PhoneBridgeServer.activePort
+        authReady = File("$HOME_DIR/.gemini/antigravity-oauth-token").exists()
+        recordingFlow = AgyAccessibilityService.recording
+    }
+
+    fun resolveDarkTheme(systemDark: Boolean): Boolean = when (themeMode) {
+        1 -> true
+        2 -> false
+        else -> systemDark
+    }
+
+    fun cycleThemeMode() {
+        themeMode = (themeMode + 1) % 3
+        context.getSharedPreferences("agy", 0).edit().putInt("theme_mode", themeMode).apply()
+    }
+
+    fun cycleFontScale() {
+        val steps = listOf(0.9f, 1.0f, 1.15f, 1.3f)
+        val idx = steps.indexOfFirst { kotlin.math.abs(it - fontScale) < 0.05f }.let { if (it < 0) 1 else it }
+        fontScale = steps[(idx + 1) % steps.size]
+        context.getSharedPreferences("agy", 0).edit().putFloat("font_scale", fontScale).apply()
+    }
+
+    fun removeWorkspace(host: String) {
+        val idx = workspaces.indexOfFirst { it.host == host }
+        if (idx < 4) return // 内置前 4 个不可删
+        workspaces.removeAt(idx)
+        if (workIndex >= workspaces.size) workIndex = 0
+        current()?.workspace = workIndex
+        saveCustomWorkspaces()
+        save()
+    }
+
+    fun exportArtifact(path: String) {
+        Thread {
+            val f = File(path)
+            val dst = "/sdcard/Download/${f.name}"
+            val ok = runCatching {
+                execSu("cp ${shq(path)} ${shq(dst)} && chmod 644 ${shq(dst)}").waitFor() == 0
+            }.getOrDefault(false)
+            main.post {
+                initLog = if (ok) "已导出 $dst" else "导出失败：$path"
+            }
+        }.start()
+    }
+
+    fun startOAuthLogin() {
+        Thread {
+            main.post { initLog = "正在启动 OAuth 登录…" }
+            runCatching {
+                val p = execSu("HOME=$HOME_DIR PATH=/system/bin exec $NATIVE auth login")
+                val urlRe = Regex("""https?://[^\s"'<>]+""")
+                var opened = false
+                p.inputStream.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        val m = urlRe.find(line)
+                        if (m != null && !opened) {
+                            opened = true
+                            val url = m.value
+                            main.post {
+                                initLog = "已拉起浏览器授权"
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                p.waitFor()
+                main.post {
+                    refreshRuntime()
+                    initLog = if (authReady) "OAuth 登录成功" else "登录流程已结束"
+                }
+            }.onFailure {
+                main.post { initLog = "登录启动失败：${it.message}" }
+            }
+        }.start()
+    }
+
+    fun toggleRecording(): String {
+        return if (!AgyAccessibilityService.recording) {
+            AgyAccessibilityService.startRecording()
+            recordingFlow = true
+            initLog = "开始录制操作：去其他 App 点一遍后回来点结束"
+            ""
+        } else {
+            val cmd = AgyAccessibilityService.stopRecording()
+            recordingFlow = false
+            if (cmd.isNotEmpty()) {
+                val title = "录制 ${clock.format(Date())}"
+                savedFlows.add(0, title to cmd)
+                saveFlows()
+                initLog = "已保存录制脚本：$title"
+            } else {
+                initLog = "未录制到点击步骤"
+            }
+            cmd
+        }
+    }
+
+    fun deleteSavedFlow(index: Int) {
+        if (index !in savedFlows.indices) return
+        savedFlows.removeAt(index)
+        saveFlows()
+    }
+
+    private fun loadSavedFlows(raw: String?) {
+        if (raw.isNullOrBlank()) return
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val t = o.optString("title")
+                val c = o.optString("cmd")
+                if (t.isNotEmpty() && c.isNotEmpty()) savedFlows.add(t to c)
+            }
+        }
+    }
+
+    private fun saveFlows() {
+        val arr = JSONArray()
+        savedFlows.forEach { (t, c) -> arr.put(JSONObject().put("title", t).put("cmd", c)) }
+        context.getSharedPreferences("agy", 0).edit().putString("saved_flows", arr.toString()).apply()
     }
 
     fun nextWorkspace() {

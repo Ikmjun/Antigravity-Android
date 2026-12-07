@@ -231,7 +231,14 @@ fun inlineMarkdown(text: String, codeBg: Color, link: Color): AnnotatedString = 
 }
 
 @Composable
-fun MarkdownBody(text: String, color: Color, muted: Color, accent: Color, onCopy: (String) -> Unit = {}) {
+fun MarkdownBody(
+    text: String,
+    color: Color,
+    muted: Color,
+    accent: Color,
+    fontScale: Float = 1.0f,
+    onCopy: (String) -> Unit = {},
+) {
     val blocks = parseMarkdown(text)
     if (blocks.isEmpty()) return
     Column(Modifier.fillMaxWidth()) {
@@ -284,13 +291,13 @@ fun MarkdownBody(text: String, color: Color, muted: Color, accent: Color, onCopy
                 is MdBlock.Bullet -> Row(Modifier.padding(vertical = 1.dp)) {
                     Text(text = "·", color = accent, fontSize = 15.sp)
                     Spacer(Modifier.width(8.dp))
-                    Text(inlineMarkdown(block.text, muted.copy(alpha = 0.25f), accent), color = color, fontSize = 15.sp, lineHeight = 22.sp)
+                    Text(inlineMarkdown(block.text, muted.copy(alpha = 0.25f), accent), color = color, fontSize = (15f * fontScale).sp, lineHeight = (22f * fontScale).sp)
                 }
 
                 is MdBlock.Ordered -> Row(Modifier.padding(vertical = 1.dp)) {
                     Text(text = block.index + ".", color = accent, fontSize = 15.sp)
                     Spacer(Modifier.width(8.dp))
-                    Text(inlineMarkdown(block.text, muted.copy(alpha = 0.25f), accent), color = color, fontSize = 15.sp, lineHeight = 22.sp)
+                    Text(inlineMarkdown(block.text, muted.copy(alpha = 0.25f), accent), color = color, fontSize = (15f * fontScale).sp, lineHeight = (22f * fontScale).sp)
                 }
 
                 is MdBlock.Quote -> Row(
@@ -342,8 +349,8 @@ fun MarkdownBody(text: String, color: Color, muted: Color, accent: Color, onCopy
                 is MdBlock.Paragraph -> Text(
                     text = inlineMarkdown(block.text, muted.copy(alpha = 0.25f), accent),
                     color = color,
-                    fontSize = 15.sp,
-                    lineHeight = 23.sp,
+                    fontSize = (15f * fontScale).sp,
+                    lineHeight = (23f * fontScale).sp,
                     modifier = Modifier.padding(vertical = 2.dp),
                 )
             }
