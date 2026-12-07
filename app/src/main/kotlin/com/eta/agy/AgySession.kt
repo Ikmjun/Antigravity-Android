@@ -346,6 +346,7 @@ class AgySession(private val context: Context) {
             session.title = prompt.replace('\n', ' ').take(24).ifEmpty { "图片" }
         }
         val base = if (session.id == currentId) turns else MutableList(session.turns.size) { session.turns[it] }.also { session.turns = it }
+        val mime = image?.let { runCatching { context.contentResolver.getType(it) }.getOrNull() } ?: "image/jpeg"
         val thumb = image?.let { uri ->
             runCatching {
                 val f = File(context.cacheDir, "img-" + System.currentTimeMillis() + ".jpg")
@@ -373,21 +374,22 @@ class AgySession(private val context: Context) {
         RunService.start(context)
         save()
 
-        Thread { runPrompt(session, prompt, image) }.start()
+        Thread { runPrompt(session, prompt, thumb, mime) }.start()
     }
 
-    private fun runPrompt(session: Session, prompt: String, image: Uri?) {
+    private fun runPrompt(session: Session, prompt: String, imagePath: String?, mimeType: String) {
         try {
             ensureClient()
             val sid = ensureSession(session) ?: run { fail(session, "会话建立失败"); return }
             val arr = JSONArray()
             if (prompt.isNotEmpty()) arr.put(JSONObject().put("type", "text").put("text", prompt))
-            if (image != null) {
-                val bytes = context.contentResolver.openInputStream(image)?.use { it.readBytes() }
-                if (bytes != null) {
+            if (!imagePath.isNullOrEmpty()) {
+                val f = File(imagePath)
+                if (f.exists()) {
+                    val bytes = f.readBytes()
                     arr.put(
                         JSONObject().put("type", "image")
-                            .put("mimeType", context.contentResolver.getType(image) ?: "image/jpeg")
+                            .put("mimeType", mimeType)
                             .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)),
                     )
                 }
