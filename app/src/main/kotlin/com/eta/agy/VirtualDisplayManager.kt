@@ -7,11 +7,15 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.Display
 import android.view.Surface
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
@@ -22,16 +26,35 @@ import kotlin.math.roundToInt
  */
 object VirtualDisplayManager {
 
-    const val WIDTH = 1080
-    const val HEIGHT = 2340
+    private const val MAX_LONG_SIDE = 1440
     private const val MAX_IMAGES = 2
     private const val DISPLAY_NAME = "FoldAgyVirtualDisplay"
 
     private val lock = Any()
+    private val captureLock = Object()
+    private val surfaceExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "FoldAgyVdSurface").apply { isDaemon = true }
+    }
+
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var readerThread: HandlerThread? = null
+    private var readerHandler: Handler? = null
     private var previewSurface: Surface? = null
     private var displayId: Int = -1
+
+    @Volatile
+    var width: Int = 1080
+        private set
+
+    @Volatile
+    var height: Int = 2340
+        private set
+
+    @Volatile
+    private var captureRequested: Boolean = false
+
+    private var cachedBitmap: Bitmap? = null
 
     @Volatile
     var paused: Boolean = false
@@ -54,19 +77,35 @@ object VirtualDisplayManager {
         paused = p
     }
 
-    fun attachPreviewSurface(surface: Surface) = synchronized(lock) {
-        previewSurface = surface
-        val vd = virtualDisplay ?: return@synchronized
-        runCatching { vd.surface = surface }
+    fun attachPreviewSurface(surface: Surface) {
+        val vd = synchronized(lock) {
+            previewSurface = surface
+            virtualDisplay
+        } ?: return
+        surfaceExecutor.execute {
+            runCatching {
+                if (surface.isValid) {
+                    vd.surface = surface
+                }
+            }
+        }
     }
 
-    fun detachPreviewSurface(surface: Surface? = null) = synchronized(lock) {
-        if (surface != null && previewSurface !== surface) return@synchronized
-        previewSurface = null
-        val vd = virtualDisplay ?: return@synchronized
-        val readerSurface = imageReader?.surface
-        if (readerSurface != null && readerSurface.isValid) {
-            runCatching { vd.surface = readerSurface }
+    fun detachPreviewSurface(surface: Surface? = null) {
+        val pair = synchronized(lock) {
+            if (surface != null && previewSurface !== surface) return
+            previewSurface = null
+            val vd = virtualDisplay ?: return
+            val readerSurface = imageReader?.surface ?: return
+            vd to readerSurface
+        }
+        surfaceExecutor.execute {
+            val (vd, readerSurface) = pair
+            runCatching {
+                if (readerSurface.isValid) {
+                    vd.surface = readerSurface
+                }
+            }
         }
     }
 
@@ -78,15 +117,40 @@ object VirtualDisplayManager {
         releaseLocked()
         return runCatching {
             val dm = ctx.applicationContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-            val densityDpi = ctx.resources.displayMetrics.densityDpi.takeIf { it > 0 } ?: 420
-            val reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, MAX_IMAGES)
+            val metrics = ctx.resources.displayMetrics
+            val densityDpi = metrics.densityDpi.takeIf { it > 0 } ?: 420
+            val rawW = metrics.widthPixels.takeIf { it > 0 } ?: 1080
+            val rawH = metrics.heightPixels.takeIf { it > 0 } ?: 2340
+            val maxSide = maxOf(rawW, rawH)
+            val scale = if (maxSide > MAX_LONG_SIDE) MAX_LONG_SIDE.toFloat() / maxSide.toFloat() else 1f
+            val targetW = ((rawW * scale).roundToInt().coerceAtLeast(320)) and 1.inv()
+            val targetH = ((rawH * scale).roundToInt().coerceAtLeast(320)) and 1.inv()
+
+            val thread = HandlerThread("FoldAgyVirtualDisplayReader").apply { start() }
+            val handler = Handler(thread.looper)
+            val reader = ImageReader.newInstance(targetW, targetH, PixelFormat.RGBA_8888, MAX_IMAGES)
+            reader.setOnImageAvailableListener({ r ->
+                val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                img.use { frame ->
+                    if (captureRequested) {
+                        val bmp = runCatching { imageToBitmap(frame) }.getOrNull()
+                        synchronized(captureLock) {
+                            cachedBitmap?.let { old -> if (!old.isRecycled) old.recycle() }
+                            cachedBitmap = bmp
+                            captureRequested = false
+                            captureLock.notifyAll()
+                        }
+                    }
+                }
+            }, handler)
+
             val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
             val targetSurface = previewSurface?.takeIf { it.isValid } ?: reader.surface
             val vd = dm.createVirtualDisplay(
                 DISPLAY_NAME,
-                WIDTH,
-                HEIGHT,
+                targetW,
+                targetH,
                 densityDpi,
                 targetSurface,
                 flags,
@@ -94,9 +158,15 @@ object VirtualDisplayManager {
             val id = vd?.display?.displayId ?: -1
             if (vd == null || id < 0) {
                 runCatching { vd?.release() }
+                runCatching { reader.setOnImageAvailableListener(null, null) }
                 runCatching { reader.close() }
+                runCatching { thread.quitSafely() }
                 -1
             } else {
+                width = targetW
+                height = targetH
+                readerThread = thread
+                readerHandler = handler
                 imageReader = reader
                 virtualDisplay = vd
                 displayId = id
@@ -106,6 +176,23 @@ object VirtualDisplayManager {
             releaseLocked()
             -1
         }
+    }
+
+    private fun imageToBitmap(img: Image): Bitmap {
+        val plane = img.planes[0]
+        val buffer = plane.buffer
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        val rowPadding = rowStride - pixelStride * img.width
+        val paddedWidth = img.width + if (pixelStride > 0) rowPadding / pixelStride else 0
+        val rawBmp = Bitmap.createBitmap(paddedWidth, img.height, Bitmap.Config.ARGB_8888)
+        rawBmp.copyPixelsFromBuffer(buffer)
+        if (paddedWidth != img.width) {
+            val cropped = Bitmap.createBitmap(rawBmp, 0, 0, img.width, img.height)
+            rawBmp.recycle()
+            return cropped
+        }
+        return rawBmp
     }
 
     fun stop() = synchronized(lock) {
@@ -124,39 +211,32 @@ object VirtualDisplayManager {
         val outFile = File(outPath)
         outFile.parentFile?.mkdirs()
 
-        val capturedFromReader = synchronized(lock) {
-            if (previewSurface != null) return@synchronized false
-            val reader = imageReader ?: return@synchronized false
-            runCatching {
-                val image = reader.acquireLatestImage() ?: return@runCatching false
-                image.use { img ->
-                    val plane = img.planes[0]
-                    val buffer = plane.buffer
-                    val pixelStride = plane.pixelStride
-                    val rowStride = plane.rowStride
-                    val rowPadding = rowStride - pixelStride * img.width
-                    val paddedWidth = img.width + if (pixelStride > 0) rowPadding / pixelStride else 0
-                    val rawBmp = Bitmap.createBitmap(paddedWidth, img.height, Bitmap.Config.ARGB_8888)
-                    var finalBmp: Bitmap = rawBmp
-                    try {
-                        rawBmp.copyPixelsFromBuffer(buffer)
-                        if (paddedWidth != img.width) {
-                            finalBmp = Bitmap.createBitmap(rawBmp, 0, 0, img.width, img.height)
-                            rawBmp.recycle()
-                        }
-                        FileOutputStream(outFile).use { fos ->
-                            finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
-                        }
-                        outFile.setReadable(true, false)
-                        outFile.exists() && outFile.length() > 0L
-                    } finally {
-                        if (!finalBmp.isRecycled) finalBmp.recycle()
-                        if (!rawBmp.isRecycled) rawBmp.recycle()
-                    }
-                }
-            }.getOrDefault(false)
+        val canUseReader = synchronized(lock) {
+            previewSurface == null && imageReader != null
         }
-        if (capturedFromReader) return true
+        if (canUseReader) {
+            val bmp = synchronized(captureLock) {
+                cachedBitmap?.let { old -> if (!old.isRecycled) old.recycle() }
+                cachedBitmap = null
+                captureRequested = true
+                runCatching { captureLock.wait(250L) }
+                val result = cachedBitmap
+                cachedBitmap = null
+                captureRequested = false
+                result
+            }
+            if (bmp != null && !bmp.isRecycled) {
+                val ok = runCatching {
+                    FileOutputStream(outFile).use { fos ->
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                    }
+                    outFile.setReadable(true, false)
+                    outFile.exists() && outFile.length() > 0L
+                }.getOrDefault(false)
+                if (!bmp.isRecycled) bmp.recycle()
+                if (ok) return true
+            }
+        }
 
         val id = currentDisplayId()
         if (id < 0) return false
@@ -178,8 +258,10 @@ object VirtualDisplayManager {
     fun injectTap(normX: Float, normY: Float, longPress: Boolean = false) {
         val id = currentDisplayId()
         if (id < 0) return
-        val x = (normX.coerceIn(0f, 1f) * (WIDTH - 1)).roundToInt().coerceIn(0, WIDTH - 1)
-        val y = (normY.coerceIn(0f, 1f) * (HEIGHT - 1)).roundToInt().coerceIn(0, HEIGHT - 1)
+        val w = width
+        val h = height
+        val x = (normX.coerceIn(0f, 1f) * (w - 1)).roundToInt().coerceIn(0, w - 1)
+        val y = (normY.coerceIn(0f, 1f) * (h - 1)).roundToInt().coerceIn(0, h - 1)
         Thread {
             runCatching {
                 val cmd = if (longPress) {
@@ -206,10 +288,12 @@ object VirtualDisplayManager {
     ) {
         val id = currentDisplayId()
         if (id < 0) return
-        val x1 = (startX.coerceIn(0f, 1f) * (WIDTH - 1)).roundToInt().coerceIn(0, WIDTH - 1)
-        val y1 = (startY.coerceIn(0f, 1f) * (HEIGHT - 1)).roundToInt().coerceIn(0, HEIGHT - 1)
-        val x2 = (endX.coerceIn(0f, 1f) * (WIDTH - 1)).roundToInt().coerceIn(0, WIDTH - 1)
-        val y2 = (endY.coerceIn(0f, 1f) * (HEIGHT - 1)).roundToInt().coerceIn(0, HEIGHT - 1)
+        val w = width
+        val h = height
+        val x1 = (startX.coerceIn(0f, 1f) * (w - 1)).roundToInt().coerceIn(0, w - 1)
+        val y1 = (startY.coerceIn(0f, 1f) * (h - 1)).roundToInt().coerceIn(0, h - 1)
+        val x2 = (endX.coerceIn(0f, 1f) * (w - 1)).roundToInt().coerceIn(0, w - 1)
+        val y2 = (endY.coerceIn(0f, 1f) * (h - 1)).roundToInt().coerceIn(0, h - 1)
         val safeDuration = durationMs.coerceIn(140, 1000)
         Thread {
             runCatching {
@@ -312,9 +396,19 @@ object VirtualDisplayManager {
 
     private fun releaseLocked() {
         runCatching { virtualDisplay?.release() }
+        runCatching { imageReader?.setOnImageAvailableListener(null, null) }
         runCatching { imageReader?.close() }
+        runCatching { readerThread?.quitSafely() }
+        synchronized(captureLock) {
+            cachedBitmap?.let { if (!it.isRecycled) it.recycle() }
+            cachedBitmap = null
+            captureRequested = false
+            captureLock.notifyAll()
+        }
         virtualDisplay = null
         imageReader = null
+        readerThread = null
+        readerHandler = null
         previewSurface = null
         displayId = -1
         paused = false

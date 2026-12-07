@@ -133,11 +133,12 @@ class RunService : Service() {
             val stopBtn = TextView(this).apply {
                 text = "停止"
                 textSize = 12f
-                setTextColor(0xFF101215.toInt())
+                setTextColor(0xFFF1EFEA.toInt())
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 background = GradientDrawable().apply {
-                    setColor(0xFFC8A24B.toInt())
+                    setColor(0xFF2B2D31.toInt())
                     cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), 0x44FFFFFF.toInt())
                 }
                 setOnClickListener {
                     AgentHaptics.warn(this@RunService)
@@ -185,8 +186,8 @@ class RunService : Service() {
                 android.graphics.PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = dp(24)
-                y = dp(48)
+                x = dp(16)
+                y = dp(120)
             }
 
             var downX = 0f

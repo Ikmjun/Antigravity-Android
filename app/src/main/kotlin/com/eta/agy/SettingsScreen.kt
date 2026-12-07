@@ -18,7 +18,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,7 +30,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
@@ -49,6 +55,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -57,6 +64,7 @@ import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.InputDialog
+import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
@@ -70,6 +78,9 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -77,7 +88,9 @@ private enum class SettingsPage(val title: String) {
     Home("设置"),
     Appearance("外观与主题"),
     Workspace("工作区与账号"),
-    Extensions("扩展与任务"),
+    Skills("Skills"),
+    Mcp("MCP 服务"),
+    Cron("定时任务"),
     Memory("长期记忆库"),
     Personas("角色与提示词预设"),
     Permissions("权限与安全"),
@@ -189,25 +202,31 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                 when (currentPage) {
                     SettingsPage.Home -> SettingsLazyList(pad) {
                         item {
-                            Group(title = "对话与记忆") {
+                            Group(
+                                title = "对话与记忆",
+                                footer = "角色与长期记忆仅在新会话首轮生效",
+                            ) {
                                 SettingItem(
                                     title = "当前模型",
-                                    value = "${s.model} ›",
+                                    value = s.model,
                                     valueColor = cs.onSurfaceVariant,
+                                    showArrow = true,
                                     onClick = { page = SettingsPage.Runtime },
                                 )
                                 Divider()
                                 SettingItem(
                                     title = "角色预设",
-                                    value = "${s.currentPersona().name} ›",
+                                    value = s.currentPersona().name,
                                     valueColor = cs.onSurfaceVariant,
+                                    showArrow = true,
                                     onClick = { page = SettingsPage.Personas },
                                 )
                                 Divider()
                                 SettingItem(
                                     title = "长期记忆库",
-                                    value = "${s.memories.size} 条 ›",
+                                    value = "${s.memories.size} 条",
                                     valueColor = cs.onSurfaceVariant,
+                                    showArrow = true,
                                     onClick = { page = SettingsPage.Memory },
                                 )
                                 Divider()
@@ -235,29 +254,42 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             Group(title = "扩展与任务") {
                                 SettingItem(
                                     title = "Skills",
-                                    value = "${s.skillList.size} 个 ›",
+                                    value = if (s.skillList.isEmpty()) "未配置" else "${s.skillList.size} 项",
                                     valueColor = cs.onSurfaceVariant,
+                                    showArrow = s.skillList.isNotEmpty(),
                                     onClick = {
                                         s.refreshExtras()
-                                        page = SettingsPage.Extensions
+                                        page = SettingsPage.Skills
                                     },
                                 )
                                 Divider()
                                 SettingItem(
                                     title = "MCP 服务",
-                                    value = "${s.mcpServers.size} 个 ›",
+                                    value = if (s.mcpServers.isEmpty()) "未配置" else "${s.mcpServers.size} 项",
                                     valueColor = cs.onSurfaceVariant,
+                                    showArrow = s.mcpServers.isNotEmpty(),
                                     onClick = {
-                                        s.refreshExtras()
-                                        page = SettingsPage.Extensions
+                                        if (s.mcpServers.isEmpty()) {
+                                            newMcp = true
+                                        } else {
+                                            s.refreshExtras()
+                                            page = SettingsPage.Mcp
+                                        }
                                     },
                                 )
                                 Divider()
                                 SettingItem(
                                     title = "定时任务",
-                                    value = "${s.cronTasks.size} 个 ›",
+                                    value = if (s.cronTasks.isEmpty()) "未配置" else "${s.cronTasks.size} 项",
                                     valueColor = cs.onSurfaceVariant,
-                                    onClick = { page = SettingsPage.Extensions },
+                                    showArrow = s.cronTasks.isNotEmpty(),
+                                    onClick = {
+                                        if (s.cronTasks.isEmpty()) {
+                                            newCron = true
+                                        } else {
+                                            page = SettingsPage.Cron
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -336,22 +368,25 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             Group(title = "通用") {
                                 SettingItem(
                                     title = "外观与主题",
-                                    value = "$themeLabel ›",
+                                    value = themeLabel,
                                     valueColor = cs.onSurfaceVariant,
+                                    showArrow = true,
                                     onClick = { page = SettingsPage.Appearance },
                                 )
                                 Divider()
                                 SettingItem(
                                     title = "工作区与账号",
-                                    value = "${s.work.label} ›",
+                                    value = s.work.label,
                                     valueColor = cs.onSurfaceVariant,
+                                    showArrow = true,
                                     onClick = { page = SettingsPage.Workspace },
                                 )
                                 Divider()
                                 SettingItem(
                                     title = "网络代理",
-                                    value = if (s.proxyUrl.isBlank()) "未配置 ›" else "已配置 ›",
+                                    value = if (s.proxyUrl.isBlank()) "未配置" else "已配置",
                                     valueColor = if (s.proxyUrl.isBlank()) cs.onSurfaceVariant else cs.accent,
+                                    showArrow = true,
                                     onClick = { editProxy = true },
                                 )
                             }
@@ -361,8 +396,9 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             Group(title = "权限与安全") {
                                 SettingItem(
                                     title = "权限健康与安全策略",
-                                    value = "$healthOkCount/5 就绪 ›",
+                                    value = "$healthOkCount/5 就绪",
                                     valueColor = if (healthOkCount == 5) cs.onSurfaceVariant else cs.accent,
+                                    showArrow = true,
                                     onClick = { page = SettingsPage.Permissions },
                                 )
                             }
@@ -376,19 +412,20 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         append(" · ")
                                         append(s.quota)
                                     }
-                                    append(" ›")
                                 }
                                 SettingItem(
                                     title = "运行环境与备份更新",
                                     value = envSummary,
                                     valueColor = cs.onSurfaceVariant,
+                                    showArrow = true,
                                     onClick = { page = SettingsPage.Runtime },
                                 )
                                 Divider()
                                 SettingItem(
                                     title = "诊断与崩溃日志",
-                                    value = "查看 ›",
+                                    value = "查看",
                                     valueColor = cs.accent,
+                                    showArrow = true,
                                     onClick = openLogs,
                                 )
                             }
@@ -551,7 +588,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                         }
                     }
 
-                    SettingsPage.Extensions -> SettingsLazyList(pad) {
+                    SettingsPage.Skills -> SettingsLazyList(pad) {
                         item {
                             Group(title = "内置 Skills（${s.skillList.size}）") {
                                 if (s.skillList.isEmpty()) {
@@ -576,6 +613,19 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                         }
 
                         item {
+                            Group(title = "插件") {
+                                SettingItem(
+                                    title = "已安装插件",
+                                    value = s.pluginCount.ifEmpty { "读取中…" },
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { s.refreshExtras() },
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsPage.Mcp -> SettingsLazyList(pad) {
+                        item {
                             Group(title = "MCP 服务") {
                                 SettingItem(
                                     title = "MCP 服务状态",
@@ -588,7 +638,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     SettingItem(
                                         title = "MCP · $mcp",
                                         value = "移除",
-                                        valueColor = cs.accent,
+                                        valueColor = MaterialTheme.colorScheme.error,
                                         onClick = { s.mcpRemove(mcp); s.refreshExtras() },
                                     )
                                 }
@@ -601,8 +651,11 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 )
                             }
                         }
+                    }
 
+                    SettingsPage.Cron -> SettingsLazyList(pad) {
                         item {
+                            val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
                             Group(title = "定时任务（${s.cronTasks.size}）") {
                                 SettingItem(
                                     title = "添加定时任务",
@@ -611,25 +664,21 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     onClick = { newCron = true },
                                 )
                                 s.cronTasks.forEach { task ->
+                                    val nextMs = CronScheduler.nextTrigger(task.schedule)
+                                    val nextText = if (nextMs != null) {
+                                        "下次：${fmt.format(Date(nextMs))}"
+                                    } else {
+                                        "下次：--"
+                                    }
                                     Divider()
                                     SettingItem(
-                                        title = "${task.schedule} · ${task.prompt.take(18)}",
+                                        title = task.prompt,
+                                        summary = "${task.schedule} · $nextText",
                                         value = "删除",
-                                        valueColor = Color(0xFFE53935),
+                                        valueColor = MaterialTheme.colorScheme.error,
                                         onClick = { s.removeCronTask(task.id) },
                                     )
                                 }
-                            }
-                        }
-
-                        item {
-                            Group(title = "插件") {
-                                SettingItem(
-                                    title = "已安装插件",
-                                    value = s.pluginCount.ifEmpty { "读取中…" },
-                                    valueColor = cs.onSurfaceVariant,
-                                    onClick = { s.refreshExtras() },
-                                )
                             }
                         }
                     }
@@ -649,9 +698,9 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 s.memories.forEach { mem ->
                                     Divider()
                                     SettingItem(
-                                        title = mem.content.take(36),
+                                        title = mem.content,
                                         value = "删除",
-                                        valueColor = Color(0xFFE53935),
+                                        valueColor = MaterialTheme.colorScheme.error,
                                         onClick = { s.removeMemory(mem.id) },
                                     )
                                 }
@@ -701,7 +750,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                                     Text(
                                                         text = "删除",
                                                         kind = CouiTextKind.ItemValue,
-                                                        color = Color(0xFFE53935),
+                                                        color = MaterialTheme.colorScheme.error,
                                                         modifier = Modifier.clickable { s.removePersona(persona.id) },
                                                     )
                                                 }
@@ -1154,9 +1203,11 @@ private fun SettingsLazyList(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
     val cs = CouiTheme.colorScheme
+    val errColor = MaterialTheme.colorScheme.error
     val overlayOk = AndroidSettings.canDrawOverlays(ctx)
     val checks = listOf(
         Triple("无障碍", s.a11yReady) {
@@ -1184,7 +1235,7 @@ private fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
                 Text(
                     text = if (allOk) "全部能力已就绪" else "有 ${checks.size - okCount} 项待授权/未就绪",
                     kind = CouiTextKind.ItemTitle,
-                    color = if (allOk) Color(0xFF4CAF50) else Color(0xFFE53935),
+                    color = if (allOk) cs.accent else errColor,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -1194,21 +1245,35 @@ private fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth()) {
-                checks.forEachIndexed { idx, (label, ok, action) ->
-                    if (idx > 0) Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (ok) "✓ $label" else "! $label",
-                        kind = CouiTextKind.GroupFooter,
-                        color = if (ok) Color(0xFF4CAF50) else Color(0xFFE53935),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                checks.forEach { (label, ok, action) ->
+                    val chipColor = if (ok) cs.accent else errColor
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .background(
-                                if (ok) Color(0xFF4CAF50).copy(alpha = 0.12f) else Color(0xFFE53935).copy(alpha = 0.12f),
-                                RoundedCornerShape(10.dp),
-                            )
+                            .background(chipColor.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
                             .clickable { action() }
                             .padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
+                    ) {
+                        Icon(
+                            imageVector = if (ok) CouiIcons.Filled.ShieldCheck else CouiIcons.Outlined.Info,
+                            contentDescription = null,
+                            tint = chipColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        androidx.compose.material3.Text(
+                            text = label,
+                            color = chipColor,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -1221,15 +1286,43 @@ private fun SettingItem(
     value: String,
     valueColor: Color,
     summary: String? = null,
+    showArrow: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val cs = CouiTheme.colorScheme
     Item(
-        title = { Text(text = title, kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+        title = {
+            Text(
+                text = title,
+                kind = CouiTextKind.ItemTitle,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         summary = summary?.let { s ->
             { Text(text = s, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) }
         },
-        trailing = { Text(text = value, kind = CouiTextKind.ItemValue, color = valueColor) },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = value,
+                    kind = CouiTextKind.ItemValue,
+                    color = valueColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showArrow) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Next,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        },
         onClick = onClick,
     )
 }
