@@ -1,5 +1,7 @@
 package com.agyapp.client
 
+import android.util.LruCache
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,7 +66,18 @@ sealed interface MdBlock {
 private val orderedRe = Regex("""^(\d{1,3})\.\s+(.*)$""")
 private val taskRe = Regex("""^[-*]\s+\[([ xX])\]\s+(.*)$""")
 
+private val mdBlocksCache = LruCache<String, List<MdBlock>>(64)
+private val inlineMdCache = LruCache<String, AnnotatedString>(256)
+private val highlightCodeCache = LruCache<String, AnnotatedString>(128)
+
 fun parseMarkdown(src: String): List<MdBlock> {
+    mdBlocksCache.get(src)?.let { return it }
+    val parsed = parseMarkdownUncached(src)
+    if (src.length <= 24_000) mdBlocksCache.put(src, parsed)
+    return parsed
+}
+
+private fun parseMarkdownUncached(src: String): List<MdBlock> {
     val blocks = mutableListOf<MdBlock>()
     val para = StringBuilder()
     val lines = src.lines()
@@ -193,7 +206,15 @@ fun latexLite(src: String): String {
     return s
 }
 
-fun inlineMarkdown(text: String, codeBg: Color, link: Color): AnnotatedString = buildAnnotatedString {
+fun inlineMarkdown(text: String, codeBg: Color, link: Color): AnnotatedString {
+    val key = "${codeBg.value}_${link.value}_$text"
+    inlineMdCache.get(key)?.let { return it }
+    val built = inlineMarkdownUncached(text, codeBg, link)
+    if (text.length <= 4_000) inlineMdCache.put(key, built)
+    return built
+}
+
+private fun inlineMarkdownUncached(text: String, codeBg: Color, link: Color): AnnotatedString = buildAnnotatedString {
     var i = 0
     while (i < text.length) {
         // 裸 URL 自动变成可点链接
@@ -283,11 +304,19 @@ private val codeKeywords = setOf(
     "go", "defer", "chan", "select", "echo", "fi", "then", "elif", "done", "esac",
 )
 
-fun highlightCode(code: String, lang: String, isDark: Boolean): AnnotatedString = buildAnnotatedString {
-    val kwColor = if (isDark) Color(0xFFC792EA) else Color(0xFF7C3AED)
-    val strColor = if (isDark) Color(0xFFA5D6A7) else Color(0xFF15803D)
-    val cmtColor = if (isDark) Color(0xFF7F8C9B) else Color(0xFF6B7280)
-    val numColor = if (isDark) Color(0xFFF78C6C) else Color(0xFFD97706)
+fun highlightCode(code: String, lang: String, isDark: Boolean): AnnotatedString {
+    val key = "${isDark}_${lang}_$code"
+    highlightCodeCache.get(key)?.let { return it }
+    val built = highlightCodeUncached(code, lang, isDark)
+    if (code.length <= 12_000) highlightCodeCache.put(key, built)
+    return built
+}
+
+private fun highlightCodeUncached(code: String, lang: String, isDark: Boolean): AnnotatedString = buildAnnotatedString {
+    val kwColor = if (isDark) ThemeTokens.CodeKeywordDark else ThemeTokens.CodeKeywordLight
+    val strColor = if (isDark) ThemeTokens.CodeStringDark else ThemeTokens.CodeStringLight
+    val cmtColor = if (isDark) ThemeTokens.CodeCommentDark else ThemeTokens.CodeCommentLight
+    val numColor = if (isDark) ThemeTokens.CodeNumberDark else ThemeTokens.CodeNumberLight
 
     val kwStyle = SpanStyle(color = kwColor, fontWeight = FontWeight.Medium)
     val strStyle = SpanStyle(color = strColor)
@@ -380,8 +409,8 @@ fun MarkdownBody(
     if (blocks.isEmpty()) return
 
     val isDark = color.luminance() > 0.5f
-    val bodySize = (AppPrefs.bodyFontSp * fontScale).sp
-    val bodyLineHeight = (AppPrefs.bodyFontSp * 1.58f * fontScale).sp
+    val bodySize = (16f * fontScale).sp
+    val bodyLineHeight = (16f * 1.58f * fontScale).sp
     val bodyLetterSpacing = 0.2.sp
     val inlineCodeBg = muted.copy(alpha = 0.16f)
 
@@ -607,7 +636,7 @@ fun MarkdownBody(
                                 text = "✓",
                                 color = Color.White,
                                 fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 lineHeight = 11.sp,
                             )
                         }
@@ -667,7 +696,7 @@ fun MarkdownBody(
                             fontSize = 36.sp,
                             lineHeight = 36.sp,
                             fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(end = 10.dp, top = 2.dp),

@@ -1,4 +1,5 @@
 package com.agyapp.client
+import com.itos.coui.shape.CouiShape
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -148,15 +149,15 @@ fun TokenDetailDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(CouiShape(3.dp, 3f))
                     .background(cs.outlineVariant),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(ratio.coerceAtLeast(0.02f))
                         .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(if (pct >= 80) Color(0xFFE53935) else cs.accent),
+                        .clip(CouiShape(3.dp, 3f))
+                        .background(if (pct >= 80) ThemeTokens.danger(CouiTheme.isDark) else cs.accent),
                 )
             }
             Spacer(Modifier.height(2.dp))

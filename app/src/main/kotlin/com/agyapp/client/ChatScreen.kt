@@ -10,7 +10,10 @@ import android.speech.RecognizerIntent
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import android.provider.OpenableColumns
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -82,6 +85,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -89,6 +93,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -118,11 +123,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -132,14 +134,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -149,31 +155,21 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.hypot
-import com.itos.coui.backdrop.couiBackdrop
-import com.itos.coui.backdrop.drawCouiBackdrop
-import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
-import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.CouiSingleChoiceItem
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.InputDialog
 import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
-import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.sheet.CouiSheetButton
-import com.itos.coui.sheet.CouiSheetDefaults
-import com.itos.coui.floatingactionbutton.Fab
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
-import com.itos.coui.messageinput.CouiMessageInputAction
-import com.itos.coui.messageinput.MessageInputBar
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.shape.CouiShape
-import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
@@ -198,7 +194,6 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         val input = rememberTextFieldState()
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
-        val chatBackdrop = rememberCouiBackdrop()
 
         var drawerOpen by remember { mutableStateOf(false) }
         var subPage by remember { mutableStateOf<String?>(null) }
@@ -209,9 +204,11 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         var deleteTarget by remember { mutableStateOf<Session?>(null) }
         val attachments = remember { mutableStateListOf<Uri>() }
         var editTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
+        var deleteTurnTarget by remember { mutableStateOf<Int?>(null) }
         var previewImage by remember { mutableStateOf<String?>(null) }
         var diffPreview by remember { mutableStateOf<String?>(null) }
         var showContextSheet by remember { mutableStateOf(false) }
+        val showQuotaSheet = remember { mutableStateOf(false) }
         var showAttachMenu by remember { mutableStateOf(false) }
         var showVdispCard by remember { mutableStateOf(false) }
         LaunchedEffect(s.vdispShowEvent) {
@@ -253,6 +250,32 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
             toastMsg = msg
         }
 
+        val safeUriHandler = remember(ctx) {
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    val trimmed = uri.trim()
+                    if (trimmed.startsWith("http://", ignoreCase = true) ||
+                        trimmed.startsWith("https://", ignoreCase = true)
+                    ) {
+                        val ok = runCatching {
+                            ctx.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }.isSuccess
+                        if (!ok) {
+                            clipboard.setText(AnnotatedString(trimmed))
+                            showToast("无法打开链接，已复制")
+                        }
+                    } else {
+                        val display = trimmed.removePrefix("file://")
+                        clipboard.setText(AnnotatedString(display))
+                        showToast("已复制路径: ${display.substringAfterLast('/')}")
+                    }
+                }
+            }
+        }
+
         val isAtBottom by remember {
             derivedStateOf {
                 val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -287,103 +310,139 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
             }
         }
 
-        val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
-            if (uris.isNotEmpty()) {
-                attachments.addAll(uris)
+        fun addAttachments(uris: List<Uri>) {
+            if (uris.isEmpty()) return
+            var skippedLarge = false
+            var hitLimit = false
+            for (u in uris) {
+                if (attachments.size >= 8) {
+                    hitLimit = true
+                    break
+                }
+                val size = runCatching {
+                    ctx.contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getLong(0) else -1L
+                    } ?: -1L
+                }.getOrDefault(-1L)
+                if (size > 20L * 1024 * 1024) {
+                    skippedLarge = true
+                    continue
+                }
+                attachments.add(u)
             }
+            when {
+                hitLimit -> showToast("最多 8 个附件")
+                skippedLarge -> showToast("文件过大，未添加")
+            }
+        }
+
+        val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8)) { uris: List<Uri> ->
+            addAttachments(uris)
+        }
+
+        val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+            addAttachments(uris)
         }
 
         val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
             val u = cameraOutputUri
-            if (ok && u != null) attachments.add(u)
+            if (ok && u != null) addAttachments(listOf(u))
+        }
+
+        LaunchedEffect(s.currentId) {
+            if (s.turns.isNotEmpty()) {
+                listState.scrollToItem(s.turns.lastIndex)
+            }
         }
 
         LaunchedEffect(listState) {
             snapshotFlow {
                 val last = s.turns.lastOrNull()
                 Triple(s.turns.size, last?.text?.length ?: 0, last?.tools?.size ?: 0)
-            }.collect { (size, _, _) ->
+            }.collectLatest { (size, _, _) ->
                 if (size > 0 && isAtBottom) {
+                    delay(40)
                     listState.scrollToItem(size - 1)
                 }
             }
         }
 
-        when (subPage) {
-            "terminal" -> {
-                TerminalScreen(onBack = { subPage = null })
-                return@CouiTheme
-            }
-            "browser" -> {
-                BrowserScreen(onBack = { subPage = null })
-                return@CouiTheme
-            }
+        val density = LocalDensity.current
+        val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+        val drawerPanelWidthPx = with(density) { (screenWidthDp * 0.76f).coerceAtMost(320.dp).toPx() }
+        val drawerProgress = remember { Animatable(0f) }
+        var bottomBarHeightPx by remember { mutableStateOf(0) }
+        LaunchedEffect(drawerOpen) {
+            drawerProgress.animateTo(
+                targetValue = if (drawerOpen) 1f else 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
         }
 
+        CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
         Box(
             Modifier
                 .fillMaxSize()
-                // 只在左边缘 24dp 起手的横滑接管，避免吃掉列表滚动
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        if (down.position.x > 24.dp.toPx()) return@awaitEachGesture
-                        var dragged = 0f
-                        var active = false
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
-                            val dx = ch.position.x - down.position.x
-                            if (!active && dx > 40.dp.toPx()) active = true
-                            if (active) {
-                                dragged = dx
-                                ch.consume()
+                .pointerInput(drawerPanelWidthPx) {
+                    var lastDrag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { lastDrag = 0f },
+                        onDragEnd = {
+                            val targetOpen = if (lastDrag > 12f) {
+                                true
+                            } else if (lastDrag < -12f) {
+                                false
+                            } else {
+                                drawerProgress.value > 0.35f
                             }
+                            drawerOpen = targetOpen
+                            scope.launch {
+                                drawerProgress.animateTo(
+                                    targetValue = if (targetOpen) 1f else 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            val targetOpen = drawerProgress.value > 0.35f
+                            drawerOpen = targetOpen
+                            scope.launch {
+                                drawerProgress.animateTo(if (targetOpen) 1f else 0f)
+                            }
+                        },
+                    ) { _, dragAmount ->
+                        if (drawerProgress.value > 0f || dragAmount > 0f) {
+                            lastDrag = dragAmount
+                            val next = (drawerProgress.value + dragAmount / drawerPanelWidthPx).coerceIn(0f, 1f)
+                            scope.launch { drawerProgress.snapTo(next) }
                         }
-                        if (active && dragged > size.width * 0.25f) drawerOpen = true
                     }
                 },
         ) {
             Scaffold(
-                modifier = Modifier
-                    .imePadding()
-                    .pointerInput(drawerOpen) {
-                        if (drawerOpen) return@pointerInput
-                        var accX = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { accX = 0f },
-                            onDragEnd = { accX = 0f },
-                            onDragCancel = { accX = 0f },
-                        ) { _, dragAmount ->
-                            if (dragAmount > 0f) {
-                                accX += dragAmount
-                                if (accX > 90f) {
-                                    drawerOpen = true
-                                    accX = 0f
-                                }
-                            } else {
-                                accX = 0f
-                            }
-                        }
-                    },
+                modifier = Modifier.imePadding(),
                 topBar = {
                     val currentTitle = s.sessions
                         .firstOrNull { it.id == s.currentId }
                         ?.title
                         ?.ifBlank { "新对话" }
                         ?: "新对话"
+                    Column(Modifier.fillMaxWidth()) {
                     TopAppBar(
+                        useCouiBlur = false,
                         colors = CouiTopAppBarDefaults.colors(
                             backgroundColor = cs.background,
                             dark = dark,
                         ),
                         title = {
-                            Text(
+                            ScreenTitle(
                                 text = currentTitle,
-                                kind = CouiTextKind.TopBar,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.clickable { drawerOpen = true },
                             )
                         },
@@ -456,44 +515,118 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             Spacer(Modifier.width(8.dp))
                         },
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .heightIn(min = 32.dp)
+                                .clickable { showQuotaSheet.value = true },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CouiShape(12.dp, 3f))
+                                    .background(cs.surface)
+                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                            ) {
+                                androidx.compose.material3.Text(
+                                    text = s.quota.ifBlank { "额度 --" },
+                                    color = cs.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    }
                 },
                 bottomBar = {
-                    Box(Modifier.fillMaxWidth()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { bottomBarHeightPx = it.height },
+                    ) {
                         Box(
                             Modifier
                                 .matchParentSize()
-                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                                .drawWithContent {
-                                    drawContent()
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            0f to Color.Transparent,
-                                            0.38f to Color.Black.copy(alpha = 0.88f),
-                                            1f to Color.Black,
-                                        ),
-                                        blendMode = BlendMode.DstIn,
-                                    )
-                                }
-                                .drawCouiBackdrop(
-                                    backdrop = chatBackdrop,
-                                    shape = { RectangleShape },
-                                    effects = { blur(26.dp.toPx()) },
-                                    onDrawSurface = {
-                                        drawRect(
-                                            brush = Brush.verticalGradient(
-                                                0f to Color.Transparent,
-                                                0.45f to cs.background.copy(alpha = 0.48f),
-                                                1f to cs.background.copy(alpha = 0.85f),
-                                            ),
-                                        )
-                                    },
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        0.42f to cs.background.copy(alpha = 0.72f),
+                                        1f to cs.background,
+                                    ),
                                 ),
                         )
                         Column(
                             Modifier.fillMaxWidth(),
                         ) {
-                        s.pendingPerm?.let { perm -> PermissionCard(perm, s) }
-                        if (attachments.isNotEmpty()) {
+                        AnimatedVisibility(
+                            visible = s.isPaused,
+                            enter = fadeIn(tween(160)) + slideInVertically(tween(160)) { it / 2 },
+                            exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) { it / 2 },
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                                    .clip(CouiShape(14.dp, 3f))
+                                    .background(cs.surface)
+                                    .border(0.6.dp, cs.outlineVariant.copy(alpha = 0.45f), CouiShape(14.dp, 3f))
+                                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(cs.accent),
+                                )
+                                Text(
+                                    text = "会话已暂停 · 可继续或输入新指令",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .pressBounce { s.resumePaused() }
+                                        .clip(CouiShape(14.dp, 3f))
+                                        .background(cs.accent)
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        text = "继续",
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = !s.running && !s.isPaused && input.text.isEmpty() && attachments.isEmpty(),
+                            enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 2 },
+                            exit = fadeOut(tween(120)),
+                        ) {
+                            QuickCommandBar(
+                                s = s,
+                                onRun = { prompt -> s.send(prompt, emptyList()) },
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = attachments.isNotEmpty(),
+                            enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 2 },
+                            exit = fadeOut(tween(120)),
+                        ) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -503,7 +636,14 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 attachments.forEachIndexed { idx, uri ->
-                                    PendingThumb(uri) { attachments.removeAt(idx) }
+                                    val mime = remember(uri) {
+                                        runCatching { ctx.contentResolver.getType(uri) }.getOrNull().orEmpty()
+                                    }
+                                    if (mime.startsWith("image/", ignoreCase = true)) {
+                                        PendingThumb(uri) { attachments.removeAt(idx) }
+                                    } else {
+                                        PendingFileChip(uri, ctx) { attachments.removeAt(idx) }
+                                    }
                                 }
                             }
                         }
@@ -591,7 +731,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                             androidx.compose.material3.Text(
                                                 text = when {
                                                     s.running -> "正在跑，可排队..."
-                                                    attachments.isNotEmpty() -> "已附 ${attachments.size} 图..."
+                                                    s.isPaused -> "已暂停，输入新指令或点上方继续..."
+                                                    attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
                                                     else -> "输入指令或问题..."
                                                 },
                                                 color = cs.onSurfaceVariant.copy(alpha = 0.7f),
@@ -627,14 +768,28 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                         expanded = showAttachMenu,
                                         onDismissRequest = { showAttachMenu = false },
                                         items = listOf(
-                                            CouiMenuItem("image", "添加图片"),
-                                            CouiMenuItem("file", "添加文件"),
+                                            CouiMenuItem("image", "相册"),
+                                            CouiMenuItem("file", "文件"),
+                                            CouiMenuItem("camera", "拍照"),
                                         ),
                                         onItemClick = { clicked ->
                                             showAttachMenu = false
                                             when (clicked.value) {
-                                                "image" -> pickImage.launch("image/*")
-                                                "file" -> pickImage.launch("*/*")
+                                                "image" -> pickImage.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                                )
+                                                "file" -> pickFiles.launch(arrayOf("*/*"))
+                                                "camera" -> {
+                                                    runCatching {
+                                                        val dir = File(ctx.cacheDir, "attachments").apply { mkdirs() }
+                                                        val f = File(dir, "cam_${System.currentTimeMillis()}.jpg")
+                                                        val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+                                                        cameraOutputUri = u
+                                                        takePicture.launch(u)
+                                                    }.onFailure {
+                                                        showToast("无法打开相机")
+                                                    }
+                                                }
                                             }
                                         },
                                     )
@@ -668,24 +823,24 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 val limit = s.contextLimit.coerceAtLeast(1)
                                 val ratio = (s.contextUsed.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
                                 val pct = (ratio * 100).toInt()
-                                val warn = ratio >= 0.78f
-                                val ringColor = if (warn) errColor else cs.accent
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .pressBounce { showContextSheet = true },
-                                ) {
-                                    Canvas(Modifier.size(26.dp)) {
-                                        val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                                        drawArc(
-                                            color = cs.outlineVariant.copy(alpha = 0.35f),
-                                            startAngle = 0f,
-                                            sweepAngle = 360f,
-                                            useCenter = false,
-                                            style = stroke,
-                                        )
-                                        if (ratio > 0f) {
+                                if (pct >= 3) {
+                                    val warn = ratio >= 0.78f
+                                    val ringColor = if (warn) errColor else cs.accent
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .pressBounce { showContextSheet = true },
+                                    ) {
+                                        Canvas(Modifier.size(34.dp)) {
+                                            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                                            drawArc(
+                                                color = cs.outlineVariant.copy(alpha = 0.35f),
+                                                startAngle = 0f,
+                                                sweepAngle = 360f,
+                                                useCenter = false,
+                                                style = stroke,
+                                            )
                                             drawArc(
                                                 color = ringColor,
                                                 startAngle = -90f,
@@ -694,13 +849,13 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                                 style = stroke,
                                             )
                                         }
+                                        androidx.compose.material3.Text(
+                                            text = "${pct}%",
+                                            color = if (warn) errColor else cs.onSurfaceVariant,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                        )
                                     }
-                                    androidx.compose.material3.Text(
-                                        text = "$pct",
-                                        color = if (warn) errColor else cs.onSurfaceVariant,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                    )
                                 }
                                 val actionMode = when {
                                     s.running -> 2
@@ -742,7 +897,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                             2 -> Box(
                                                 Modifier
                                                     .size(12.dp)
-                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .clip(CouiShape(3.dp, 3f))
                                                     .background(Color.White),
                                             )
                                             1 -> Icon(
@@ -771,20 +926,20 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         s = s,
                         modifier = Modifier
                             .fillMaxSize()
-                            .couiBackdrop(chatBackdrop)
                             .padding(padding),
                         onPickPrompt = { p -> s.send(p, emptyList()) },
                     )
                 } else {
                     val overscroll = rememberCouiOverscrollEffect()
-                    Box(Modifier.fillMaxSize().couiBackdrop(chatBackdrop)) {
+                    val measuredBottomDp = with(density) { bottomBarHeightPx.toDp() }
+                    Box(Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = listState,
                             overscrollEffect = overscroll,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 top = padding.calculateTopPadding() + 12.dp,
-                                bottom = padding.calculateBottomPadding() + 12.dp,
+                                bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 16.dp,
                             ),
                         ) {
                             itemsIndexed(
@@ -793,13 +948,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 contentType = { _, turn -> turn.role },
                             ) { i, turn ->
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .animateItem(
-                                            fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                            placementSpec = null,
-                                            fadeOutSpec = null,
-                                        ),
+                                    modifier = Modifier.fillMaxWidth(),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Box(Modifier.fillMaxWidth().widthIn(max = 720.dp)) {
@@ -807,10 +956,11 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                             turn = turn,
                                             turnIndex = i,
                                             fontScale = s.fontScale,
-                                            onCopy = { copy(turn.text) },
+                                            onCopy = { copy(stripNextTag(turn.text)) },
                                             onCopyBlock = { copy(it) },
                                             onToggleTool = { ti -> s.toggleTool(i, ti) },
                                             onEdit = { editTarget = i to turn.text },
+                                            onDelete = { deleteTurnTarget = i },
                                             onImageClick = { previewImage = it },
                                             onExportArtifact = { path ->
                                                 s.exportArtifact(path)
@@ -832,6 +982,40 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 }
                             }
                         }
+                        AnimatedVisibility(
+                            visible = !isAtBottom && s.turns.isNotEmpty(),
+                            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.85f),
+                            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(
+                                    end = 16.dp,
+                                    bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 14.dp,
+                                ),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .pressBounce {
+                                        scope.launch {
+                                            if (s.turns.isNotEmpty()) {
+                                                listState.animateScrollToItem(s.turns.lastIndex)
+                                            }
+                                        }
+                                    }
+                                    .clip(CircleShape)
+                                    .background(cs.surface.copy(alpha = 0.92f))
+                                    .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.5f), CircleShape),
+                            ) {
+                                androidx.compose.material3.Text(
+                                    text = "↓",
+                                    color = cs.accent,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -849,7 +1033,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
             )
 
             DrawerOverlay(
-                drawerOpen = drawerOpen,
+                drawerProgress = drawerProgress,
+                panelWidthPx = drawerPanelWidthPx,
                 s = s,
                 onPick = { s.select(it.id); drawerOpen = false },
                 onDelete = { deleteTarget = it },
@@ -869,9 +1054,26 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                     initial = text,
                     onCancel = { editTarget = null },
                     onConfirm = { newText ->
-                        s.editAndResend(idx, newText)
+                        val resent = s.editTurnText(idx, newText)
+                        if (!resent) showToast("已更新，未重发")
                         editTarget = null
                     },
+                )
+            }
+
+            deleteTurnTarget?.let { idx ->
+                Dialog(
+                    onDismissRequest = { deleteTurnTarget = null },
+                    title = "删除这条消息？",
+                    dismissAction = CouiDialogAction("取消", onClick = { deleteTurnTarget = null }),
+                    confirmAction = CouiDialogAction(
+                        text = "删除",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            s.deleteTurn(idx)
+                            deleteTurnTarget = null
+                        },
+                    ),
                 )
             }
 
@@ -1032,41 +1234,184 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 }
             }
 
+            if (showQuotaSheet.value) {
+                QuotaBottomSheet(
+                    visible = showQuotaSheet,
+                    quotaText = s.quota,
+                    onRefresh = { done -> s.refreshQuotaAsync(done) },
+                )
+            }
+
+            s.pendingPerm?.let { perm ->
+                PermissionBottomSheet(
+                    perm = perm,
+                    s = s,
+                    onCopy = { copy(it) },
+                )
+            }
+
             TopToastCapsule(
                 message = toastMsg,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
+
+            AnimatedContent(
+                targetState = subPage,
+                transitionSpec = {
+                    if (targetState != null) {
+                        (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(180))) togetherWith
+                            fadeOut(tween(120))
+                    } else {
+                        fadeIn(tween(120)) togetherWith
+                            (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(180)))
+                    }
+                },
+                label = "subPageNav",
+            ) { page ->
+                when (page) {
+                    "terminal" -> TerminalScreen(onBack = { subPage = null })
+                    "browser" -> BrowserScreen(onBack = { subPage = null })
+                    else -> Unit
+                }
+            }
+        }
         }
     }
 }
 
 @Composable
-private fun PermissionCard(perm: PermRequest, s: AgySession) {
+private fun PermissionBottomSheet(
+    perm: PermRequest,
+    s: AgySession,
+    onCopy: (String) -> Unit,
+) {
     val cs = CouiTheme.colorScheme
-    val allow = perm.options.firstOrNull { it.first == "allow" }?.first ?: perm.options.firstOrNull()?.first
-    val deny = perm.options.firstOrNull { it.first == "deny" }?.first ?: perm.options.lastOrNull()?.first
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .clip(CouiShape(18.dp, 3f))
-            .background(cs.card)
-            .padding(14.dp),
+    val sheetVisible = remember(perm) { mutableStateOf(true) }
+    var submitting by remember(perm) { mutableStateOf(false) }
+    val allow = perm.options.firstOrNull { it.first.contains("allow", ignoreCase = true) }?.first
+        ?: perm.options.firstOrNull()?.first
+    val deny = perm.options.firstOrNull {
+        it.first.contains("deny", ignoreCase = true) ||
+            it.first.contains("reject", ignoreCase = true) ||
+            it.first.contains("cancel", ignoreCase = true)
+    }?.first ?: perm.options.lastOrNull()?.first
+    val toolLabel = perm.tool.ifBlank { "工具调用" }
+    val cmdText = perm.title.ifBlank { toolLabel }
+
+    BottomSheet(
+        visible = sheetVisible,
+        sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.56f).coerceIn(320f, 520f).dp,
+        showDragHandle = true,
+        material = null,
+        titleContent = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "需要批准",
+                    kind = CouiTextKind.SheetTitle,
+                    color = cs.onSurface,
+                )
+                Text(
+                    text = toolLabel,
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
     ) {
-        Text(
-            text = "需要批准 · " + perm.tool.ifEmpty { perm.title },
-            kind = CouiTextKind.ItemTitle,
-            color = cs.onSurface,
-        )
-        if (perm.title.isNotEmpty() && perm.title != perm.tool) {
-            Text(text = perm.title, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-        }
-        Spacer(Modifier.height(8.dp))
-        Row {
-            Spacer(Modifier.weight(1f))
-            Button(text = "拒绝", onClick = { deny?.let { s.approvePerm(it) } })
-            Spacer(Modifier.width(10.dp))
-            Button(text = "允许", onClick = { allow?.let { s.approvePerm(it) } }, style = CouiButtonStyle.Primary)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(cs.surface)
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(max = 320.dp)
+                    .clip(CouiShape(12.dp, 3f))
+                    .background(cs.background)
+                    .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.45f), CouiShape(12.dp, 3f))
+                    .padding(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = toolLabel,
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable { onCopy(cmdText) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = CouiIcons.Outlined.LayoutSpliced,
+                            contentDescription = "复制命令",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    androidx.compose.material3.Text(
+                        text = cmdText,
+                        color = cs.onSurface,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        fontFamily = FontFamily.Monospace,
+                        softWrap = false,
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    text = if (submitting) "处理中…" else "拒绝",
+                    enabled = !submitting,
+                    onClick = {
+                        submitting = true
+                        deny?.let { s.approvePerm(it) }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp),
+                )
+                Button(
+                    text = if (submitting) "处理中…" else "允许",
+                    style = CouiButtonStyle.Primary,
+                    enabled = !submitting,
+                    onClick = {
+                        submitting = true
+                        allow?.let { s.approvePerm(it) }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp),
+                )
+            }
         }
     }
 }
@@ -1101,19 +1446,27 @@ private fun decodeSampledBitmap(path: String, maxDim: Int): android.graphics.Bit
     android.graphics.BitmapFactory.decodeFile(path, opts)
     var sample = 1
     while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) sample *= 2
-    android.graphics.BitmapFactory.decodeFile(path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+    android.graphics.BitmapFactory.decodeFile(
+        path,
+        android.graphics.BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+        },
+    )
 }.getOrNull()
 
 @Composable
 private fun ImagePreviewOverlay(path: String, onClose: () -> Unit) {
-    val bmp = remember(path) { runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull() }
+    val bmp by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = path) {
+        value = withContext(Dispatchers.IO) { decodeSampledBitmap(path, 2048) }
+    }
     var scale by remember(path) { mutableStateOf(1f) }
     var offset by remember(path) { mutableStateOf(Offset.Zero) }
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xEB000000))
+            .background(ThemeTokens.ScrimHeavy)
             .pointerInput(path) {
                 detectTapGestures(
                     onDoubleTap = {
@@ -1143,9 +1496,10 @@ private fun ImagePreviewOverlay(path: String, onClose: () -> Unit) {
                 }
             },
     ) {
-        if (bmp != null) {
+        val img = bmp
+        if (img != null) {
             Image(
-                bitmap = bmp.asImageBitmap(),
+                bitmap = img.asImageBitmap(),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -1172,9 +1526,9 @@ private fun ImagePreviewOverlay(path: String, onClose: () -> Unit) {
                 kind = CouiTextKind.GroupFooter,
                 color = Color.White,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x73000000))
-                    .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
+                    .clip(CouiShape(16.dp, 3f))
+                    .background(ThemeTokens.ScrimMedium)
+                    .border(0.8.dp, ThemeTokens.OverlayBorder, CouiShape(16.dp, 3f))
                     .clickable(enabled = scale > 1.05f) {
                         scale = 1f
                         offset = Offset.Zero
@@ -1187,9 +1541,9 @@ private fun ImagePreviewOverlay(path: String, onClose: () -> Unit) {
                 color = Color.White,
                 modifier = Modifier
                     .pressBounce { onClose() }
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x73000000))
-                    .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
+                    .clip(CouiShape(16.dp, 3f))
+                    .background(ThemeTokens.ScrimMedium)
+                    .border(0.8.dp, ThemeTokens.OverlayBorder, CouiShape(16.dp, 3f))
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }
@@ -1403,7 +1757,7 @@ private fun EditDialog(initial: String, onCancel: () -> Unit, onConfirm: (String
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 6.dp)
                 .height(110.dp)
-                .background(cs.surface.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                .background(cs.surface.copy(alpha = 0.65f), CouiShape(12.dp, 3f))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         )
     }
@@ -1419,14 +1773,15 @@ private fun PendingThumb(uri: Uri, onRemove: () -> Unit) {
         }.getOrNull()
     }
     Box(Modifier.size(56.dp)) {
-        if (bmp != null) {
+        val img = bmp
+        if (img != null) {
             Image(
-                bitmap = bmp.asImageBitmap(),
+                bitmap = img.asImageBitmap(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(10.dp)),
+                    .clip(CouiShape(10.dp, 3f)),
             )
         }
         Text(
@@ -1435,8 +1790,8 @@ private fun PendingThumb(uri: Uri, onRemove: () -> Unit) {
             color = Color.White,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xCC000000))
+                .clip(CouiShape(8.dp, 3f))
+                .background(ThemeTokens.ScrimDark)
                 .clickable { onRemove() }
                 .padding(horizontal = 4.dp),
         )
@@ -1446,16 +1801,47 @@ private fun PendingThumb(uri: Uri, onRemove: () -> Unit) {
 @Composable
 private fun QuickCommandBar(s: AgySession, onRun: (String) -> Unit) {
     val cs = CouiTheme.colorScheme
-    val presets = remember(s.savedFlows.size) {
-        buildList {
-            add("压缩上下文" to "/compact")
-            add("总结当前屏幕" to "请用 phone-ctl screen 查看当前手机屏幕并简要总结")
-            add("查今日耗电" to "请查一下本机今天的电量与耗电情况")
-            s.savedFlows.take(4).forEach { (title, cmd) ->
-                add(title to "请直接执行这条已录制的控机脚本：$cmd")
+    val lastTurn = s.turns.lastOrNull()
+    val suggestions = remember(s.turns.size, lastTurn?.text, lastTurn?.status, s.currentId) {
+        if (lastTurn == null) {
+            emptyList()
+        } else {
+            val aiNext = extractNextSuggestions(lastTurn.text)
+            if (aiNext.isNotEmpty()) {
+                aiNext.map { it to it }
+            } else {
+            val txt = lastTurn.text
+            when {
+                lastTurn.failed || lastTurn.status == RunStatus.CANCELLED -> listOf(
+                    "继续" to "继续完成刚才未完成的任务",
+                    "重试一次" to "重试刚才失败的步骤并排查原因",
+                    "换个方案" to "换一种更稳妥的方案实现",
+                )
+                txt.contains("BUILD FAILED", true) || txt.contains("错误") || txt.contains("失败") || txt.contains("崩溃") -> listOf(
+                    "继续修复" to "根据刚才的报错继续定位并修复",
+                    "查看日志" to "查看详细错误日志并给出根因",
+                    "换个方案" to "换一种方案绕过这个问题",
+                )
+                txt.contains("已修改") || txt.contains("已改好") || txt.contains(".kt") || txt.contains("代码") -> listOf(
+                    "编译并安装" to "编译并安装到本机验证",
+                    "继续下一步" to "继续执行下一步",
+                    "检查一下改动" to "检查刚才的改动有没有遗漏或隐患",
+                )
+                txt.contains("方案") || txt.contains("建议") || txt.contains("步骤") || txt.contains("计划") -> listOf(
+                    "按这个执行" to "按这个方案直接开始执行",
+                    "继续" to "继续",
+                    "简化一下" to "把方案再简化一下，只保留核心改动",
+                )
+                else -> listOf(
+                    "继续" to "继续",
+                    "帮我验证一下" to "帮我实测验证一下结果",
+                    "再精简一点" to "把上面的内容再精简总结一下",
+                )
+            }
             }
         }
     }
+    if (suggestions.isEmpty()) return
     Box(Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -1464,15 +1850,15 @@ private fun QuickCommandBar(s: AgySession, onRun: (String) -> Unit) {
                 .padding(start = 16.dp, end = 28.dp, top = 4.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            presets.forEach { (label, prompt) ->
+            suggestions.forEach { (label, prompt) ->
                 Text(
                     text = label,
-                    kind = CouiTextKind.GroupFooter,
+                    kind = CouiTextKind.ItemSummary,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier
                         .pressBounce { onRun(prompt) }
-                        .clip(CouiShape(12.dp, 3f))
-                        .background(cs.card)
+                        .clip(CouiShape(14.dp, 3f))
+                        .background(cs.surface)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
@@ -1507,15 +1893,15 @@ private fun TopToastCapsule(message: String?, modifier: Modifier = Modifier) {
         ),
         modifier = modifier
             .statusBarsPadding()
-            .padding(top = 8.dp, start = 24.dp, end = 24.dp),
+            .padding(top = 60.dp, start = 24.dp, end = 24.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .clip(CouiShape(20.dp, 3f))
-                .background(cs.card.copy(alpha = 0.96f))
-                .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.65f), CouiShape(20.dp, 3f))
+                .background(cs.surface)
+                .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.45f), CouiShape(20.dp, 3f))
                 .padding(horizontal = 16.dp, vertical = 9.dp),
         ) {
             Box(
@@ -1811,6 +2197,7 @@ private fun TurnRow(
     onCopyBlock: (String) -> Unit,
     onToggleTool: (Int) -> Unit,
     onEdit: () -> Unit,
+    onDelete: () -> Unit,
     onImageClick: (String) -> Unit,
     onExportArtifact: (String) -> Unit,
     onRevert: () -> Unit,
@@ -1825,7 +2212,10 @@ private fun TurnRow(
     val cs = CouiTheme.colorScheme
     var thoughtExpanded by remember(turnIndex) { mutableStateOf(false) }
     var toolsGroupExpanded by remember(turnIndex) { mutableStateOf(false) }
-    var showActions by remember(turnIndex) { mutableStateOf(false) }
+    val hapticCtx = LocalContext.current
+    val errColor = MaterialTheme.colorScheme.error
+    val density = LocalDensity.current
+    var showActions by remember(turnIndex, turn.text) { mutableStateOf(false) }
     val metaColor = when {
         turn.failed || turn.running -> cs.accent
         else -> cs.onSurfaceVariant
@@ -1855,33 +2245,118 @@ private fun TurnRow(
                     .clip(userBubbleShape)
                     .background(userBubbleBrush)
                     .border(0.7.dp, cs.accent.copy(alpha = if (CouiTheme.isDark) 0.28f else 0.16f), userBubbleShape)
-                    .combinedClickable(onClick = {}, onLongClick = { showActions = !showActions })
+                    .combinedClickable(
+                        onClick = {
+                            AgentHaptics.tap(hapticCtx)
+                            showActions = !showActions
+                        },
+                        onLongClick = {
+                            AgentHaptics.tap(hapticCtx)
+                            showActions = !showActions
+                        },
+                    )
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 if (turn.text.isNotEmpty()) {
-                    androidx.compose.material3.Text(
-                        text = turn.text,
-                        color = cs.onSurface,
-                        fontSize = (16f * fontScale).sp,
-                        lineHeight = (23f * fontScale).sp,
-                    )
+                    SelectionContainer {
+                        androidx.compose.material3.Text(
+                            text = turn.text,
+                            color = cs.onSurface,
+                            fontSize = (16f * fontScale).sp,
+                            lineHeight = (23f * fontScale).sp,
+                        )
+                    }
                 }
-                val allImages = if (turn.imagePaths.isNotEmpty()) turn.imagePaths else listOfNotNull(turn.imagePath)
+                val mdImages = remember(turn.text) {
+            extractLocalImagePaths(turn.text)
+        }
+        val toolImages = remember(turn.tools) {
+            turn.tools.mapNotNull { it.imagePath }.filter { it.isNotBlank() }
+        }
+        val allImages = remember(turn.imagePaths, turn.imagePath, mdImages, toolImages) {
+            buildList {
+                if (turn.imagePaths.isNotEmpty()) addAll(turn.imagePaths)
+                else turn.imagePath?.let { add(it) }
+                addAll(mdImages)
+                addAll(toolImages)
+            }.distinct()
+        }
                 if (allImages.isNotEmpty()) {
                     ImageGallery(allImages, onImageClick)
                 }
+                if (turn.files.isNotEmpty()) {
+                    val fileCtx = LocalContext.current
+                    Column(
+                        modifier = Modifier.padding(top = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        turn.files.forEach { fa ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CouiShape(10.dp, 3f))
+                                    .background(cs.surface.copy(alpha = 0.85f))
+                                    .border(0.5.dp, cs.outlineVariant.copy(alpha = 0.35f), CouiShape(10.dp, 3f))
+                                    .clickable {
+                                        runCatching {
+                                            val f = File(fa.path)
+                                            if (f.exists()) {
+                                                val u = FileProvider.getUriForFile(fileCtx, "${fileCtx.packageName}.fileprovider", f)
+                                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                    setDataAndType(u, fa.mime.ifBlank { "*/*" })
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                fileCtx.startActivity(intent)
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = CouiIcons.Outlined.LayoutSpliced,
+                                    contentDescription = null,
+                                    tint = cs.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = fa.name,
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    androidx.compose.material3.Text(
+                                        text = formatFileSize(fa.sizeBytes),
+                                        color = cs.onSurfaceVariant,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(5.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Text(text = turn.meta, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+            AnimatedVisibility(
+                visible = showActions,
+                enter = fadeIn(tween(120)) + slideInVertically(tween(120)) { with(density) { 8.dp.roundToPx() } },
+                exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) { with(density) { 8.dp.roundToPx() } },
             ) {
-                Text(text = turn.meta, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-                if (showActions) {
+                Row(
+                    modifier = Modifier.padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (turn.text.isNotBlank()) {
-                        MessageActionChip(icon = CouiIcons.Outlined.LayoutSpliced, label = "复制", onClick = onCopy)
+                        MessageActionChip(icon = CouiIcons.Outlined.LayoutSpliced, label = "复制", onClick = { showActions = false; onCopy() })
                     }
-                    MessageActionChip(icon = CouiIcons.Outlined.Pen, label = "编辑", tint = cs.accent, onClick = onEdit)
+                    MessageActionChip(icon = CouiIcons.Outlined.Pen, label = "编辑", onClick = { showActions = false; onEdit() })
+                    MessageActionChip(icon = CouiIcons.Outlined.Delete, label = "删除", tint = errColor, onClick = { showActions = false; onDelete() })
                 }
             }
         }
@@ -2004,8 +2479,8 @@ private fun TurnRow(
                     .padding(vertical = 4.dp)
                     .pressBounce { toolsGroupExpanded = true }
                     .clip(CouiShape(12.dp, 3f))
-                    .background(cs.card.copy(alpha = 0.72f))
-                    .border(0.7.dp, cs.outlineVariant.copy(alpha = 0.45f), CouiShape(12.dp, 3f))
+                    .background(cs.surface)
+                    .border(0.7.dp, cs.outlineVariant.copy(alpha = 0.35f), CouiShape(12.dp, 3f))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Box(
@@ -2018,7 +2493,7 @@ private fun TurnRow(
                 Text(
                     text = "已执行 ${turn.tools.size} 步 · 点击展开轨迹",
                     kind = CouiTextKind.GroupFooter,
-                    color = cs.onSurfaceVariant,
+                    color = cs.onSurface.copy(alpha = 0.85f),
                     modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -2054,14 +2529,28 @@ private fun TurnRow(
 
         if (turn.text.isNotEmpty()) {
             if (turn.role == Role.Agent) {
-                MarkdownBody(
-                    text = turn.text,
-                    color = cs.onSurface,
-                    muted = cs.onSurfaceVariant,
-                    accent = cs.accent,
-                    fontScale = fontScale,
-                    onCopy = onCopyBlock,
-                )
+                val cleanText = remember(turn.text) { stripNextTag(turn.text) }
+                if (turn.running) {
+                    MarkdownBody(
+                        text = cleanText,
+                        color = cs.onSurface,
+                        muted = cs.onSurfaceVariant,
+                        accent = cs.accent,
+                        fontScale = fontScale,
+                        onCopy = onCopyBlock,
+                    )
+                } else {
+                    SelectionContainer {
+                        MarkdownBody(
+                            text = cleanText,
+                            color = cs.onSurface,
+                            muted = cs.onSurfaceVariant,
+                            accent = cs.accent,
+                            fontScale = fontScale,
+                            onCopy = onCopyBlock,
+                        )
+                    }
+                }
             } else {
                 Text(text = turn.text, kind = CouiTextKind.ItemTitle, color = cs.onSurfaceVariant)
             }
@@ -2071,7 +2560,20 @@ private fun TurnRow(
             StreamingPulseCursor(accent = cs.accent)
         }
 
-        val allImages = if (turn.imagePaths.isNotEmpty()) turn.imagePaths else listOfNotNull(turn.imagePath)
+        val mdImages = remember(turn.text) {
+            extractLocalImagePaths(turn.text)
+        }
+        val toolImages = remember(turn.tools) {
+            turn.tools.mapNotNull { it.imagePath }.filter { it.isNotBlank() }
+        }
+        val allImages = remember(turn.imagePaths, turn.imagePath, mdImages, toolImages) {
+            buildList {
+                if (turn.imagePaths.isNotEmpty()) addAll(turn.imagePaths)
+                else turn.imagePath?.let { add(it) }
+                addAll(mdImages)
+                addAll(toolImages)
+            }.distinct()
+        }
         if (allImages.isNotEmpty()) {
             ImageGallery(allImages, onImageClick)
         }
@@ -2181,18 +2683,23 @@ private fun TurnRow(
             }
         }
 
-        if (showActions && !turn.running && (turn.text.isNotBlank() || showRegenerate)) {
-            Spacer(Modifier.height(8.dp))
+        AnimatedVisibility(
+            visible = showActions && !turn.running,
+            enter = fadeIn(tween(120)) + slideInVertically(tween(120)) { with(density) { 8.dp.roundToPx() } },
+            exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) { with(density) { 8.dp.roundToPx() } },
+        ) {
             Row(
+                modifier = Modifier.padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (turn.text.isNotBlank()) {
-                    MessageActionChip(icon = CouiIcons.Outlined.LayoutSpliced, label = "复制", onClick = onCopy)
+                    MessageActionChip(icon = CouiIcons.Outlined.LayoutSpliced, label = "复制", onClick = { showActions = false; onCopy() })
                 }
                 if (showRegenerate) {
-                    MessageActionChip(icon = CouiIcons.Outlined.WandSpark, label = "重新生成", tint = cs.accent, onClick = onRegenerate)
+                    MessageActionChip(icon = CouiIcons.Outlined.WandSpark, label = "重新生成", onClick = { showActions = false; onRegenerate() })
                 }
+                MessageActionChip(icon = CouiIcons.Outlined.Delete, label = "删除", tint = errColor, onClick = { showActions = false; onDelete() })
             }
         }
     }
@@ -2210,18 +2717,23 @@ private fun MessageActionChip(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .pressBounce { onClick() }
-            .clip(CouiShape(12.dp, 3f))
-            .background(cs.card.copy(alpha = 0.85f))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .clip(CouiShape(16.dp, 3f))
+            .background(cs.surface)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(13.dp),
+            modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.width(4.dp))
-        Text(text = label, kind = CouiTextKind.GroupFooter, color = tint)
+        androidx.compose.material3.Text(
+            text = label,
+            color = tint,
+            fontSize = 13.sp,
+            maxLines = 1,
+        )
     }
 }
 
@@ -2437,8 +2949,8 @@ private fun VirtualDisplayOverlayCard(s: AgySession, onDismiss: () -> Unit) {
         }
     }
 
-    val cardShape = RoundedCornerShape(28.dp)
-    val frameShape = RoundedCornerShape(18.dp)
+    val cardShape = CouiShape(28.dp, 3f)
+    val frameShape = CouiShape(18.dp, 3f)
     val frameBorderColor = if (isPaused) {
         accent.copy(alpha = 0.52f)
     } else {
@@ -2461,7 +2973,7 @@ private fun VirtualDisplayOverlayCard(s: AgySession, onDismiss: () -> Unit) {
                 .width(296.dp)
                 .clip(cardShape)
                 .background(Color.Black.copy(alpha = 0.92f))
-                .border(0.85.dp, Color(0x33FFFFFF), cardShape)
+                .border(0.85.dp, ThemeTokens.OverlayBorder, cardShape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -2502,9 +3014,9 @@ private fun VirtualDisplayOverlayCard(s: AgySession, onDismiss: () -> Unit) {
                 Text(
                     text = "收起",
                     kind = CouiTextKind.GroupFooter,
-                    color = Color(0x99FFFFFF),
+                    color = ThemeTokens.OverlayTextMuted,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CouiShape(10.dp, 3f))
                         .clickable { onDismiss() }
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
@@ -2636,7 +3148,7 @@ private fun VirtualDisplayOverlayCard(s: AgySession, onDismiss: () -> Unit) {
                 Text(
                     text = footerText,
                     kind = CouiTextKind.GroupFooter,
-                    color = Color(0xBBFFFFFF),
+                    color = ThemeTokens.OverlayTextSub,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -2681,10 +3193,10 @@ private fun VirtualDisplayOverlayCard(s: AgySession, onDismiss: () -> Unit) {
                             if (!s.virtualDisplayPaused) s.toggleVirtualDisplayPause()
                         }
                         .clip(CircleShape)
-                        .background(if (isPaused) accent.copy(alpha = 0.22f) else Color(0x26FFFFFF))
+                        .background(if (isPaused) accent.copy(alpha = 0.22f) else ThemeTokens.OverlayChipBg)
                         .border(
                             width = 0.85.dp,
-                            color = if (isPaused) accent.copy(alpha = 0.65f) else Color(0x22FFFFFF),
+                            color = if (isPaused) accent.copy(alpha = 0.65f) else ThemeTokens.OverlayChipBorder,
                             shape = CircleShape,
                         ),
                     contentAlignment = Alignment.Center,
@@ -2705,10 +3217,10 @@ private fun VirtualDisplayOverlayCard(s: AgySession, onDismiss: () -> Unit) {
                             s.toggleVirtualDisplayPause()
                         }
                         .clip(CircleShape)
-                        .background(if (isPaused) accent.copy(alpha = 0.22f) else Color(0x26FFFFFF))
+                        .background(if (isPaused) accent.copy(alpha = 0.22f) else ThemeTokens.OverlayChipBg)
                         .border(
                             width = 0.85.dp,
-                            color = if (isPaused) accent.copy(alpha = 0.65f) else Color(0x22FFFFFF),
+                            color = if (isPaused) accent.copy(alpha = 0.65f) else ThemeTokens.OverlayChipBorder,
                             shape = CircleShape,
                         ),
                     contentAlignment = Alignment.Center,
@@ -2736,7 +3248,7 @@ private fun VirtualDisplayOverlayCard(s: AgySession, onDismiss: () -> Unit) {
                     Box(
                         Modifier
                             .size(13.dp)
-                            .clip(RoundedCornerShape(3.dp))
+                            .clip(CouiShape(3.dp, 3f))
                             .background(Color.White),
                     )
                 }
@@ -2752,13 +3264,13 @@ private fun StagePillButton(
     accent: Color,
     onClick: () -> Unit,
 ) {
-    val bg = if (highlighted) accent.copy(alpha = 0.20f) else Color(0x24FFFFFF)
+    val bg = if (highlighted) accent.copy(alpha = 0.20f) else ThemeTokens.OverlayActionBg
     val textColor = if (highlighted) accent else Color.White
     Box(
         modifier = Modifier
             .height(27.dp)
             .pressBounce(onClick)
-            .clip(RoundedCornerShape(13.5.dp))
+            .clip(CouiShape(13.5.dp, 3f))
             .background(bg)
             .padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center,
@@ -2906,17 +3418,12 @@ private fun ModelPickerSheet(
         groups.firstOrNull { g -> g.options.any { it.id == selectedModel } }?.title
     }
     var expandedFamily by remember(selectedFamily, visible.value) { mutableStateOf(selectedFamily) }
-    val dark = isSystemInDarkTheme() || (cs.background.red + cs.background.green + cs.background.blue) < 1.5f
-    val windowBackdrop = rememberCouiWindowBackdrop()
-    val material = if (CouiDialogDefaults.isMaterialSupported() && windowBackdrop != null) {
-        CouiSheetDefaults.material(dark)
-    } else null
 
     BottomSheet(
         visible = visible,
         sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.62f).dp,
         showDragHandle = true,
-        material = material,
+        material = null,
         leadingButton = CouiSheetButton(
             label = "关闭",
             onClick = { visible.value = false },
@@ -2938,13 +3445,15 @@ private fun ModelPickerSheet(
                 groups.forEach { group ->
                     val isSelectedGroup = group.options.any { it.id == selectedModel }
                     val isExpanded = expandedFamily == group.title && group.options.size > 1
-                    val cardBg = if (isSelectedGroup) cs.accent.copy(alpha = 0.12f) else cs.card
+                    val cardBg = if (isSelectedGroup) cs.accent.copy(alpha = 0.14f) else cs.background
+                    val cardBorder = if (isSelectedGroup) cs.accent.copy(alpha = 0.55f) else cs.outlineVariant.copy(alpha = 0.35f)
 
                     Column(
                         Modifier
                             .fillMaxWidth()
                             .clip(CouiShape(16.dp, 3f))
                             .background(cardBg)
+                            .border(0.9.dp, cardBorder, CouiShape(16.dp, 3f))
                             .clickable {
                                 if (group.options.size <= 1) {
                                     onSelect(group.options.first().id)
@@ -3006,8 +3515,13 @@ private fun ModelPickerSheet(
                                         modifier = Modifier
                                             .pressBounce { onSelect(opt.id) }
                                             .clip(CouiShape(12.dp, 3f))
-                                            .background(if (active) cs.accent else cs.surface)
-                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                            .background(if (active) cs.accent.copy(alpha = 0.22f) else cs.surface)
+                                            .border(
+                                                width = if (active) 1.2.dp else 0.7.dp,
+                                                color = if (active) cs.accent else cs.outlineVariant.copy(alpha = 0.45f),
+                                                shape = CouiShape(12.dp, 3f),
+                                            )
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
                                     )
                                 }
                             }
@@ -3109,7 +3623,8 @@ private fun Modifier.pressBounce(onClick: () -> Unit): Modifier = composed {
 
 @Composable
 private fun DrawerOverlay(
-    drawerOpen: Boolean,
+    drawerProgress: Animatable<Float, *>,
+    panelWidthPx: Float,
     s: AgySession,
     onPick: (Session) -> Unit,
     onDelete: (Session) -> Unit,
@@ -3119,31 +3634,14 @@ private fun DrawerOverlay(
     onSettings: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
-    val panelWidthPx = with(density) { (screenWidthDp * 0.76f).coerceAtMost(320.dp).toPx() }
-    val maskAlpha = animateFloatAsState(
-        targetValue = if (drawerOpen) 0.32f else 0f,
-        animationSpec = tween(durationMillis = 180),
-        label = "drawerMaskAlpha",
-    )
-    val panelProgress = animateFloatAsState(
-        targetValue = if (drawerOpen) 0f else -1f,
-        animationSpec = if (drawerOpen) {
-            tween(durationMillis = 260, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f))
-        } else {
-            tween(durationMillis = 200, easing = CubicBezierEasing(0.33f, 0f, 0.67f, 1f))
-        },
-        label = "drawerPanelSlide",
-    )
-    val visible by remember(drawerOpen) {
-        derivedStateOf { drawerOpen || maskAlpha.value > 0.005f || panelProgress.value > -0.995f }
+    val visible by remember {
+        derivedStateOf { drawerProgress.value > 0.005f }
     }
     if (visible) {
         Box(
             Modifier
                 .fillMaxSize()
-                .drawBehind { drawRect(Color.Black, alpha = maskAlpha.value) }
+                .drawBehind { drawRect(Color.Black, alpha = drawerProgress.value * 0.32f) }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -3153,9 +3651,10 @@ private fun DrawerOverlay(
         Box(
             Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.76f)
-                .widthIn(max = 320.dp)
-                .offset { IntOffset((panelProgress.value * panelWidthPx).toInt(), 0) },
+                .fillMaxWidth(0.77f)
+                .widthIn(max = 328.dp)
+                .padding(end = 8.dp)
+                .graphicsLayer { translationX = (drawerProgress.value - 1f) * panelWidthPx },
         ) {
             DrawerContent(
                 s = s,
@@ -3167,6 +3666,217 @@ private fun DrawerOverlay(
                 onSettings = onSettings,
                 onClose = onClose,
             )
+        }
+    }
+}
+
+private val nextTagClosedRe = Regex("""<!--\s*NEXT\s*:\s*(.*?)\s*-->""", RegexOption.DOT_MATCHES_ALL)
+private val nextTagPartialRe = Regex("""<!--\s*NEXT\b.*$""", RegexOption.DOT_MATCHES_ALL)
+
+private fun extractNextSuggestions(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val match = nextTagClosedRe.findAll(text).lastOrNull() ?: return emptyList()
+    return match.groupValues[1]
+        .split("|", "｜")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(3)
+}
+
+private fun stripNextTag(text: String): String {
+    if (!text.contains("<!--")) return text
+    return text
+        .replace(nextTagClosedRe, "")
+        .replace(nextTagPartialRe, "")
+        .trimEnd()
+}
+
+private val mdImagePathRe = Regex("""!\[[^\]]*]\(([^)]+)\)|file://([^\s)"'<>]+\.(?:png|jpg|jpeg|webp|gif))""", RegexOption.IGNORE_CASE)
+
+private fun extractLocalImagePaths(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val out = mutableListOf<String>()
+    for (m in mdImagePathRe.findAll(text)) {
+        val raw = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim().removePrefix("file://")
+        if (raw.startsWith("/") && File(raw).let { it.exists() && it.isFile }) {
+            out.add(raw)
+        }
+    }
+    return out.distinct()
+}
+
+private fun formatFileSize(bytes: Long): String = when {
+    bytes < 0L -> ""
+    bytes < 1024L -> "${bytes} B"
+    bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+    else -> String.format("%.1f MB", bytes / (1024f * 1024f))
+}
+
+@Composable
+private fun PendingFileChip(
+    uri: Uri,
+    ctx: android.content.Context,
+    onRemove: () -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val (name, size) = remember(uri) {
+        var n = uri.lastPathSegment?.substringAfterLast('/') ?: "文件"
+        var sz = -1L
+        runCatching {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    c.getString(0)?.takeIf { it.isNotBlank() }?.let { n = it }
+                    sz = c.getLong(1)
+                }
+            }
+        }
+        n to sz
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .widthIn(min = 140.dp, max = 220.dp)
+            .height(60.dp)
+            .clip(CouiShape(12.dp, 3f))
+            .background(cs.surface)
+            .border(0.6.dp, cs.outlineVariant.copy(alpha = 0.45f), CouiShape(12.dp, 3f))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Icon(
+            imageVector = CouiIcons.Outlined.LayoutSpliced,
+            contentDescription = null,
+            tint = cs.accent,
+            modifier = Modifier.size(18.dp),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = name,
+                kind = CouiTextKind.ItemSummary,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (size >= 0L) {
+                androidx.compose.material3.Text(
+                    text = formatFileSize(size),
+                    color = cs.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
+            }
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(cs.outlineVariant.copy(alpha = 0.35f))
+                .clickable(onClick = onRemove),
+        ) {
+            androidx.compose.material3.Text(
+                text = "×",
+                color = cs.onSurface,
+                fontSize = 13.sp,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuotaBottomSheet(
+    visible: androidx.compose.runtime.MutableState<Boolean>,
+    quotaText: String,
+    onRefresh: (onDone: () -> Unit) -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    var refreshing by remember { mutableStateOf(false) }
+    val geminiPct = remember(quotaText) {
+        Regex("G\\s*(\\d+)%").find(quotaText)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
+    }
+    val claudePct = remember(quotaText) {
+        Regex("C\\s*(\\d+)%").find(quotaText)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
+    }
+
+    BottomSheet(
+        visible = visible,
+        sheetHeight = 290.dp,
+        showDragHandle = true,
+        material = null,
+        titleContent = {
+            Text(
+                text = "账号额度",
+                kind = CouiTextKind.SheetTitle,
+                color = cs.onSurface,
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(cs.surface)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            QuotaProgressRow(label = "Gemini", pct = geminiPct)
+            QuotaProgressRow(label = "Claude", pct = claudePct)
+            Spacer(Modifier.weight(1f))
+            Button(
+                text = if (refreshing) "刷新中…" else "刷新",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    if (!refreshing) {
+                        refreshing = true
+                        onRefresh { refreshing = false }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuotaProgressRow(label: String, pct: Int?) {
+    val cs = CouiTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                kind = CouiTextKind.ItemTitle,
+                color = cs.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (pct != null) "$pct%" else "--",
+                kind = CouiTextKind.ItemSummary,
+                color = cs.onSurfaceVariant,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(CouiShape(3.dp, 3f))
+                .background(cs.outlineVariant.copy(alpha = 0.35f)),
+        ) {
+            if (pct != null && pct > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(pct / 100f)
+                        .clip(CouiShape(3.dp, 3f))
+                        .background(cs.accent),
+                )
+            }
         }
     }
 }
