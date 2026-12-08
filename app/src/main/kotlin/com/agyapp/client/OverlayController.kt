@@ -150,7 +150,7 @@ class OverlayController(private val context: Context) {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(20), dp(18), dp(20), dp(16))
                     background = GradientDrawable().apply {
-                        setColor(0xF5171A1F.toInt())
+                        setColor(ThemeTokens.ViewColors.OVERLAY_CARD_BG)
                         cornerRadius = dp(18).toFloat()
                         setStroke(dp(1), 0xFFC8A24B.toInt())
                     }
@@ -158,12 +158,12 @@ class OverlayController(private val context: Context) {
                 val title = TextView(context).apply {
                     text = "agy 请求确认"
                     textSize = 16f
-                    setTextColor(0xFFF1EFEA.toInt())
+                    setTextColor(ThemeTokens.ViewColors.TEXT_LIGHT)
                 }
                 val body = TextView(context).apply {
                     text = message
                     textSize = 14f
-                    setTextColor(0xFFB6BCC6.toInt())
+                    setTextColor(ThemeTokens.ViewColors.TEXT_MUTED)
                     setPadding(0, dp(10), 0, dp(16))
                 }
                 val row = LinearLayout(context).apply {
@@ -179,10 +179,10 @@ class OverlayController(private val context: Context) {
                 val denyBtn = TextView(context).apply {
                     text = "拒绝"
                     textSize = 14f
-                    setTextColor(0xFFE7E4DE.toInt())
+                    setTextColor(ThemeTokens.ViewColors.TEXT_WARM)
                     setPadding(dp(18), dp(10), dp(18), dp(10))
                     background = GradientDrawable().apply {
-                        setColor(0xFF262B33.toInt())
+                        setColor(ThemeTokens.ViewColors.RULE_BG)
                         cornerRadius = dp(12).toFloat()
                     }
                     setOnClickListener { finish(false) }
@@ -190,10 +190,10 @@ class OverlayController(private val context: Context) {
                 val allowBtn = TextView(context).apply {
                     text = "允许"
                     textSize = 14f
-                    setTextColor(0xFF101215.toInt())
+                    setTextColor(ThemeTokens.ViewColors.TEXT_INK)
                     setPadding(dp(18), dp(10), dp(18), dp(10))
                     background = GradientDrawable().apply {
-                        setColor(0xFFC8A24B.toInt())
+                        setColor(ThemeTokens.ViewColors.BRASS)
                         cornerRadius = dp(12).toFloat()
                     }
                     setOnClickListener { finish(true) }

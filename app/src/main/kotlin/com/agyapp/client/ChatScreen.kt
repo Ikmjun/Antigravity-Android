@@ -433,7 +433,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         ?.title
                         ?.ifBlank { "新对话" }
                         ?: "新对话"
-                    Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().background(cs.background)) {
                     TopAppBar(
                         useCouiBlur = false,
                         colors = CouiTopAppBarDefaults.colors(
@@ -1842,7 +1842,7 @@ private fun QuickCommandBar(s: AgySession, onRun: (String) -> Unit) {
         }
     }
     if (suggestions.isEmpty()) return
-    Box(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth().background(cs.background)) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -2410,10 +2410,9 @@ private fun TurnRow(
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
                     .clip(thoughtShape)
-                    .background(cs.card.copy(alpha = 0.72f))
+                    .background(ThemeTokens.cardBg(CouiTheme.isDark, cs.card))
                     .then(borderModifier)
                     .clickable { thoughtExpanded = !thoughtExpanded }
-                    .animateContentSize(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Row(
@@ -2438,7 +2437,7 @@ private fun TurnRow(
                             else -> "已深度思考 · 点击展开"
                         },
                         kind = CouiTextKind.GroupFooter,
-                        color = if (turn.running) cs.accent else cs.onSurfaceVariant,
+                        color = if (turn.running) cs.accent else cs.onSurface,
                         modifier = Modifier.weight(1f),
                     )
                     Text(

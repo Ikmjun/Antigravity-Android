@@ -1,5 +1,6 @@
 package com.agyapp.client
 
+import androidx.annotation.ColorInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -15,16 +16,21 @@ object ThemeTokens {
     val Warning = Color(0xFFFFB300)
     val Info = Color(0xFF5C6BC0)
 
-    // 深色主题柔和变体
-    val DangerDark = Color(0xFFEF6C6A)
+    // 深色主题柔和变体（降一档饱和度，避免刺眼）
+    val DangerDark = Color(0xFFEF5350)
     val SuccessDark = Color(0xFF66BB6A)
     val WarningDark = Color(0xFFFFCA58)
     val InfoDark = Color(0xFF7E8CE0)
+
+    // 深色卡片容器色（#1C1C1E 级，避免浅灰底配白字）
+    val DarkCardSurface = Color(0xFF1C1C1E)
+    val DarkTextPrimary = Color(0xFFF2F2F5)
 
     fun danger(isDark: Boolean): Color = if (isDark) DangerDark else Danger
     fun success(isDark: Boolean): Color = if (isDark) SuccessDark else Success
     fun warning(isDark: Boolean): Color = if (isDark) WarningDark else Warning
     fun info(isDark: Boolean): Color = if (isDark) InfoDark else Info
+    fun cardBg(isDark: Boolean, lightFallback: Color): Color = if (isDark) DarkCardSurface else lightFallback
 
     // 仪表盘基础色
     val Ink = Color(0xFF101215)
@@ -57,6 +63,21 @@ object ThemeTokens {
 
     val radii = Radii()
     val spacings = Spacings()
+
+    /** Android 原生 View（RunService / OverlayController）使用的 @ColorInt 常量。 */
+    object ViewColors {
+        @ColorInt const val PILL_BG: Int = 0xEB18191C.toInt()
+        @ColorInt const val OVERLAY_CARD_BG: Int = 0xF5171A1F.toInt()
+        @ColorInt const val BTN_DARK_BG: Int = 0xFF2B2D31.toInt()
+        @ColorInt const val RULE_BG: Int = 0xFF262B33.toInt()
+        @ColorInt const val BRASS: Int = 0xFFC8A24B.toInt()
+        @ColorInt const val TEXT_LIGHT: Int = 0xFFF1EFEA.toInt()
+        @ColorInt const val TEXT_WARM: Int = 0xFFE7E4DE.toInt()
+        @ColorInt const val TEXT_MUTED: Int = 0xFFB6BCC6.toInt()
+        @ColorInt const val TEXT_INK: Int = 0xFF101215.toInt()
+        @ColorInt const val ALLOW_GREEN: Int = 0xFF66BB6A.toInt()
+        @ColorInt const val DENY_RED: Int = 0xFFE53935.toInt()
+    }
 }
 
 data class Radii(
