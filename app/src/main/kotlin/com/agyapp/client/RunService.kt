@@ -65,6 +65,12 @@ class RunService : Service() {
         showOverlay()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        runCatching { (application as? AgyApp)?.session?.stop() }
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         if (instance === this) instance = null
         hideOverlay()
@@ -291,9 +297,17 @@ class RunService : Service() {
         wm = null
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP_RUN) {
+            runCatching { (application as? AgyApp)?.session?.stop() }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_STICKY
+    }
 
     companion object {
+        const val ACTION_STOP_RUN = "com.agyapp.client.STOP_RUN"
         const val RUN_NOTIFICATION_ID = 1001
         const val DONE_NOTIFICATION_ID = 1002
         private const val WAKE_LOCK_TIMEOUT_MS = 30 * 60 * 1000L
@@ -321,11 +335,15 @@ class RunService : Service() {
         }
 
         fun updateStatus(text: String) {
-            currentStatus = text.take(24)
+            currentStatus = text.take(40)
             val svc = instance ?: return
             svc.main.post {
                 if (currentPendingPerm == null) {
-                    svc.statusView?.text = currentStatus
+                    svc.statusView?.text = currentStatus.take(24)
+                }
+                runCatching {
+                    val nm = svc.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.notify(RUN_NOTIFICATION_ID, buildRunning(svc, currentStatus))
                 }
             }
         }
@@ -367,17 +385,25 @@ class RunService : Service() {
             runCatching { nm.notify(DONE_NOTIFICATION_ID, n) }
         }
 
-        private fun buildRunning(ctx: Context): Notification {
+        private fun buildRunning(ctx: Context, status: String = currentStatus): Notification {
             val open = PendingIntent.getActivity(
                 ctx, 0, Intent(ctx, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
+            val stopIntent = PendingIntent.getService(
+                ctx,
+                2,
+                Intent(ctx, RunService::class.java).setAction(ACTION_STOP_RUN),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
             return NotificationCompat.Builder(ctx, CHANNEL_RUN)
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle("agy 正在跑")
-                .setContentText("点开回到对话")
+                .setContentTitle("FoldAgy 正在执行")
+                .setContentText(status.ifBlank { "点开回到对话" })
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setContentIntent(open)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", stopIntent)
                 .build()
         }
 

@@ -304,6 +304,17 @@ class PhoneBridgeServer(
                 200 to if (ok) "OK" else "ERR"
             }
 
+            "/vdisplay/show" -> {
+                val id = VirtualDisplayManager.ensureStarted(context)
+                val sess = (context.applicationContext as? AgyApp)?.session
+                if (id >= 0 && sess != null) {
+                    sess.requestShowVdisp()
+                    200 to "OK"
+                } else {
+                    200 to "ERR"
+                }
+            }
+
             else -> 404 to "NOT_FOUND"
         }
     }
@@ -559,7 +570,7 @@ class PhoneBridgeServer(
 
         val candidates = UiSnapshotHolder.nodes.filter {
             it.clickable || it.editable || it.checkable || it.text.isNotEmpty() || it.desc.isNotEmpty()
-        }.take(80)
+        }.take(48)
 
         for (n in candidates) {
             val l = n.bounds.left * scale

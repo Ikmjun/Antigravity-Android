@@ -13,6 +13,12 @@ import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URI
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -130,8 +136,20 @@ class AgySession(private val context: Context) {
         private set
     var initializing by mutableStateOf(false)
         private set
+    var downloadProgress by mutableStateOf<Float?>(null)
+        private set
     var initLog by mutableStateOf("")
         private set
+    var showMigrateWarning by mutableStateOf(false)
+        private set
+    fun dismissMigrateWarning() { showMigrateWarning = false }
+    var oauthUrl by mutableStateOf("")
+        private set
+    var oauthInProgress by mutableStateOf(false)
+        private set
+    private var oauthProcess: Process? = null
+    private var oauthThread: Thread? = null
+    @Volatile private var ptyRunning = false
     var model by mutableStateOf("gemini-4-neon-high")
         private set
     val models = mutableStateListOf<String>()
@@ -148,7 +166,10 @@ class AgySession(private val context: Context) {
         private set
     var contextLimit by mutableStateOf(1_000_000)
         private set
-    var authReady by mutableStateOf(File("$HOME_DIR/.gemini/antigravity-oauth-token").exists())
+    var authReady by mutableStateOf(false)
+        private set
+    val savedAccounts = mutableStateListOf<SavedAccount>()
+    var activeAccountId by mutableStateOf<String?>(null)
         private set
     var themeMode by mutableStateOf(0) // 0=跟随系统, 1=深色, 2=浅色
         private set
@@ -161,11 +182,23 @@ class AgySession(private val context: Context) {
     // CLI settings.json 同步配置
     var toolPermission by mutableStateOf("request-review")
     var agentMode by mutableStateOf("auto")
+    var selectedAgent by mutableStateOf("")
+    var projectId by mutableStateOf("")
+    var remoteAgentEnabled by mutableStateOf(false)
     var enableTerminalSandbox by mutableStateOf(false)
     var allowNonWorkspaceAccess by mutableStateOf(false)
     var proxyUrl by mutableStateOf("")
     var orchestratorPlanner by mutableStateOf("")
     var orchestratorExecutor by mutableStateOf("")
+    var serverSessionCount by mutableStateOf<Int?>(null)
+    var vdispShowEvent by mutableStateOf(0)
+
+    fun requestShowVdisp() {
+        main.post {
+            virtualDisplayMode = true
+            vdispShowEvent += 1
+        }
+    }
 
     // Skills、定时任务与长期记忆
     var skillList by mutableStateOf<List<Pair<String, Boolean>>>(emptyList())
@@ -224,6 +257,7 @@ class AgySession(private val context: Context) {
         personas = PersonaStore.load(context)
         val savedPersonaId = prefs.getString("active_persona_id", "default") ?: "default"
         activePersonaId = if (personas.any { it.id == savedPersonaId }) savedPersonaId else "default"
+        refreshRuntime()
         Thread {
             refreshQuota()
             loadVersion()
@@ -605,6 +639,9 @@ class AgySession(private val context: Context) {
         main.post {
             val ctx = runs.remove(sessionId)
             val errMsg = err?.optString("message").orEmpty()
+            if (errMsg.contains("keyringAuth: failed to load stored token")) {
+                Thread { repairTokenIfNeeded() }.start()
+            }
             if (err != null && ctx != null && !ctx.retried && shouldAutoRetry(errMsg)) {
                 retryRun(sessionId, ctx, errMsg)
                 return@post
@@ -682,6 +719,9 @@ class AgySession(private val context: Context) {
     }
 
     private fun fail(session: Session, msg: String) {
+        if (msg.contains("keyringAuth: failed to load stored token")) {
+            Thread { repairTokenIfNeeded() }.start()
+        }
         main.post {
             val ctx = runs.remove(session.id)
             if (ctx != null && !ctx.retried && shouldAutoRetry(msg)) {
@@ -861,11 +901,24 @@ class AgySession(private val context: Context) {
 
     // ---------- ACP ----------
 
+    /** App 启动后后台静默预热常驻 ACP 进程，消除首条消息冷启动等待。 */
+    fun warmupAcp() {
+        Thread {
+            runCatching { ensureClient() }
+        }.start()
+    }
+
+    @Synchronized
     private fun ensureClient(): Boolean {
         if (client?.alive() == true) return true
         val c = AcpClient(
             onServer = { onServerMessage(it) },
-            onExit = { msg -> main.post { acpState = msg } },
+            onExit = { msg ->
+                if (msg.contains("keyringAuth: failed to load stored token")) {
+                    Thread { repairTokenIfNeeded() }.start()
+                }
+                main.post { acpState = msg }
+            },
         )
         val binDir = PhoneCtlInstaller.ensureInstalled(context)
         val bridgeEnv = PhoneBridgeServer.bridgeEnvPath.ifEmpty { File(context.filesDir, "bridge.env").absolutePath }
@@ -1136,51 +1189,263 @@ class AgySession(private val context: Context) {
         }
     }
 
+    private fun openHttpConnection(urlStr: String): HttpURLConnection {
+        val rawProxy = proxyUrl.trim()
+        val conn = if (rawProxy.isNotEmpty()) {
+            val normalized = if (rawProxy.contains("://")) rawProxy else "http://$rawProxy"
+            val uri = runCatching { URI(normalized) }.getOrNull()
+            val host = uri?.host
+            val port = uri?.port ?: -1
+            if (!host.isNullOrEmpty() && port > 0) {
+                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
+                URL(urlStr).openConnection(proxy) as HttpURLConnection
+            } else {
+                URL(urlStr).openConnection() as HttpURLConnection
+            }
+        } else {
+            URL(urlStr).openConnection() as HttpURLConnection
+        }
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 30_000
+        conn.instanceFollowRedirects = true
+        return conn
+    }
+
+    private fun detectTarCmd(): String? {
+        val candidates = listOf(
+            "/system/bin/tar",
+            "toybox tar",
+            "/data/adb/ksu/bin/busybox tar",
+            "/data/adb/magisk/busybox tar",
+            "/data/adb/apatch/bin/busybox tar",
+        )
+        for (cand in candidates) {
+            val bin = cand.substringBefore(' ')
+            val check = if (bin.startsWith("/")) {
+                "[ -x ${shq(bin)} ] && echo OK"
+            } else {
+                "command -v ${shq(bin)} >/dev/null 2>&1 && echo OK"
+            }
+            val out = runCatching {
+                val p = execSu(check)
+                p.inputStream.bufferedReader().readText().also { p.waitFor() }
+            }.getOrDefault("")
+            if (out.contains("OK")) return cand
+        }
+        return null
+    }
+
+    private fun sha512OfPath(path: String): String {
+        val f = File(path)
+        if (f.exists() && f.canRead()) {
+            val direct = sha512Of(f)
+            if (direct.isNotEmpty()) return direct
+        }
+        return runCatching {
+            val p = execSu("sha512sum ${shq(path)} 2>/dev/null")
+            val out = p.inputStream.bufferedReader().readText().trim().also { p.waitFor() }
+            out.substringBefore(' ').trim()
+        }.getOrDefault("")
+    }
+
     /** 拉官方 manifest，下载 android_arm64 原生包并安装到 /data/local/tmp/agy/bin。 */
     fun downloadRuntime() {
         if (initializing) return
         initializing = true
+        downloadProgress = 0f
         initLog = "读取版本清单…"
+        fun failDownload(msg: String) {
+            main.post {
+                initLog = msg
+                downloadProgress = null
+                initializing = false
+            }
+        }
         Thread {
             try {
+                // 1. 拉取清单
                 val manifestText = runCatching {
-                    java.net.URL(MANIFEST).openStream().bufferedReader().readText()
-                }.getOrElse { initLog = "清单拉取失败：" + (it.message ?: ""); initializing = false; return@Thread }
-                val obj = JSONObject(manifestText)
-                val version = obj.optString("version")
-                val url = obj.optString("url")
-                if (url.isEmpty()) {
-                    main.post { initLog = "清单里没有下载地址"; initializing = false }
+                    val conn = openHttpConnection(MANIFEST)
+                    try {
+                        val code = conn.responseCode
+                        if (code !in 200..299) throw java.io.IOException("HTTP $code")
+                        conn.inputStream.bufferedReader().readText()
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrElse {
+                    failDownload("清单失败：" + (it.message ?: it.javaClass.simpleName))
                     return@Thread
                 }
-                main.post { initLog = "下载 " + version + "…" }
+                val obj = runCatching { JSONObject(manifestText) }.getOrElse {
+                    failDownload("清单失败：JSON 解析异常")
+                    return@Thread
+                }
+                val ver = obj.optString("version")
+                val url = obj.optString("url")
+                if (url.isEmpty()) {
+                    failDownload("清单失败：清单里没有下载地址")
+                    return@Thread
+                }
+
+                // 2. 断点续传下载
+                main.post { initLog = "下载 $ver…" }
+                val part = File(context.cacheDir, "agy-cli.tgz.part")
                 val tgz = File(context.cacheDir, "agy-cli.tgz")
-                java.net.URL(url).openStream().use { input -> tgz.outputStream().use { input.copyTo(it) } }
+                val existing = if (part.exists() && part.length() > 0L) part.length() else 0L
+                val dlResult = runCatching {
+                    val conn = openHttpConnection(url)
+                    try {
+                        if (existing > 0L) {
+                            conn.setRequestProperty("Range", "bytes=$existing-")
+                        }
+                        val code = conn.responseCode
+                        if (code == 416) {
+                            part.delete()
+                            throw java.io.IOException("HTTP 416（续传范围无效，已清理缓存请重试）")
+                        }
+                        if (code != 200 && code != 206) {
+                            throw java.io.IOException("HTTP $code")
+                        }
+                        val append = (code == 206 && existing > 0L)
+                        val totalBytes = if (append) {
+                            val cr = conn.getHeaderField("Content-Range")
+                            val fromHeader = cr?.substringAfter('/', "")?.toLongOrNull() ?: -1L
+                            when {
+                                fromHeader > 0L -> fromHeader
+                                conn.contentLengthLong > 0L -> existing + conn.contentLengthLong
+                                else -> -1L
+                            }
+                        } else {
+                            conn.contentLengthLong
+                        }
+                        var downloaded = if (append) existing else 0L
+                        var lastReportBytes = downloaded
+                        var lastReportTime = System.currentTimeMillis()
+                        conn.inputStream.use { input ->
+                            FileOutputStream(part, append).use { output ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    output.write(buf, 0, n)
+                                    downloaded += n
+                                    val now = System.currentTimeMillis()
+                                    if (downloaded - lastReportBytes >= 256L * 1024L || now - lastReportTime >= 500L) {
+                                        lastReportBytes = downloaded
+                                        lastReportTime = now
+                                        val cur = downloaded
+                                        if (totalBytes > 0L) {
+                                            val prog = (cur.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                            val pct = (prog * 100f).toInt()
+                                            val curMb = String.format(Locale.US, "%.1f", cur / 1_048_576.0)
+                                            val totMb = String.format(Locale.US, "%.1f", totalBytes / 1_048_576.0)
+                                            main.post {
+                                                downloadProgress = prog
+                                                initLog = "下载 ${pct}% · ${curMb}/${totMb} MB"
+                                            }
+                                        } else {
+                                            val curMb = String.format(Locale.US, "%.1f", cur / 1_048_576.0)
+                                            main.post {
+                                                downloadProgress = 0f
+                                                initLog = "下载 ${curMb} MB"
+                                            }
+                                        }
+                                    }
+                                }
+                                output.flush()
+                            }
+                        }
+                        main.post { downloadProgress = 1f }
+                    } finally {
+                        conn.disconnect()
+                    }
+                    tgz.delete()
+                    if (!part.renameTo(tgz)) {
+                        part.copyTo(tgz, overwrite = true)
+                        part.delete()
+                    }
+                }
+                dlResult.onFailure {
+                    failDownload("下载失败：" + (it.message ?: it.javaClass.simpleName))
+                    return@Thread
+                }
+
+                // 3. 校验压缩包 sha512
                 val expect = obj.optString("sha512")
                 if (expect.isNotEmpty()) {
                     main.post { initLog = "校验 sha512…" }
                     val actual = sha512Of(tgz)
                     if (!actual.equals(expect, ignoreCase = true)) {
                         tgz.delete()
-                        main.post { initLog = "校验失败：包损坏或被篡改（期望 " + expect.take(12) + "… 实际 " + actual.take(12) + "…）"; initializing = false }
+                        failDownload("校验失败：包损坏或被篡改（期望 ${expect.take(12)}… 实际 ${actual.take(12)}…）")
                         return@Thread
                     }
                 }
+
+                // 4. 探测 tar 并解包
                 main.post { initLog = "解包安装…" }
-                val cmd = "mkdir -p /data/local/tmp/agy/bin /data/local/tmp/agy/tmp; rm -rf /data/local/tmp/agy/tmp/*; " +
-                    shq("/data/adb/ksu/bin/busybox") + " tar -xzf " + shq(tgz.absolutePath) +
-                    " -C /data/local/tmp/agy/tmp && cp -f /data/local/tmp/agy/tmp/antigravity " + NATIVE +
-                    " && chmod 755 " + NATIVE
-                val p = execSu(cmd)
-                val out = p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                val tarCmd = detectTarCmd()
+                if (tarCmd == null) {
+                    failDownload("解包失败：缺少 tar")
+                    return@Thread
+                }
+                val unpackP = execSu(
+                    "mkdir -p /data/local/tmp/agy/bin /data/local/tmp/agy/tmp && " +
+                        "rm -rf /data/local/tmp/agy/tmp/* && " +
+                        "$tarCmd -xzf ${shq(tgz.absolutePath)} -C /data/local/tmp/agy/tmp 2>&1",
+                )
+                val unpackOut = unpackP.inputStream.bufferedReader().readText()
+                val unpackCode = unpackP.waitFor()
+                if (unpackCode != 0) {
+                    failDownload("解包失败：" + unpackOut.trim().ifEmpty { "exit $unpackCode" }.take(160))
+                    return@Thread
+                }
+
+                // 5. 解包后校验产物
+                val extracted = "/data/local/tmp/agy/tmp/antigravity"
+                val sizeP = execSu("if [ -f $extracted ]; then wc -c < $extracted; else echo -1; fi")
+                val binSize = sizeP.inputStream.bufferedReader().readText().trim().toLongOrNull() ?: -1L
+                sizeP.waitFor()
+                if (binSize <= 100L * 1024L * 1024L) {
+                    failDownload("校验失败：解包产物不存在或大小异常（${binSize} 字节）")
+                    return@Thread
+                }
+                val expectBinSha = obj.optString("binarySha512")
+                if (expectBinSha.isNotEmpty()) {
+                    main.post { initLog = "校验二进制 sha512…" }
+                    val actualBinSha = sha512OfPath(extracted)
+                    if (!actualBinSha.equals(expectBinSha, ignoreCase = true)) {
+                        failDownload("校验失败：二进制 sha512 不匹配（期望 ${expectBinSha.take(12)}… 实际 ${actualBinSha.take(12)}…）")
+                        return@Thread
+                    }
+                }
+
+                // 6. 备份旧版本并安装（失败回滚）
+                val installCmd =
+                    "if [ -f $NATIVE ]; then cp -f $NATIVE ${NATIVE}.bak; fi && " +
+                        "cp -f $extracted $NATIVE && chmod 755 $NATIVE && " +
+                        "[ -x $NATIVE ] && [ \$(wc -c < $NATIVE) -gt 104857600 ]"
+                val installP = execSu(installCmd)
+                val installOut = installP.inputStream.bufferedReader().readText()
+                val installCode = installP.waitFor()
+                if (installCode != 0) {
+                    runCatching {
+                        execSu("if [ -f ${NATIVE}.bak ]; then mv -f ${NATIVE}.bak $NATIVE && chmod 755 $NATIVE; fi").waitFor()
+                    }
+                    failDownload("安装失败：" + installOut.trim().ifEmpty { "exit $installCode" }.take(160))
+                    return@Thread
+                }
+                runCatching { execSu("rm -f ${NATIVE}.bak $extracted").waitFor() }
                 main.post {
-                    refreshRuntime()
-                    initLog = if (File(NATIVE).exists()) "已安装 " + version else ("安装失败 " + out).take(200)
+                    downloadProgress = null
                     initializing = false
+                    refreshRuntime()
+                    initLog = "已安装 $ver"
                     loadVersion()
                 }
             } catch (t: Throwable) {
-                main.post { initLog = "失败：" + (t.message ?: t.javaClass.simpleName); initializing = false }
+                failDownload("安装失败：" + (t.message ?: t.javaClass.simpleName))
             }
         }.start()
     }
@@ -1219,12 +1484,83 @@ class AgySession(private val context: Context) {
     fun initRuntime() = downloadRuntime()
 
     fun refreshRuntime() {
+        repairTokenIfNeeded()
         runtimeReady = File(NATIVE).exists()
         suReady = File("/system/bin/su").exists()
         a11yReady = AgyAccessibilityService.isReady()
         bridgePort = PhoneBridgeServer.activePort
-        authReady = File("$HOME_DIR/.gemini/antigravity-oauth-token").exists()
+        val activeObj = AccountVault.readActiveToken()
+        authReady = activeObj != null
+        activeAccountId = if (activeObj != null) AccountVault.activeAccountId() else null
         recordingFlow = AgyAccessibilityService.recording
+    }
+
+    /** 校验并尝试修复 OAuth token JSON；损坏且无法修复时改名隔离并提示重新登录。 */
+    fun repairTokenIfNeeded(): Boolean {
+        val paths = listOf(
+            "$HOME_DIR/.gemini/antigravity-oauth-token",
+            "$HOME_DIR/.gemini/antigravity-cli/antigravity-oauth-token",
+        )
+        var allHealthy = true
+        for (path in paths) {
+            val f = File(path)
+            if (!f.exists()) continue
+            val raw = runCatching {
+                if (f.canRead()) f.readText()
+                else {
+                    val p = execSu("cat ${shq(path)} 2>/dev/null")
+                    p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                }
+            }.getOrNull() ?: continue
+            if (runCatching { JSONObject(raw) }.isSuccess) continue
+
+            var candidate = raw.trimEnd()
+            var repaired: String? = null
+            for (attempt in 1..3) {
+                if (!candidate.endsWith("}")) break
+                candidate = candidate.dropLast(1).trimEnd()
+                if (runCatching { JSONObject(candidate) }.isSuccess) {
+                    repaired = candidate
+                    break
+                }
+            }
+            if (repaired != null) {
+                val wrote = runCatching {
+                    if (f.canWrite()) {
+                        f.writeText(repaired)
+                        true
+                    } else {
+                        val tmp = File(context.cacheDir, "token-repair.tmp")
+                        tmp.writeText(repaired)
+                        execSu("cp -f ${shq(tmp.absolutePath)} ${shq(path)} && chmod 644 ${shq(path)}").waitFor() == 0
+                    }
+                }.getOrDefault(false)
+                if (!wrote) allHealthy = false
+            } else {
+                allHealthy = false
+                val corruptPath = "$path.corrupt-${System.currentTimeMillis()}"
+                val renamed = runCatching {
+                    if (f.renameTo(File(corruptPath))) true
+                    else execSu("mv -f ${shq(path)} ${shq(corruptPath)}").waitFor() == 0
+                }.getOrDefault(false)
+                if (renamed || !File(path).exists()) {
+                    main.post { initLog = "登录凭据已损坏，请重新登录" }
+                }
+            }
+        }
+        return allHealthy
+    }
+
+    /** 通过执行 `antigravity models`（20 秒超时）验证当前凭据是否真正可用。 */
+    fun verifyAuthWithModels(): Boolean {
+        val out = runCatching {
+            val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin timeout 20 $NATIVE models 2>&1")
+            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        }.getOrDefault("")
+        if (out.isBlank()) return false
+        val low = out.lowercase(Locale.US)
+        if (low.contains("error:") || low.contains("please sign in")) return false
+        return low.contains("gemini") || low.contains("claude")
     }
 
     fun resolveDarkTheme(systemDark: Boolean): Boolean = when (themeMode) {
@@ -1268,40 +1604,301 @@ class AgySession(private val context: Context) {
         }.start()
     }
 
-    fun startOAuthLogin() {
+    private fun extractTokenEmail(): String {
+        val candidates = listOf(
+            "$HOME_DIR/.gemini/antigravity-cli/antigravity-oauth-token",
+            "$HOME_DIR/.gemini/antigravity-oauth-token",
+        )
+        for (path in candidates) {
+            val raw = runCatching {
+                val cp = execSu("cat ${shq(path)} 2>/dev/null")
+                val txt = cp.inputStream.bufferedReader().readText().trim()
+                cp.waitFor()
+                txt
+            }.getOrDefault("")
+            if (raw.isBlank()) continue
+            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            val direct = obj.optString("email").ifBlank { obj.optString("account") }
+            if (direct.contains("@")) return direct
+            val idToken = obj.optString("id_token")
+            if (idToken.count { it == '.' } >= 2) {
+                val email = runCatching {
+                    val payload = idToken.split('.')[1]
+                    val decoded = String(android.util.Base64.decode(payload, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING))
+                    JSONObject(decoded).optString("email")
+                }.getOrDefault("")
+                if (email.contains("@")) return email
+            }
+        }
+        return ""
+    }
+
+    private fun hasValidTokenOnDisk(minMtimeSec: Long = 0L): Boolean {
+        val candidates = listOf(
+            "$HOME_DIR/.gemini/antigravity-cli/antigravity-oauth-token",
+            "$HOME_DIR/.gemini/antigravity-oauth-token",
+        )
+        return candidates.any { path ->
+            val raw = runCatching {
+                val cmd = if (minMtimeSec > 0L) {
+                    "t=\$(stat -c %Y ${shq(path)} 2>/dev/null || echo 0); [ \"\$t\" -ge $minMtimeSec ] && cat ${shq(path)} 2>/dev/null"
+                } else {
+                    "cat ${shq(path)} 2>/dev/null"
+                }
+                val cp = execSu(cmd)
+                val txt = cp.inputStream.bufferedReader().readText().trim()
+                cp.waitFor()
+                txt
+            }.getOrDefault("")
+            raw.isNotBlank() && runCatching { JSONObject(raw) }.isSuccess
+        }
+    }
+
+    fun submitOAuthCode(code: String) {
+        val c = code.trim()
+        if (c.isEmpty()) return
+        val submitSec = System.currentTimeMillis() / 1000L - 2L
         Thread {
-            main.post { initLog = "正在启动 OAuth 登录…" }
             runCatching {
-                val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE auth login")
-                val urlRe = Regex("""https?://[^\s"'<>]+""")
-                var opened = false
-                p.inputStream.bufferedReader().useLines { lines ->
-                    for (line in lines) {
-                        val m = urlRe.find(line)
-                        if (m != null && !opened) {
-                            opened = true
-                            val url = m.value
-                            main.post {
-                                initLog = "已拉起浏览器授权"
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                    )
+                val p = oauthProcess
+                p?.outputStream?.let { out ->
+                    out.write((c + "\r").toByteArray())
+                    out.flush()
+                }
+                main.post { initLog = "已提交授权码，正在等待凭据落盘…" }
+                // 快速轮询 token 文件落盘，不等 PTY 慢慢进 TUI 或超时退出
+                repeat(50) {
+                    if (!ptyRunning || oauthProcess !== p) return@Thread
+                    Thread.sleep(300L)
+                    if (hasValidTokenOnDisk(submitSec)) {
+                        ptyRunning = false
+                        runCatching { p?.destroy() }
+                        return@Thread
+                    }
+                }
+            }.onFailure {
+                main.post { initLog = "提交授权码失败：${it.message}" }
+            }
+        }.start()
+    }
+
+    fun importFoldAgyAuth() {
+        Thread {
+            main.post { initLog = "正在导入本机 FoldAgy 凭据…" }
+            val src = "/data/local/tmp/fold_agy/home/.gemini/antigravity-cli/antigravity-oauth-token"
+            val dstCli = "$HOME_DIR/.gemini/antigravity-cli/antigravity-oauth-token"
+            val dstRoot = "$HOME_DIR/.gemini/antigravity-oauth-token"
+            val srcState = "/data/local/tmp/fold_agy/home/.gemini/antigravity-cli/jetski_state.pbtxt"
+            val dstState = "$HOME_DIR/.gemini/antigravity-cli/jetski_state.pbtxt"
+            val cmd =
+                "if [ ! -f ${shq(src)} ]; then echo NO_SRC; exit 0; fi; " +
+                    "mkdir -p ${shq("$HOME_DIR/.gemini/antigravity-cli")} || { echo FAIL:cp; exit 1; }; " +
+                    "cp -f ${shq(src)} ${shq(dstCli)} && " +
+                    "cp -f ${shq(src)} ${shq(dstRoot)} && " +
+                    "chmod 644 ${shq(dstCli)} ${shq(dstRoot)} || { echo FAIL:cp; exit 1; }; " +
+                    "if [ -f ${shq(srcState)} ]; then cp -f ${shq(srcState)} ${shq(dstState)}; fi; " +
+                    "echo OK"
+            val p = execSu(cmd)
+            val out = p.inputStream.bufferedReader().readText().trim()
+            p.waitFor()
+            if (out.contains("NO_SRC")) {
+                main.post {
+                    refreshRuntime()
+                    initLog = "未找到本机 FoldAgy 凭据（NO_SRC）"
+                }
+                return@Thread
+            }
+            if (!out.contains("OK") || out.contains("FAIL:cp")) {
+                main.post {
+                    refreshRuntime()
+                    initLog = "导入凭据失败（FAIL:cp）"
+                }
+                return@Thread
+            }
+            val tokenText = runCatching {
+                val f = File(dstCli)
+                if (f.canRead()) f.readText()
+                else {
+                    val rp = execSu("cat ${shq(dstCli)} 2>/dev/null")
+                    rp.inputStream.bufferedReader().readText().also { rp.waitFor() }
+                }
+            }.getOrDefault("")
+            val jsonOk = tokenText.isNotBlank() && runCatching { JSONObject(tokenText) }.isSuccess
+            if (!jsonOk) {
+                runCatching { execSu("rm -f ${shq(dstCli)} ${shq(dstRoot)}").waitFor() }
+                main.post {
+                    refreshRuntime()
+                    initLog = "导入凭据失败：凭据 JSON 无效（FAIL:json）"
+                }
+                return@Thread
+            }
+            main.post {
+                showMigrateWarning = true
+                refreshRuntime()
+                initLog = "已导入凭据（一次性迁移）"
+            }
+        }.start()
+    }
+
+    fun startOAuthLogin() {
+        if (oauthInProgress) return
+        oauthInProgress = true
+        val prevProcess = oauthProcess
+        val prevThread = oauthThread
+        oauthProcess = null
+        ptyRunning = false
+        val worker = Thread {
+            try {
+                // 清理旧进程与旧流，并等待旧读线程退出
+                if (prevProcess != null) {
+                    runCatching { prevProcess.inputStream.close() }
+                    runCatching { prevProcess.outputStream.close() }
+                    runCatching { prevProcess.errorStream.close() }
+                    runCatching { prevProcess.destroy() }
+                }
+                if (prevThread != null && prevThread !== Thread.currentThread()) {
+                    runCatching { prevThread.join(500) }
+                }
+                main.post {
+                    oauthUrl = ""
+                    initLog = "正在通过内置 PTY 获取官方 Google 登录链接…"
+                }
+                val ptyFile = File(context.applicationInfo.nativeLibraryDir, "libagypty.so")
+                if (!ptyFile.exists()) {
+                    main.post { initLog = "PTY 组件缺失（libagypty.so 未安装），请重新安装应用" }
+                    return@Thread
+                }
+                // 每次发起新登录前必须清除旧 active token，避免新登录复用旧凭证
+                AccountVault.prepareForNewLogin()
+                val ptyBin = ptyFile.absolutePath
+                val p = execSu(
+                    "mkdir -p $HOME_DIR && ${proxyEnvPrefix()}HOME=$HOME_DIR TERM=xterm-256color NO_BROWSER=true " +
+                        "exec ${shq(ptyBin)} $NATIVE 2>&1",
+                )
+                oauthProcess = p
+                ptyRunning = true
+                val ansiRe = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
+                val urlRe = Regex("""https://accounts\.google\.com/o/oauth2/[^\s"'<>]+""")
+                val accBuf = StringBuilder()
+                var sentEnter = false
+                val opened = java.util.concurrent.atomic.AtomicBoolean(false)
+                val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+                var sawKeyringErr = false
+                var readErr: Throwable? = null
+                val timeoutThread = Thread {
+                    try {
+                        Thread.sleep(15_000L)
+                        if (!opened.get()) {
+                            timedOut.set(true)
+                            ptyRunning = false
+                            runCatching { p.destroy() }
+                        }
+                    } catch (_: InterruptedException) {}
+                }.apply { start() }
+                val reader = p.inputStream
+                val buf = ByteArray(1024)
+                try {
+                    while (ptyRunning) {
+                        val n = reader.read(buf)
+                        if (n <= 0) break
+                        val chunk = ansiRe.replace(String(buf, 0, n), "")
+                        accBuf.append(chunk)
+                        if (accBuf.length > 12000) accBuf.delete(0, accBuf.length - 8000)
+                        val text = accBuf.toString()
+                        if (!sawKeyringErr && text.contains("keyringAuth: failed to load stored token")) {
+                            sawKeyringErr = true
+                            repairTokenIfNeeded()
+                        }
+                        if (!sentEnter && (text.contains("Google OAuth") || text.contains("Sign in"))) {
+                            sentEnter = true
+                            runCatching {
+                                p.outputStream.write("\r".toByteArray())
+                                p.outputStream.flush()
+                            }
+                        }
+                        if (!opened.get()) {
+                            val compact = text.replace("\r", "").replace("\n", "")
+                            val m = urlRe.find(compact)
+                            if (m != null) {
+                                val raw = m.value.trimEnd('.', ',', ')', ']')
+                                val cutSecondHttps = raw.indexOf("https://", startIndex = 8)
+                                val singleUrl = if (cutSecondHttps > 0) raw.substring(0, cutSecondHttps) else raw
+                                val qIdx = singleUrl.indexOf('?')
+                                val cleanUrl = if (qIdx > 0) {
+                                    val base = singleUrl.substring(0, qIdx)
+                                    val seen = HashSet<String>()
+                                    val params = singleUrl.substring(qIdx + 1).split('&').filter { kv ->
+                                        val k = kv.substringBefore('=')
+                                        k.isNotEmpty() && seen.add(k)
+                                    }
+                                    "$base?${params.joinToString("&")}"
+                                } else singleUrl
+                                if (cleanUrl.contains("redirect_uri=") && cleanUrl.contains("state=")) {
+                                    opened.set(true)
+                                    timeoutThread.interrupt()
+                                    main.post {
+                                        oauthUrl = cleanUrl
+                                        initLog = "已获取登录链接，请点「打开登录页」授权后粘贴授权码"
+                                    }
                                 }
                             }
                         }
+                        if (text.contains("authenticated successfully") || text.contains("Signed in")) {
+                            break
+                        }
+                    }
+                } catch (ioe: java.io.IOException) {
+                    val msg = ioe.message.orEmpty()
+                    val normalClose = msg.contains("read interrupted by close", ignoreCase = true) ||
+                        msg.contains("Stream closed", ignoreCase = true)
+                    if (!normalClose) {
+                        readErr = ioe
                     }
                 }
-                p.waitFor()
-                main.post {
-                    refreshRuntime()
-                    initLog = if (authReady) "OAuth 登录成功" else "登录流程已结束"
+                timeoutThread.interrupt()
+                ptyRunning = false
+                runCatching { p.inputStream.close() }
+                runCatching { p.outputStream.close() }
+                runCatching { p.errorStream.close() }
+                runCatching { p.destroy() }
+                if (oauthProcess === p) oauthProcess = null
+
+                // 收尾：以 AccountVault.readActiveToken() 为唯一依据，同步账号仓库并刷新状态
+                repairTokenIfNeeded()
+                val tokenObj = AccountVault.readActiveToken()
+                if (tokenObj != null) {
+                    val saved = AccountVault.syncActive(context, proxyUrl)
+                    main.post {
+                        oauthUrl = ""
+                        refreshRuntime()
+                        refreshAccounts()
+                        initLog = when {
+                            saved != null && saved.email.isNotBlank() -> "登录成功：${saved.email}"
+                            saved != null -> "登录成功：${saved.displayName}"
+                            else -> "授权失败：同步账号仓库失败"
+                        }
+                    }
+                } else {
+                    main.post {
+                        refreshRuntime()
+                        initLog = when {
+                            timedOut.get() -> "授权失败：获取登录链接超时（15 秒），请重试"
+                            readErr != null -> "授权失败：${readErr.message}"
+                            opened.get() -> "授权失败：未检测到有效登录凭据，请重试"
+                            else -> "授权失败：CLI 异常退出，未获取到登录链接"
+                        }
+                    }
                 }
-            }.onFailure {
-                main.post { initLog = "登录启动失败：${it.message}" }
+            } catch (t: Throwable) {
+                main.post { initLog = "登录启动失败：${t.message}" }
+            } finally {
+                ptyRunning = false
+                if (oauthThread === Thread.currentThread()) oauthThread = null
+                main.post { oauthInProgress = false }
             }
-        }.start()
+        }
+        oauthThread = worker
+        worker.start()
     }
 
     fun toggleRecording(): String {
@@ -1474,6 +2071,9 @@ class AgySession(private val context: Context) {
             toolPermission = if (autoApprove) "always-proceed" else "request-review"
         }
         agentMode = prefs.getString("agent_mode", "auto") ?: "auto"
+        selectedAgent = prefs.getString("selected_agent", "") ?: ""
+        projectId = prefs.getString("project_id", "") ?: ""
+        remoteAgentEnabled = prefs.getBoolean("remote_agent_enabled", false)
         enableTerminalSandbox = prefs.getBoolean("enable_terminal_sandbox", false)
         allowNonWorkspaceAccess = prefs.getBoolean("allow_non_workspace_access", false)
         proxyUrl = prefs.getString("proxy_url", "") ?: ""
@@ -1484,6 +2084,9 @@ class AgySession(private val context: Context) {
     fun updateCliSettings(
         toolPermission: String = this.toolPermission,
         agentMode: String = this.agentMode,
+        selectedAgent: String = this.selectedAgent,
+        projectId: String = this.projectId,
+        remoteAgentEnabled: Boolean = this.remoteAgentEnabled,
         enableTerminalSandbox: Boolean = this.enableTerminalSandbox,
         allowNonWorkspaceAccess: Boolean = this.allowNonWorkspaceAccess,
         proxyUrl: String = this.proxyUrl,
@@ -1492,6 +2095,9 @@ class AgySession(private val context: Context) {
     ) {
         this.toolPermission = toolPermission
         this.agentMode = agentMode
+        this.selectedAgent = selectedAgent.trim()
+        this.projectId = projectId.trim()
+        this.remoteAgentEnabled = remoteAgentEnabled
         this.enableTerminalSandbox = enableTerminalSandbox
         this.allowNonWorkspaceAccess = allowNonWorkspaceAccess
         this.proxyUrl = proxyUrl.trim()
@@ -1503,6 +2109,9 @@ class AgySession(private val context: Context) {
         context.getSharedPreferences("agy", 0).edit()
             .putString("tool_permission", this.toolPermission)
             .putString("agent_mode", this.agentMode)
+            .putString("selected_agent", this.selectedAgent)
+            .putString("project_id", this.projectId)
+            .putBoolean("remote_agent_enabled", this.remoteAgentEnabled)
             .putBoolean("enable_terminal_sandbox", this.enableTerminalSandbox)
             .putBoolean("allow_non_workspace_access", this.allowNonWorkspaceAccess)
             .putString("proxy_url", this.proxyUrl)
@@ -1518,6 +2127,9 @@ class AgySession(private val context: Context) {
             .getStringSet("disabled_skills", emptySet())?.toList().orEmpty()
         val tp = toolPermission
         val am = agentMode
+        val ag = selectedAgent
+        val pj = projectId
+        val ra = remoteAgentEnabled
         val sandbox = enableTerminalSandbox
         val nonWs = allowNonWorkspaceAccess
         val planner = orchestratorPlanner
@@ -1534,6 +2146,9 @@ class AgySession(private val context: Context) {
                 }.getOrDefault(JSONObject())
                 root.put("toolPermission", tp)
                 root.put("agentMode", am)
+                if (ag.isNotEmpty()) root.put("agent", ag) else root.remove("agent")
+                if (pj.isNotEmpty()) root.put("project", pj) else root.remove("project")
+                root.put("remoteAgent", ra)
                 root.put("enableTerminalSandbox", sandbox)
                 root.put("allowNonWorkspaceAccess", nonWs)
                 if (planner.isNotEmpty() || executor.isNotEmpty()) {
@@ -1637,15 +2252,68 @@ class AgySession(private val context: Context) {
             } else {
                 "mkdir -p ${shq("$HOME_DIR/.gemini/antigravity-cli/builtin/skills")} && mv ${shq(disabledPath)} ${shq(builtinPath)}"
             }
-            runCatching { execSu(cmd).waitFor() }
+            val moveCode = runCatching { execSu(cmd).waitFor() }.getOrDefault(-1)
             val refreshed = scanSkills()
             main.post {
-                acpSessions.clear()
-                client?.stop()
-                client = null
-                acpState = "未连接"
-                initLog = "技能 $cleanName 已生效，需重连"
                 skillList = refreshed
+                if (moveCode != 0) {
+                    initLog = "技能 $cleanName 切换失败"
+                    return@post
+                }
+                acpState = "重连中…"
+                initLog = "技能 $cleanName 已切换，正在重连 ACP…"
+            }
+            if (moveCode != 0) return@Thread
+
+            val oldClient = client
+            val binDir = PhoneCtlInstaller.ensureInstalled(context)
+            val bridgeEnv = PhoneBridgeServer.bridgeEnvPath.ifEmpty { File(context.filesDir, "bridge.env").absolutePath }
+            val tmpDir = PhoneCtlInstaller.tmpDir(context)
+            val acpCmd = "mkdir -p $HOME_DIR ${shq(tmpDir)}; " +
+                proxyEnvPrefix() +
+                "HOME=$HOME_DIR " +
+                "AGY_BRIDGE_ENV=${shq(bridgeEnv)} " +
+                "AGY_TMP_DIR=${shq(tmpDir)} " +
+                "AGY_LAUNCH_MODE=${if (splitMode) "SPLIT" else "FULL"} " +
+                "PATH=${shq(binDir)}:/system/bin:/system/xbin:/vendor/bin " +
+                "exec $NATIVE acp"
+            val nextClient = AcpClient(
+                onServer = { onServerMessage(it) },
+                onExit = { msg ->
+                    if (msg.contains("keyringAuth: failed to load stored token")) {
+                        Thread { repairTokenIfNeeded() }.start()
+                    }
+                    main.post { acpState = msg }
+                },
+            )
+            val started = nextClient.start(acpCmd)
+            if (!started) {
+                main.post {
+                    acpState = if (oldClient?.alive() == true) "已连接" else "未连接"
+                    initLog = "重连失败，技能未生效"
+                }
+                return@Thread
+            }
+            val initParams = JSONObject()
+                .put("protocolVersion", 1)
+                .put("clientInfo", JSONObject().put("name", "agyapp").put("version", "1.0"))
+            val prevClient = client
+            client = nextClient
+            val initResp = rpc("initialize", initParams, 15000)
+            if (initResp == null || initResp.has("error")) {
+                nextClient.stop()
+                client = prevClient
+                main.post {
+                    acpState = if (prevClient?.alive() == true) "已连接" else "未连接"
+                    initLog = "重连失败，技能未生效"
+                }
+                return@Thread
+            }
+            prevClient?.stop()
+            acpSessions.clear()
+            main.post {
+                acpState = "已连接"
+                initLog = "技能 $cleanName 已生效并重连"
             }
         }.start()
     }
@@ -1666,20 +2334,84 @@ class AgySession(private val context: Context) {
         .lines().map { it.trim() }
         .filter { it.isNotEmpty() && !it.startsWith("No plugins") && !it.startsWith("ERROR") }
 
-    /** 服务端会话：列出并关掉不属于本地表的。 */
+    fun pluginAction(action: String, name: String): Pair<Boolean, String> {
+        val clean = name.trim()
+        if (clean.isEmpty()) return false to "插件名不能为空"
+        val (code, out) = runCliWithCode("plugin $action ${shq(clean)}")
+        val msg = out.lines()
+            .filterNot { it.startsWith("ERROR: logging before google.Init") }
+            .joinToString("\n")
+            .trim()
+        return (code == 0) to (if (code == 0) msg.ifBlank { "操作成功" } else msg.ifBlank { "退出码 $code" }.take(200))
+    }
+
+    fun agentsList(): List<Pair<String, String>> {
+        val raw = runCli("agents")
+        return raw.lines()
+            .map { it.trim() }
+            .filter {
+                it.isNotEmpty() &&
+                    !it.startsWith("ERROR:") &&
+                    !it.startsWith("Available") &&
+                    !it.startsWith("No agents")
+            }
+            .map { line ->
+                val parts = line.split(Regex("\\s{2,}|\\s+-\\s+|:"), limit = 2)
+                if (parts.size == 2) parts[0].trim() to parts[1].trim() else line to ""
+            }
+    }
+
+    fun changelogText(): String {
+        val (code, out) = runCliWithCode("changelog")
+        val lines = out.lines()
+            .filterNot { it.startsWith("ERROR: logging before google.Init") }
+            .take(500)
+        val text = lines.joinToString("\n").trim()
+        return if (code == 0 && text.isNotEmpty()) text else "读取更新日志失败：${text.ifBlank { "退出码 $code" }.take(200)}"
+    }
+
+    fun runCliInstall(): Pair<Boolean, String> {
+        val (code, out) = runCliWithCode("install")
+        val text = out.lines()
+            .filterNot { it.startsWith("ERROR: logging before google.Init") }
+            .joinToString("\n")
+            .trim()
+        return (code == 0) to (text.ifBlank { if (code == 0) "初始化完成" else "退出码 $code" }.take(400))
+    }
+
+    fun refreshServerSessionCount() {
+        Thread {
+            val out = runCli("conversations list")
+            val count = out.lines()
+                .map { it.trim() }
+                .count {
+                    it.isNotEmpty() &&
+                        !it.startsWith("ERROR:") &&
+                        !it.startsWith("ID") &&
+                        !it.startsWith("No ") &&
+                        !it.startsWith("Total") &&
+                        !it.startsWith("---")
+                }
+            main.post { serverSessionCount = count }
+        }.start()
+    }
+
+    /** 服务端会话：调用 agy conversations clean 清理并刷新数量。 */
     fun cleanServerSessions() {
         Thread {
-            val resp = rpc("session/list", JSONObject(), 15000)
-            val arr = resp?.optJSONObject("result")?.optJSONArray("sessions") ?: return@Thread
-            val known = acpSessions.values.toHashSet()
-            var closed = 0
-            for (i in 0 until arr.length()) {
-                val sid = arr.optJSONObject(i)?.optString("sessionId").orEmpty()
-                if (sid.isEmpty() || known.contains(sid)) continue
-                rpc("session/close", JSONObject().put("sessionId", sid), 8000)
-                closed++
+            val (code, out) = runCliWithCode("conversations clean")
+            val msg = out.lines()
+                .filterNot { it.startsWith("ERROR: logging before google.Init") }
+                .joinToString(" ")
+                .trim()
+            main.post {
+                initLog = if (code == 0) {
+                    msg.ifBlank { "已清理服务端会话" }.take(120)
+                } else {
+                    "清理失败：${msg.ifBlank { "退出码 $code" }.take(120)}"
+                }
             }
-            main.post { initLog = "已关闭 " + closed + " 条服务端会话" }
+            refreshServerSessionCount()
         }.start()
     }
 
@@ -1690,57 +2422,90 @@ class AgySession(private val context: Context) {
         send("/compact")
     }
 
-    private fun runCli(args: String): String = runCatching {
+    private fun runCliWithCode(args: String): Pair<Int, String> = runCatching {
         val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE " + args)
-        p.inputStream.bufferedReader().readText().also { p.waitFor() }
-    }.getOrDefault("")
+        val out = p.inputStream.bufferedReader().readText()
+        val code = p.waitFor()
+        code to out
+    }.getOrElse { e -> -1 to (e.message ?: "执行异常") }
+
+    private fun runCli(args: String): String = runCliWithCode(args).second
 
     fun refreshAccounts() {
         Thread {
-            val out = runCatching {
-                execSu("ls -1 /data/local/tmp/agy/accounts 2>/dev/null").let { p ->
-                    p.inputStream.bufferedReader().readText().also { p.waitFor() }
-                }
-            }.getOrDefault("")
-            val list = out.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val list = AccountVault.load(context)
+            val activeId = AccountVault.activeAccountId()
             main.post {
-                accounts.clear(); accounts.addAll(list)
-                if (accounts.isNotEmpty() && !accounts.contains(account)) account = accounts.first()
+                savedAccounts.clear()
+                savedAccounts.addAll(list)
+                activeAccountId = activeId
+                accounts.clear()
+                accounts.addAll(list.map { it.email.ifBlank { it.displayName } })
+                val cur = list.firstOrNull { it.id == activeId }
+                if (cur != null) account = cur.email.ifBlank { cur.displayName }
             }
         }.start()
     }
 
-    /** 把当前凭据存成一个账号，再切到它。 */
+    /** 把当前凭据同步保存到账号仓库。 */
     fun saveAsAccount(name: String) {
-        val n = name.trim().ifEmpty { return }
+        val n = name.trim()
         Thread {
-            runCatching {
-                execSu(
-                    "mkdir -p /data/local/tmp/agy/accounts/" + shq(n) + "; " +
-                        "rm -rf " + shq("/data/local/tmp/agy/accounts/" + n + "/.gemini") + "; " +
-                        "cp -a " + HOME_DIR + "/.gemini '" + "/data/local/tmp/agy/accounts/" + n + "/'",
-                ).waitFor()
+            val saved = AccountVault.syncActive(context, proxyUrl, customDisplayName = n)
+            main.post {
+                refreshRuntime()
+                refreshAccounts()
+                initLog = if (saved != null) {
+                    "已保存账号：${saved.email.ifBlank { saved.displayName }}"
+                } else {
+                    "保存账号失败：当前无有效登录凭据"
+                }
             }
-            main.post { refreshAccounts() }
         }.start()
     }
 
-    /** 切账号：HOME/.gemini 变成指向账号目录的符号链接，并断开 ACP 让它重连。 */
-    fun switchAccount(name: String) {
+    /** 切换账号：通过 AccountVault.switchTo 覆盖 ACTIVE_TOKEN 并刷新状态。 */
+    fun switchAccount(idOrName: String) {
         Thread {
-            runCatching {
-                val dir = "/data/local/tmp/agy/accounts/" + shq(name)
-                execSu(
-                    "mkdir -p " + dir + "; rm -rf " + HOME_DIR + "/.gemini; " +
-                        "ln -s " + dir + "/.gemini " + HOME_DIR + "/.gemini",
-                ).waitFor()
-            }
+            val list = AccountVault.load(context)
+            val target = list.firstOrNull { it.id == idOrName }
+                ?: list.firstOrNull { it.email == idOrName || it.displayName == idOrName }
+            val ok = target != null && AccountVault.switchTo(context, target.id)
             main.post {
-                account = name
-                client?.stop(); client = null
-                acpSessions.clear()
-                acpState = "未连接"
-                refreshQuota(); loadVersion()
+                if (ok && target != null) {
+                    val label = target.email.ifBlank { target.displayName }
+                    account = label
+                    client?.stop(); client = null
+                    acpSessions.clear()
+                    acpState = "未连接"
+                    refreshRuntime()
+                    refreshAccounts()
+                    initLog = "已切换到 $label"
+                    android.widget.Toast.makeText(context, "已切换到 $label", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    initLog = "切换账号失败：未找到对应凭据"
+                }
+            }
+            if (ok) {
+                refreshQuota()
+                loadVersion()
+            }
+        }.start()
+    }
+
+    /** 删除已保存账号；若删的是当前账号，authReady 变为 false。 */
+    fun removeAccount(id: String) {
+        Thread {
+            val wasActive = AccountVault.remove(context, id)
+            main.post {
+                if (wasActive) {
+                    client?.stop(); client = null
+                    acpSessions.clear()
+                    acpState = "未连接"
+                }
+                refreshRuntime()
+                refreshAccounts()
+                initLog = if (wasActive) "已删除当前账号，请重新登录或切换其他账号" else "已删除账号"
             }
         }.start()
     }

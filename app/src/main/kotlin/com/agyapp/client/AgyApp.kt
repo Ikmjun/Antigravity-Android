@@ -15,9 +15,12 @@ class AgyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AppPrefs.init(this)
+        SecurityAuditStore.init(this)
         bridge = PhoneBridgeServer(this) {
             session.refreshRuntime()
         }
         bridge.start()
+        session.warmupAcp()
     }
 }

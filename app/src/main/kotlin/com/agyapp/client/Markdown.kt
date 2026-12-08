@@ -21,11 +21,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.TextLinkStyles
@@ -33,7 +37,9 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -48,6 +54,7 @@ sealed interface MdBlock {
     data class Heading(val text: String, val level: Int = 2) : MdBlock
     data class Code(val lang: String, val body: String) : MdBlock
     data class Bullet(val text: String) : MdBlock
+    data class Task(val checked: Boolean, val text: String) : MdBlock
     data class Ordered(val index: String, val text: String) : MdBlock
     data class Quote(val text: String) : MdBlock
     data class Table(val header: List<String>, val rows: List<List<String>>) : MdBlock
@@ -55,6 +62,7 @@ sealed interface MdBlock {
 }
 
 private val orderedRe = Regex("""^(\d{1,3})\.\s+(.*)$""")
+private val taskRe = Regex("""^[-*]\s+\[([ xX])\]\s+(.*)$""")
 
 fun parseMarkdown(src: String): List<MdBlock> {
     val blocks = mutableListOf<MdBlock>()
@@ -122,6 +130,12 @@ fun parseMarkdown(src: String): List<MdBlock> {
                 val trimmed = line.trimStart()
                 val level = trimmed.takeWhile { it == '#' }.length.coerceIn(1, 4)
                 blocks.add(MdBlock.Heading(trimmed.trimStart('#').trim(), level))
+            }
+
+            taskRe.matches(line.trimStart()) -> {
+                flushPara()
+                val m = taskRe.find(line.trimStart())!!
+                blocks.add(MdBlock.Task(m.groupValues[1].equals("x", ignoreCase = true), m.groupValues[2].trim()))
             }
 
             line.trimStart().startsWith("- ") || line.trimStart().startsWith("* ") -> {
@@ -199,17 +213,35 @@ fun inlineMarkdown(text: String, codeBg: Color, link: Color): AnnotatedString = 
         when {
             text.startsWith("**", i) -> {
                 val end = text.indexOf("**", i + 2)
-                if (end > i) {
+                if (end > i + 2) {
                     withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(text.substring(i + 2, end)) }
                     i = end + 2
                 } else { append(text[i]); i++ }
             }
 
+            text.startsWith("~~", i) -> {
+                val end = text.indexOf("~~", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(text.substring(i + 2, end)) }
+                    i = end + 2
+                } else { append(text[i]); i++ }
+            }
+
+            text[i] == '*' && (i + 1 < text.length && text[i + 1] != ' ' && text[i + 1] != '*') -> {
+                val end = text.indexOf('*', i + 1)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(text.substring(i + 1, end)) }
+                    i = end + 1
+                } else { append(text[i]); i++ }
+            }
+
             text[i] == '`' -> {
                 val end = text.indexOf('`', i + 1)
-                if (end > i) {
+                if (end > i + 1) {
                     withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) {
+                        append('\u2009')
                         append(text.substring(i + 1, end))
+                        append('\u2009')
                     }
                     i = end + 1
                 } else { append(text[i]); i++ }
@@ -238,6 +270,103 @@ fun inlineMarkdown(text: String, codeBg: Color, link: Color): AnnotatedString = 
     }
 }
 
+private val codeKeywords = setOf(
+    "fun", "val", "var", "class", "object", "interface", "enum", "data", "sealed",
+    "override", "private", "public", "protected", "internal", "companion", "suspend",
+    "if", "else", "when", "switch", "case", "default", "for", "while", "do",
+    "break", "continue", "return", "import", "package", "from", "as", "in", "is",
+    "try", "catch", "finally", "throw", "def", "lambda", "pass", "with", "yield",
+    "None", "True", "False", "true", "false", "null", "nil", "undefined",
+    "const", "let", "function", "async", "await", "export", "new", "this", "super",
+    "static", "void", "int", "long", "float", "double", "boolean", "string",
+    "struct", "impl", "fn", "mut", "pub", "use", "mod", "match", "type",
+    "go", "defer", "chan", "select", "echo", "fi", "then", "elif", "done", "esac",
+)
+
+fun highlightCode(code: String, lang: String, isDark: Boolean): AnnotatedString = buildAnnotatedString {
+    val kwColor = if (isDark) Color(0xFFC792EA) else Color(0xFF7C3AED)
+    val strColor = if (isDark) Color(0xFFA5D6A7) else Color(0xFF15803D)
+    val cmtColor = if (isDark) Color(0xFF7F8C9B) else Color(0xFF6B7280)
+    val numColor = if (isDark) Color(0xFFF78C6C) else Color(0xFFD97706)
+
+    val kwStyle = SpanStyle(color = kwColor, fontWeight = FontWeight.Medium)
+    val strStyle = SpanStyle(color = strColor)
+    val cmtStyle = SpanStyle(color = cmtColor, fontStyle = FontStyle.Italic)
+    val numStyle = SpanStyle(color = numColor)
+
+    val n = code.length
+    var i = 0
+    while (i < n) {
+        val c = code[i]
+        when {
+            // // 单行注释
+            c == '/' && i + 1 < n && code[i + 1] == '/' -> {
+                val end = code.indexOf('\n', i).let { if (it < 0) n else it }
+                withStyle(cmtStyle) { append(code.substring(i, end)) }
+                i = end
+            }
+
+            // /* 多行注释 */
+            c == '/' && i + 1 < n && code[i + 1] == '*' -> {
+                val end = code.indexOf("*/", i + 2).let { if (it < 0) n else it + 2 }
+                withStyle(cmtStyle) { append(code.substring(i, end)) }
+                i = end
+            }
+
+            // # 单行注释
+            c == '#' -> {
+                val end = code.indexOf('\n', i).let { if (it < 0) n else it }
+                withStyle(cmtStyle) { append(code.substring(i, end)) }
+                i = end
+            }
+
+            // 字符串字面量 "..." 或 '...'
+            c == '"' || c == '\'' -> {
+                val quote = c
+                var j = i + 1
+                while (j < n && code[j] != '\n') {
+                    if (code[j] == '\\' && j + 1 < n) {
+                        j += 2
+                    } else if (code[j] == quote) {
+                        j++
+                        break
+                    } else {
+                        j++
+                    }
+                }
+                withStyle(strStyle) { append(code.substring(i, j)) }
+                i = j
+            }
+
+            // 数字字面量
+            c.isDigit() && (i == 0 || (!code[i - 1].isLetterOrDigit() && code[i - 1] != '_')) -> {
+                var j = i + 1
+                while (j < n && (code[j].isLetterOrDigit() || code[j] == '.' || code[j] == '_')) j++
+                withStyle(numStyle) { append(code.substring(i, j)) }
+                i = j
+            }
+
+            // 标识符 / 关键字
+            c.isLetter() || c == '_' -> {
+                var j = i + 1
+                while (j < n && (code[j].isLetterOrDigit() || code[j] == '_')) j++
+                val word = code.substring(i, j)
+                if (word in codeKeywords) {
+                    withStyle(kwStyle) { append(word) }
+                } else {
+                    append(word)
+                }
+                i = j
+            }
+
+            else -> {
+                append(c)
+                i++
+            }
+        }
+    }
+}
+
 @Composable
 fun MarkdownBody(
     text: String,
@@ -250,8 +379,9 @@ fun MarkdownBody(
     val blocks = remember(text) { parseMarkdown(text) }
     if (blocks.isEmpty()) return
 
-    val bodySize = (15.5f * fontScale).sp
-    val bodyLineHeight = (24.5f * fontScale).sp
+    val isDark = color.luminance() > 0.5f
+    val bodySize = (AppPrefs.bodyFontSp * fontScale).sp
+    val bodyLineHeight = (AppPrefs.bodyFontSp * 1.58f * fontScale).sp
     val bodyLetterSpacing = 0.2.sp
     val inlineCodeBg = muted.copy(alpha = 0.16f)
 
@@ -263,6 +393,12 @@ fun MarkdownBody(
                 is MdBlock.Code -> {
                     val scroll = rememberScrollState()
                     val codeShape = RoundedCornerShape(12.dp)
+                    val allLines = remember(block.body) { block.body.lines() }
+                    val isLong = allLines.size > 15
+                    var expanded by remember(block.body) { androidx.compose.runtime.mutableStateOf(!isLong) }
+                    val shownBody = remember(block.body, expanded) {
+                        if (expanded || !isLong) block.body else allLines.take(12).joinToString("\n")
+                    }
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -279,13 +415,31 @@ fun MarkdownBody(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = block.lang.ifEmpty { "code" },
+                                text = block.lang.ifEmpty { "code" } + if (isLong) " · ${allLines.size}行" else "",
                                 color = muted,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 fontFamily = FontFamily.Monospace,
                             )
                             Spacer(Modifier.weight(1f))
+                            if (isLong) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(muted.copy(alpha = 0.14f))
+                                        .clickable { expanded = !expanded }
+                                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (expanded) "收起" else "展开",
+                                        color = muted,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
@@ -308,18 +462,65 @@ fun MarkdownBody(
                                 .height(0.5.dp)
                                 .background(muted.copy(alpha = 0.18f)),
                         )
-                        Text(
-                            text = block.body,
-                            color = color,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = (12.5f * fontScale).sp,
-                            lineHeight = (19.5f * fontScale).sp,
-                            softWrap = false,
+                        val codeFontSize = (AppPrefs.codeFontSp * fontScale).sp
+                        val codeLineHeight = (AppPrefs.codeFontSp * 1.54f * fontScale).sp
+                        val lineCount = remember(shownBody) { shownBody.count { it == '\n' } + 1 }
+                        val lineNumbers = remember(lineCount) { (1..lineCount).joinToString("\n") }
+                        val highlighted = remember(shownBody, block.lang, isDark) {
+                            highlightCode(shownBody, block.lang, isDark)
+                        }
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(scroll)
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                        )
+                                .height(IntrinsicSize.Min),
+                        ) {
+                            Text(
+                                text = lineNumbers,
+                                color = muted.copy(alpha = 0.5f),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = codeFontSize,
+                                lineHeight = codeLineHeight,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier
+                                    .background(color.copy(alpha = 0.03f))
+                                    .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                            )
+                            Box(
+                                Modifier
+                                    .width(0.5.dp)
+                                    .fillMaxHeight()
+                                    .background(muted.copy(alpha = 0.14f)),
+                            )
+                            Text(
+                                text = highlighted,
+                                color = color,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = codeFontSize,
+                                lineHeight = codeLineHeight,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(scroll)
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                            )
+                        }
+                        if (isLong && !expanded) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(color.copy(alpha = 0.04f))
+                                    .clickable { expanded = true }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "展开全部 ${allLines.size} 行",
+                                    color = accent,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -380,6 +581,50 @@ fun MarkdownBody(
                     )
                 }
 
+                is MdBlock.Task -> Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 2.dp, top = 3.dp, bottom = 3.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    val boxShape = RoundedCornerShape(4.dp)
+                    Box(
+                        modifier = Modifier
+                            .padding(top = (4.dp * fontScale))
+                            .size(16.dp)
+                            .clip(boxShape)
+                            .then(
+                                if (block.checked) {
+                                    Modifier.background(accent)
+                                } else {
+                                    Modifier.border(1.5.dp, muted.copy(alpha = 0.65f), boxShape)
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (block.checked) {
+                            Text(
+                                text = "✓",
+                                color = Color.White,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 11.sp,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                        color = if (block.checked) muted else color,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = bodySize,
+                        lineHeight = bodyLineHeight,
+                        letterSpacing = bodyLetterSpacing,
+                        textDecoration = if (block.checked) TextDecoration.LineThrough else null,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
                 is MdBlock.Ordered -> Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -408,33 +653,54 @@ fun MarkdownBody(
 
                 is MdBlock.Quote -> {
                     val quoteShape = RoundedCornerShape(10.dp)
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp)
                             .clip(quoteShape)
-                            .background(color.copy(alpha = 0.045f))
-                            .height(IntrinsicSize.Min)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.Top,
+                            .background(accent.copy(alpha = if (isDark) 0.08f else 0.055f))
+                            .border(0.5.dp, accent.copy(alpha = 0.14f), quoteShape),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(accent),
-                        )
-                        Spacer(Modifier.width(10.dp))
                         Text(
-                            text = inlineMarkdown(block.text, inlineCodeBg, accent),
-                            color = muted,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = (14.5f * fontScale).sp,
-                            lineHeight = bodyLineHeight,
-                            letterSpacing = bodyLetterSpacing,
-                            modifier = Modifier.weight(1f),
+                            text = "“",
+                            color = accent.copy(alpha = if (isDark) 0.16f else 0.12f),
+                            fontSize = 36.sp,
+                            lineHeight = 36.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 10.dp, top = 2.dp),
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(accent, accent.copy(alpha = 0.35f)),
+                                        ),
+                                    ),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                                color = muted,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = (14.5f * fontScale).sp,
+                                lineHeight = bodyLineHeight,
+                                letterSpacing = bodyLetterSpacing,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 

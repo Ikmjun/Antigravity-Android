@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -22,6 +23,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // 请求屏幕支持的最高刷新率（如 120Hz），避免动画或非滑动场景掉回 60Hz
+        runCatching {
+            val disp = if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+            val cur = disp?.mode
+            val best = disp?.supportedModes
+                ?.filter { cur == null || (it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight) }
+                ?.maxByOrNull { it.refreshRate }
+            if (best != null && cur != null && best.modeId != cur.modeId) {
+                window.attributes = window.attributes.apply {
+                    preferredDisplayModeId = best.modeId
+                }
+            }
+        }
+
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -31,12 +46,20 @@ class MainActivity : ComponentActivity() {
 
         val session = (application as AgyApp).session
         intent?.getStringExtra("sessionId")?.takeIf { it.isNotEmpty() }?.let { session.select(it) }
+        val prefs = getSharedPreferences("agy", 0)
         setContent {
+            var onboardingDone by remember { mutableStateOf(prefs.getBoolean("onboarding_done", false)) }
             var showSettings by remember { mutableStateOf(false) }
-            if (showSettings) {
-                SettingsScreen(session) { showSettings = false }
-            } else {
-                AgyScreen(session, onOpenSettings = { showSettings = true })
+            BackHandler(enabled = showSettings) {
+                showSettings = false
+            }
+            when {
+                !onboardingDone -> OnboardingScreen(session) {
+                    prefs.edit().putBoolean("onboarding_done", true).apply()
+                    onboardingDone = true
+                }
+                showSettings -> SettingsScreen(session) { showSettings = false }
+                else -> AgyScreen(session, onOpenSettings = { showSettings = true })
             }
         }
     }

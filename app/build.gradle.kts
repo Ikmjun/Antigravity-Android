@@ -38,6 +38,10 @@ android {
 
     buildFeatures { compose = true }
 
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+
     sourceSets {
         getByName("main") {
             java.srcDirs("src/main/java", "src/main/kotlin")

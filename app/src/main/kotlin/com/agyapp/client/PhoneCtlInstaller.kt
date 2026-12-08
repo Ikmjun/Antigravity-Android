@@ -256,7 +256,7 @@ wait_ui_change() {
     if [ -n "${'$'}prev" ] && [ "${'$'}prev" != "NONE" ]; then
         bridge_call GET "/wait_change?sig=${'$'}prev&max=${'$'}max_ms" "" >/dev/null 2>&1
     else
-        sleep 0.35
+        sleep 0.14
     fi
 }
 
@@ -314,14 +314,14 @@ cmd_type() {
     set_res=${'$'}(bridge_call POST "/node_set_text?id=${'$'}id" "${'$'}txt" 2>/dev/null)
     if [ "${'$'}set_res" = "SET_TEXT_OK" ]; then
         echo "SET_TEXT_A11Y [${'$'}id]: ${'$'}txt"
-        sleep 0.35
+        sleep 0.14
         quick_ui_summary
         return 0
     fi
     cmd_click "${'$'}id" >/dev/null 2>&1 || return 1
-    sleep 0.25
+    sleep 0.10
     cmd_text "${'$'}txt"
-    sleep 0.35
+    sleep 0.14
     quick_ui_summary
 }
 
@@ -345,10 +345,10 @@ cmd_send() {
                 input tap "${'$'}x" "${'$'}y"
                 ;;
         esac
-        sleep 0.22
+        sleep 0.10
         cmd_text "${'$'}txt"
     fi
-    sleep 0.35
+    sleep 0.14
     local send_res
     send_res=${'$'}(bridge_call GET "/click_send" "" 2>/dev/null)
     case "${'$'}send_res" in
@@ -368,7 +368,7 @@ cmd_send() {
             echo "SENT_ENTER_KEY"
             ;;
     esac
-    sleep 0.45
+    sleep 0.18
     quick_ui_summary
 }
 
@@ -477,14 +477,14 @@ is_inner_wide_screen() {
 move_pkg_to_split_if_needed() {
     local pkg="${'$'}1"
     if [ "${'$'}LAUNCH_MODE" = "SPLIT" ] && is_inner_wide_screen && [ -n "${'$'}pkg" ] && [ "${'$'}pkg" != "${'$'}SELF_PKG" ]; then
-        sleep 0.65
+        sleep 0.10
         local target_tid
         target_tid=${'$'}(get_task_id_by_pkg "${'$'}pkg")
         if [ -n "${'$'}target_tid" ]; then
             am start -n "${'$'}SELF_ACT" >/dev/null 2>&1
-            sleep 0.35
+            sleep 0.14
             wm shell splitscreen moveToSideStage "${'$'}target_tid" 1 >/dev/null 2>&1
-            sleep 0.45
+            sleep 0.18
             return 0
         fi
     fi
@@ -604,7 +604,7 @@ flow_find_and_click() {
             if [ "${'$'}mode" = "back" ]; then
                 echo "  -> 未在当前页找到「${'$'}target」，自动 BACK 返回上一级重试..."
                 input keyevent 4
-                sleep 0.65
+                sleep 0.10
                 refresh_local_ui
                 found=${'$'}(bridge_call POST "/find_node?check_chat=0" "${'$'}target" 2>/dev/null)
             elif [ "${'$'}mode" = "scroll" ]; then
@@ -612,7 +612,7 @@ flow_find_and_click() {
                 while [ "${'$'}tries" -lt 3 ]; do
                     tries=${'$'}((tries + 1))
                     swipe_target_down_once
-                    sleep 0.55
+                    sleep 0.20
                     refresh_local_ui
                     found=${'$'}(bridge_call POST "/find_node?check_chat=0" "${'$'}target" 2>/dev/null)
                     case "${'$'}found" in
@@ -620,7 +620,7 @@ flow_find_and_click() {
                     esac
                 done
             else
-                sleep 0.45
+                sleep 0.18
                 refresh_local_ui
                 found=${'$'}(bridge_call POST "/find_node?check_chat=0" "${'$'}target" 2>/dev/null)
             fi
@@ -637,7 +637,7 @@ flow_find_and_click() {
             nid=${'$'}(printf '%s' "${'$'}found" | awk '{print ${'$'}2}')
             click_node_quiet "${'$'}nid" || return 1
             echo "  -> 已点击「${'$'}target」(node #${'$'}nid)"
-            sleep 0.50
+            sleep 0.20
             return 0
             ;;
         *)
@@ -662,11 +662,11 @@ flow_send_text_auto() {
             set_res=${'$'}(bridge_call POST "/node_set_text?id=${'$'}eid" "${'$'}txt" 2>/dev/null)
             if [ "${'$'}set_res" != "SET_TEXT_OK" ]; then
                 click_node_quiet "${'$'}eid" || return 1
-                sleep 0.25
+                sleep 0.10
                 cmd_text "${'$'}txt" >/dev/null
             fi
             if [ "${'$'}do_send" = "1" ]; then
-                sleep 0.35
+                sleep 0.14
                 local sres
                 sres=${'$'}(bridge_call GET "/click_send" "" 2>/dev/null)
                 case "${'$'}sres" in
@@ -686,10 +686,10 @@ flow_send_text_auto() {
                         echo "  -> 已填入并回车发送「${'$'}txt」"
                         ;;
                 esac
-                sleep 0.50
+                sleep 0.20
             else
                 echo "  -> 已填入输入框「${'$'}txt」"
-                sleep 0.30
+                sleep 0.14
             fi
             return 0
             ;;
@@ -742,14 +742,14 @@ cmd_flow() {
         case "${'$'}op" in
             open)
                 cmd_app "${'$'}arg" || { failed=1; break; }
-                sleep 1.2
+                sleep 0.18
                 ;;
             click)
                 case "${'$'}arg" in
                     \#*)
                         local cid="${'$'}{arg#\#}"
                         click_node_quiet "${'$'}cid" || { failed=1; break; }
-                        sleep 0.45
+                        sleep 0.18
                         ;;
                     *)
                         flow_find_and_click "normal" "${'$'}arg" || { failed=1; break; }
@@ -775,14 +775,14 @@ cmd_flow() {
                 if [ -n "${'$'}tx" ] && [ -n "${'$'}ty" ]; then
                     input tap "${'$'}tx" "${'$'}ty"
                     bridge_call GET "/fx/tap?x=${'$'}tx&y=${'$'}ty" "" >/dev/null 2>&1 &
-                    sleep 0.35
+                    sleep 0.14
                 else
                     failed=1; break
                 fi
                 ;;
             paste)
                 cmd_text "${'$'}arg" >/dev/null
-                sleep 0.25
+                sleep 0.10
                 ;;
             key)
                 case "${'$'}arg" in
@@ -791,7 +791,7 @@ cmd_flow() {
                     HOME|home) input keyevent 3 ;;
                     *) input keyevent "${'$'}arg" ;;
                 esac
-                sleep 0.45
+                sleep 0.18
                 ;;
             wait)
                 sleep "${'$'}arg"
@@ -869,7 +869,7 @@ cmd_goto() {
             return 1
             ;;
     esac
-    sleep 0.7
+    sleep 0.10
     quick_ui_summary
 }
 

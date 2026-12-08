@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -37,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -50,8 +52,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -62,8 +66,10 @@ import androidx.core.view.WindowCompat
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiSingleChoiceItem
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.InputDialog
+import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
@@ -95,6 +101,8 @@ private enum class SettingsPage(val title: String) {
     Personas("角色与提示词预设"),
     Permissions("权限与安全"),
     Runtime("运行环境与备份"),
+    Plugins("插件管理"),
+    Agents("子代理"),
 }
 
 @Composable
@@ -111,18 +119,23 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
         val cs = CouiTheme.colorScheme
         val ctx = LocalContext.current
         var page by remember { mutableStateOf(SettingsPage.Home) }
+        var showChangelog by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { s.refreshServerSessionCount() }
         var newAccount by remember { mutableStateOf(false) }
+        var deleteAccountTarget by remember { mutableStateOf<SavedAccount?>(null) }
+        var showLoginDialog by remember { mutableStateOf(false) }
         var newMcp by remember { mutableStateOf(false) }
         var newWorkspace by remember { mutableStateOf(false) }
         var editProxy by remember { mutableStateOf(false) }
+        var pickModelDialog by remember { mutableStateOf(false) }
         var editOrchestrator by remember { mutableStateOf(false) }
         var newMemory by remember { mutableStateOf(false) }
         var newPersona by remember { mutableStateOf(false) }
         var newCron by remember { mutableStateOf(false) }
         var logPreview by remember { mutableStateOf<String?>(null) }
 
-        BackHandler(enabled = page != SettingsPage.Home) {
-            page = SettingsPage.Home
+        BackHandler(enabled = true) {
+            if (page != SettingsPage.Home) page = SettingsPage.Home else onClose()
         }
 
         LaunchedEffect(Unit) {
@@ -170,16 +183,29 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                     title = { Text(text = page.title, kind = CouiTextKind.TopBar) },
                     navigationIcon = {
                         if (Build.VERSION.SDK_INT >= 34) {
-                            TopAppBarButton(text = true, onClick = navigateBack) {
-                                Text(text = "返回", kind = CouiTextKind.GroupFooter, color = cs.onSurface)
+                            TopAppBarButton(onClick = navigateBack) {
+                                Icon(
+                                    imageVector = CouiIcons.Outlined.Back,
+                                    contentDescription = "返回",
+                                    tint = cs.onSurface,
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
                         } else {
-                            Text(
-                                text = "返回",
-                                kind = CouiTextKind.ItemValue,
-                                color = cs.accent,
-                                modifier = Modifier.clickable { navigateBack() },
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .clickable { navigateBack() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = CouiIcons.Outlined.Back,
+                                    contentDescription = "返回",
+                                    tint = cs.onSurface,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     },
                 )
@@ -202,22 +228,27 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                 when (currentPage) {
                     SettingsPage.Home -> SettingsLazyList(pad) {
                         item {
+                            AccountStatusAndPingCard(s)
+                        }
+                        item {
                             Group(
                                 title = "对话与记忆",
                                 footer = "角色与长期记忆仅在新会话首轮生效",
                             ) {
                                 SettingItem(
                                     title = "当前模型",
-                                    value = s.model,
-                                    valueColor = cs.onSurfaceVariant,
+                                    value = s.model.removePrefix("gemini-4-").removePrefix("gemini-"),
+                                    valueColor = cs.accent,
+                                    icon = CouiIcons.Outlined.WandSpark,
                                     showArrow = true,
-                                    onClick = { page = SettingsPage.Runtime },
+                                    onClick = { pickModelDialog = true },
                                 )
                                 Divider()
                                 SettingItem(
                                     title = "角色预设",
                                     value = s.currentPersona().name,
                                     valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.ListFilter,
                                     showArrow = true,
                                     onClick = { page = SettingsPage.Personas },
                                 )
@@ -226,11 +257,14 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "长期记忆库",
                                     value = "${s.memories.size} 条",
                                     valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.LayoutSpliced,
                                     showArrow = true,
                                     onClick = { page = SettingsPage.Memory },
                                 )
                                 Divider()
                                 Item(
+                                    icon = { SettingIconBadge(CouiIcons.Filled.ShieldCheck, tint = cs.accent) },
+                                    iconSize = 24.dp,
                                     title = { Text(text = "自动批准工具", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                                     summary = {
                                         Text(
@@ -256,6 +290,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "Skills",
                                     value = if (s.skillList.isEmpty()) "未配置" else "${s.skillList.size} 项",
                                     valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.WandSpark,
                                     showArrow = s.skillList.isNotEmpty(),
                                     onClick = {
                                         s.refreshExtras()
@@ -267,6 +302,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "MCP 服务",
                                     value = if (s.mcpServers.isEmpty()) "未配置" else "${s.mcpServers.size} 项",
                                     valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.CloudLink,
                                     showArrow = s.mcpServers.isNotEmpty(),
                                     onClick = {
                                         if (s.mcpServers.isEmpty()) {
@@ -282,6 +318,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "定时任务",
                                     value = if (s.cronTasks.isEmpty()) "未配置" else "${s.cronTasks.size} 项",
                                     valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.Info,
                                     showArrow = s.cronTasks.isNotEmpty(),
                                     onClick = {
                                         if (s.cronTasks.isEmpty()) {
@@ -291,12 +328,32 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         }
                                     },
                                 )
+                                Divider()
+                                SettingItem(
+                                    title = "插件管理",
+                                    value = "管理",
+                                    valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.More,
+                                    showArrow = true,
+                                    onClick = { page = SettingsPage.Plugins },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "子代理",
+                                    value = s.selectedAgent.ifBlank { "默认" },
+                                    valueColor = if (s.selectedAgent.isNotBlank()) cs.accent else cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.WandSpark,
+                                    showArrow = true,
+                                    onClick = { page = SettingsPage.Agents },
+                                )
                             }
                         }
 
                         item {
                             Group(title = "控机与虚拟屏") {
                                 Item(
+                                    icon = { SettingIconBadge(CouiIcons.Outlined.Photo) },
+                                    iconSize = 24.dp,
                                     title = { Text(text = "后台虚拟屏控机", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                                     summary = {
                                         Text(
@@ -317,6 +374,8 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 )
                                 Divider()
                                 Item(
+                                    icon = { SettingIconBadge(CouiIcons.Outlined.LayoutSpliced) },
+                                    iconSize = 24.dp,
                                     title = { Text(text = "宽屏自动分屏", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                                     summary = { Text(text = "折叠屏内屏打开应用时自动分屏到右侧", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
                                     trailing = {
@@ -329,6 +388,8 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 )
                                 Divider()
                                 Item(
+                                    icon = { SettingIconBadge(CouiIcons.Outlined.Pen) },
+                                    iconSize = 24.dp,
                                     title = { Text(text = "操作录制（flow 脚本）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                                     summary = {
                                         Text(
@@ -359,6 +420,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "控机 Bridge",
                                     value = if (s.bridgePort > 0) "127.0.0.1:${s.bridgePort}" else "启动中…",
                                     valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.Send,
                                     onClick = { s.refreshRuntime() },
                                 )
                             }
@@ -370,6 +432,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "外观与主题",
                                     value = themeLabel,
                                     valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.DarkLight,
                                     showArrow = true,
                                     onClick = { page = SettingsPage.Appearance },
                                 )
@@ -378,6 +441,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "工作区与账号",
                                     value = s.work.label,
                                     valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.ListFilter,
                                     showArrow = true,
                                     onClick = { page = SettingsPage.Workspace },
                                 )
@@ -386,6 +450,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "网络代理",
                                     value = if (s.proxyUrl.isBlank()) "未配置" else "已配置",
                                     valueColor = if (s.proxyUrl.isBlank()) cs.onSurfaceVariant else cs.accent,
+                                    icon = CouiIcons.Outlined.CloudLink,
                                     showArrow = true,
                                     onClick = { editProxy = true },
                                 )
@@ -398,6 +463,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "权限健康与安全策略",
                                     value = "$healthOkCount/5 就绪",
                                     valueColor = if (healthOkCount == 5) cs.onSurfaceVariant else cs.accent,
+                                    icon = CouiIcons.Filled.ShieldCheck,
                                     showArrow = true,
                                     onClick = { page = SettingsPage.Permissions },
                                 )
@@ -417,6 +483,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "运行环境与备份更新",
                                     value = envSummary,
                                     valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.Setting,
                                     showArrow = true,
                                     onClick = { page = SettingsPage.Runtime },
                                 )
@@ -425,6 +492,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "诊断与崩溃日志",
                                     value = "查看",
                                     valueColor = cs.accent,
+                                    icon = CouiIcons.Outlined.Search,
                                     showArrow = true,
                                     onClick = openLogs,
                                 )
@@ -528,6 +596,9 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 }
                             }
                         }
+                        item {
+                            FontSizeAndOledCard()
+                        }
                     }
 
                     SettingsPage.Workspace -> SettingsLazyList(pad) {
@@ -564,17 +635,67 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             Group(title = "OAuth 账号管理") {
                                 SettingItem(
                                     title = "OAuth 登录状态",
-                                    value = if (s.authReady) "已登录（重新授权）" else "未登录（点此登录）",
+                                    value = when {
+                                        s.oauthInProgress -> "登录中…"
+                                        s.authReady -> "已登录（重新授权）"
+                                        else -> "未登录（点此登录）"
+                                    },
                                     valueColor = if (s.authReady) cs.onSurfaceVariant else cs.accent,
-                                    onClick = { s.startOAuthLogin() },
+                                    onClick = {
+                                        showLoginDialog = true
+                                        if (!s.oauthInProgress) s.startOAuthLogin()
+                                    },
                                 )
-                                s.accounts.forEach { name ->
+                                Divider()
+                                SettingItem(
+                                    title = "从 FoldAgy 迁移凭据",
+                                    value = "迁移（一次性）",
+                                    valueColor = cs.accent,
+                                    onClick = { s.importFoldAgyAuth() },
+                                )
+                                s.savedAccounts.forEach { acc ->
+                                    val isCurrent = acc.id == s.activeAccountId
+                                    val titleText = acc.displayName.ifBlank { acc.email.ifBlank { acc.id } }
+                                    val emailText = acc.email.ifBlank { acc.id }
                                     Divider()
-                                    SettingItem(
-                                        title = "账号 · $name",
-                                        value = if (name == s.account) "当前" else "切换",
-                                        valueColor = if (name == s.account) cs.accent else cs.onSurfaceVariant,
-                                        onClick = { s.switchAccount(name) },
+                                    Item(
+                                        title = {
+                                            Text(
+                                                text = titleText,
+                                                kind = CouiTextKind.ItemTitle,
+                                                color = cs.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        summary = {
+                                            Text(
+                                                text = emailText,
+                                                kind = CouiTextKind.ItemSummary,
+                                                color = cs.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        trailing = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (isCurrent) "当前" else "切换",
+                                                    kind = CouiTextKind.ItemValue,
+                                                    color = if (isCurrent) cs.accent else cs.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    text = "删除",
+                                                    kind = CouiTextKind.ItemValue,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.clickable { deleteAccountTarget = acc },
+                                                )
+                                            }
+                                        },
+                                        onClick = { if (!isCurrent) s.switchAccount(acc.id) },
                                     )
                                 }
                                 Divider()
@@ -590,7 +711,10 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
 
                     SettingsPage.Skills -> SettingsLazyList(pad) {
                         item {
-                            Group(title = "内置 Skills（${s.skillList.size}）") {
+                            Group(
+                                title = "内置 Skills（${s.skillList.size}）",
+                                footer = "切换后会自动重连",
+                            ) {
                                 if (s.skillList.isEmpty()) {
                                     SettingItem(
                                         title = "暂无已加载 Skills",
@@ -600,11 +724,11 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     )
                                 } else {
                                     s.skillList.forEachIndexed { idx, (name, enabled) ->
-                                        if (idx > 0) Divider()
+                                        if (idx > 0) Divider(color = cs.outlineVariant.copy(alpha = 0.5f))
                                         SettingItem(
-                                            title = "Skill · $name",
+                                            title = name,
                                             value = if (enabled) "已启用" else "已禁用",
-                                            valueColor = if (enabled) cs.accent else cs.onSurfaceVariant,
+                                            valueColor = if (enabled) cs.onSurfaceVariant else MaterialTheme.colorScheme.error,
                                             onClick = { s.toggleSkill(name) },
                                         )
                                     }
@@ -680,6 +804,9 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     )
                                 }
                             }
+                        }
+                        item {
+                            CronHistoryCard()
                         }
                     }
 
@@ -895,9 +1022,15 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 )
                             }
                         }
+                        item {
+                            SecurityAuditCard()
+                        }
                     }
 
                     SettingsPage.Runtime -> SettingsLazyList(pad) {
+                        item {
+                            RuntimeModeAndAdvancedCard(s)
+                        }
                         item {
                             Group(title = "运行环境") {
                                 SettingItem(
@@ -917,8 +1050,6 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     value = s.acpState,
                                     valueColor = if (s.acpState == "已连接") cs.accent else cs.onSurfaceVariant,
                                 )
-                                Divider()
-                                SettingItem("当前模型", s.model, cs.onSurfaceVariant)
                                 Divider()
                                 SettingItem("agy 版本", cleanVer, cs.onSurfaceVariant)
                                 Divider()
@@ -960,7 +1091,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 Divider()
                                 SettingItem(
                                     title = "清理服务端会话",
-                                    value = "清理",
+                                    value = s.serverSessionCount?.let { "服务端 $it 条 · 清理" } ?: "清理",
                                     valueColor = cs.onSurfaceVariant,
                                     onClick = { s.cleanServerSessions() },
                                 )
@@ -982,7 +1113,11 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Button(
-                                            text = if (s.initializing) "处理中…" else "下载/重装运行时",
+                                            text = when {
+                                                s.downloadProgress != null -> "下载 ${(s.downloadProgress!! * 100).toInt()}%"
+                                                s.initializing -> "处理中…"
+                                                else -> "下载/重装运行时"
+                                            },
                                             onClick = { s.downloadRuntime() },
                                             enabled = !s.initializing,
                                             style = CouiButtonStyle.Primary,
@@ -995,6 +1130,13 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         )
                                     }
                                     Spacer(Modifier.height(10.dp))
+                                    Button(
+                                        text = "查看 CLI 更新日志",
+                                        onClick = { showChangelog = true },
+                                        style = CouiButtonStyle.Secondary,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Spacer(Modifier.height(10.dp))
                                     Row {
                                         Button(text = "导出会话", onClick = { s.exportSessions() })
                                         Spacer(Modifier.width(10.dp))
@@ -1006,7 +1148,53 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             }
                         }
                     }
+                    SettingsPage.Plugins -> SettingsLazyList(pad) {
+                        item { PluginManagerPanel(s) }
+                    }
+
+                    SettingsPage.Agents -> SettingsLazyList(pad) {
+                        item { AgentsListPanel(s) }
+                    }
                 }
+            }
+
+            if (showChangelog) {
+                ChangelogDialog(s = s, onDismiss = { showChangelog = false })
+            }
+
+            if (pickModelDialog) {
+                val choices = remember(s.models.toList(), s.model) {
+                    (if (s.models.isNotEmpty()) s.models.toList() else listOf(s.model))
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .map { CouiSingleChoiceItem(it, it.removePrefix("gemini-4-").removePrefix("gemini-")) }
+                }
+                if (choices.isNotEmpty()) {
+                    SingleChoiceDialog(
+                        visible = true,
+                        title = "选择模型",
+                        items = choices,
+                        selectedValue = s.model,
+                        onItemSelected = { id ->
+                            s.pickModel(id)
+                            pickModelDialog = false
+                        },
+                        onDismissRequest = { pickModelDialog = false },
+                    )
+                }
+            }
+
+            if (s.showMigrateWarning) {
+                Dialog(
+                    onDismissRequest = { s.dismissMigrateWarning() },
+                    title = "一次性迁移提醒",
+                    message = "仅用于一次性迁移，之后不要与 FoldAgy 共用同一 token（refresh token 旋转会导致互踢或写坏 JSON）；确定后请让 FoldAgy 重新登录。",
+                    confirmAction = CouiDialogAction(
+                        text = "我知道了",
+                        style = CouiButtonStyle.Primary,
+                        onClick = { s.dismissMigrateWarning() },
+                    ),
+                )
             }
 
             if (editProxy) {
@@ -1182,6 +1370,116 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                     onConfirm = { label, host -> s.addWorkspace(label, host); newWorkspace = false },
                 )
             }
+
+            if (showLoginDialog) {
+                var codeText by remember { mutableStateOf("") }
+                val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+                Dialog(
+                    onDismissRequest = { showLoginDialog = false },
+                    title = "Antigravity 登录",
+                    dismissAction = CouiDialogAction("关闭", onClick = { showLoginDialog = false }),
+                    confirmAction = CouiDialogAction(
+                        text = "提交授权码",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            val code = codeText.trim()
+                            if (code.isNotEmpty()) {
+                                s.submitOAuthCode(code)
+                                showLoginDialog = false
+                            }
+                        },
+                    ),
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            text = if (s.oauthUrl.isNotEmpty()) "打开登录页" else "正在获取登录链接…",
+                            style = CouiButtonStyle.Primary,
+                            enabled = s.oauthUrl.isNotEmpty(),
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(s.oauthUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(cs.card)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                if (codeText.isEmpty()) {
+                                    Text(
+                                        text = "粘贴 Google 授权码",
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = codeText,
+                                    onValueChange = { codeText = it },
+                                    singleLine = true,
+                                    textStyle = androidx.compose.ui.text.TextStyle(color = cs.onSurface),
+                                    cursorBrush = SolidColor(cs.accent),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            Button(
+                                text = "粘贴",
+                                onClick = {
+                                    val pasted = runCatching { clip.getText()?.text.orEmpty() }.getOrDefault("")
+                                    if (pasted.isNotBlank()) codeText = pasted.trim()
+                                },
+                            )
+                        }
+                        if (s.initLog.isNotBlank()) {
+                            Text(
+                                text = s.initLog,
+                                kind = CouiTextKind.GroupFooter,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            deleteAccountTarget?.let { acc ->
+                val label = acc.email.ifBlank { acc.displayName.ifBlank { acc.id } }
+                Dialog(
+                    onDismissRequest = { deleteAccountTarget = null },
+                    title = "删除已保存账号",
+                    dismissAction = CouiDialogAction("取消", onClick = { deleteAccountTarget = null }),
+                    confirmAction = CouiDialogAction(
+                        text = "删除",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            s.removeAccount(acc.id)
+                            deleteAccountTarget = null
+                        },
+                    ),
+                ) {
+                    Text(
+                        text = "确定删除账号 $label 吗？若删除的是当前激活账号，登录状态将变为未登录。",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -1281,16 +1579,33 @@ private fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
 }
 
 @Composable
+private fun SettingIconBadge(
+    icon: ImageVector,
+    tint: Color = CouiTheme.colorScheme.onSurfaceVariant,
+) {
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier.size(24.dp),
+    )
+}
+
+@Composable
 private fun SettingItem(
     title: String,
     value: String,
     valueColor: Color,
     summary: String? = null,
+    icon: ImageVector? = null,
+    iconTint: Color = CouiTheme.colorScheme.onSurfaceVariant,
     showArrow: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val cs = CouiTheme.colorScheme
     Item(
+        icon = icon?.let { vec -> { SettingIconBadge(vec, tint = iconTint) } },
+        iconSize = 24.dp,
         title = {
             Text(
                 text = title,

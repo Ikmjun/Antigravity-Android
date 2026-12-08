@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.itos.coui.button.Button
+import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -93,16 +97,29 @@ fun BrowserScreen(onBack: () -> Unit) {
                 title = { Text(text = "浏览器", kind = CouiTextKind.TopBar) },
                 navigationIcon = {
                     if (Build.VERSION.SDK_INT >= 34) {
-                        TopAppBarButton(text = true, onClick = handleBack) {
-                            Text(text = "返回", kind = CouiTextKind.GroupFooter, color = cs.onSurface)
+                        TopAppBarButton(onClick = handleBack) {
+                            Icon(
+                                imageVector = CouiIcons.Outlined.Back,
+                                contentDescription = "返回",
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     } else {
-                        Text(
-                            text = "返回",
-                            kind = CouiTextKind.ItemValue,
-                            color = cs.accent,
-                            modifier = Modifier.clickable { handleBack() },
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable { handleBack() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = CouiIcons.Outlined.Back,
+                                contentDescription = "返回",
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 },
             )

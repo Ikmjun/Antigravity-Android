@@ -32,12 +32,16 @@ object SecurityGuard {
     fun isBlockedTarget(raw: String?): Boolean {
         if (raw.isNullOrBlank()) return false
         val low = raw.lowercase(Locale.ROOT)
-        return targetKeywords.any { low.contains(it) }
+        val hit = targetKeywords.any { low.contains(it) }
+        if (hit) SecurityAuditStore.record("目标拦截", raw)
+        return hit
     }
 
     fun isBlockedScreenText(raw: String?): Boolean {
         if (raw.isNullOrBlank() || raw.length > 48) return false
         val low = raw.lowercase(Locale.ROOT)
-        return screenTextKeywords.any { low.contains(it) }
+        val hit = screenTextKeywords.any { low.contains(it) }
+        if (hit) SecurityAuditStore.record("界面文本拦截", raw)
+        return hit
     }
 }

@@ -22,8 +22,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,14 +35,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
-import com.itos.coui.dialog.CouiDialogAction
-import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Group
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.search.SearchBar
 import com.itos.coui.search.rememberCouiSearchBarState
@@ -50,6 +54,7 @@ import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
+import java.util.Calendar
 
 /**
  * 左侧抽屉：搜索 + 会话历史（操作菜单：置顶/归档/改名/分支/删除）+ 新建 + 设置。
@@ -68,13 +73,17 @@ fun DrawerContent(
     onClose: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    val errorColor = MaterialTheme.colorScheme.error
+    val ctx = LocalContext.current
+    val savedAccounts = remember(s.accounts, s.activeAccountId) { AccountVault.load(ctx) }
+    val activeAccount = remember(savedAccounts, s.activeAccountId) {
+        savedAccounts.firstOrNull { it.id == s.activeAccountId } ?: savedAccounts.firstOrNull()
+    }
     var query by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
     val searchBarState = rememberCouiSearchBarState(searchExpanded)
     val searchBackdrop = rememberCouiBackdrop()
     var showArchived by remember { mutableStateOf(false) }
-    var menuSession by remember { mutableStateOf<Session?>(null) }
+    var menuSessionId by remember { mutableStateOf<String?>(null) }
     val shown = s.sessions
         .filter { showArchived || !it.archived }
         .filter {
@@ -82,18 +91,19 @@ fun DrawerContent(
                 it.title.contains(query, true) ||
                 it.turns.any { t -> t.text.contains(query, true) }
         }
-        .sortedByDescending { it.pinned }
+    val grouped = remember(shown) { groupSessionsByTime(shown) }
 
+    ProvideCouiMenuBackdrop(searchBackdrop) {
     Box(
         Modifier
             .fillMaxSize()
-            .clip(CouiShape(24.dp, 3f)),
+            .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)),
     ) {
         Box(
             Modifier
                 .matchParentSize()
                 .couiBackdrop(searchBackdrop)
-                .background(cs.background),
+                .background(cs.surface),
         )
         Column(
             Modifier
@@ -107,7 +117,8 @@ fun DrawerContent(
                 onClick = onNew,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .heightIn(min = 44.dp),
             )
 
             SearchBar(
@@ -152,57 +163,111 @@ fun DrawerContent(
             } else {
                 val overscroll = rememberCouiOverscrollEffect()
                 LazyColumn(Modifier.weight(1f), overscrollEffect = overscroll) {
-                    items(shown, key = { it.id }) { item ->
-                        val active = item.id == s.currentId
-                        val busy = s.runningSessions.contains(item.id)
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 3.dp)
-                                .clip(CouiShape(14.dp, 3f))
-                                .background(if (active) cs.accent.copy(alpha = 0.12f) else Color.Transparent)
-                                .combinedClickable(
-                                    onClick = { onPick(item) },
-                                    onLongClick = { menuSession = item },
-                                )
-                                .animateContentSize(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))
-                                .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val prefix = when {
-                                item.pinned -> "置顶 · "
-                                item.archived -> "归档 · "
-                                else -> ""
+                    grouped.forEach { (groupTitle, groupItems) ->
+                        item(key = "group_$groupTitle") {
+                            Group(title = groupTitle) {
+                                groupItems.forEachIndexed { idx, item ->
+                                    if (idx > 0) Divider(color = cs.outlineVariant.copy(alpha = 0.45f))
+                                    val active = item.id == s.currentId
+                                    val busy = s.runningSessions.contains(item.id)
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .background(if (active) cs.accent.copy(alpha = 0.12f) else Color.Transparent)
+                                            .combinedClickable(
+                                                onClick = { onPick(item) },
+                                                onLongClick = { menuSessionId = item.id },
+                                            )
+                                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        val prefix = buildString {
+                                            if (item.pinned) append("📌 ")
+                                            if (item.archived) append("归档 · ")
+                                        }
+                                        Text(
+                                            text = prefix + item.title.ifBlank { "（无标题）" },
+                                            kind = CouiTextKind.ItemTitle,
+                                            color = if (active) cs.accent else cs.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = if (busy) "运行中" else turnCount(item),
+                                            kind = CouiTextKind.GroupFooter,
+                                            color = if (busy) cs.accent else cs.onSurfaceVariant,
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CouiShape(10.dp, 3f))
+                                                .clickable { menuSessionId = item.id },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = CouiIcons.Outlined.More,
+                                                contentDescription = "更多操作",
+                                                tint = cs.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            if (menuSessionId == item.id) {
+                                                val menuItems = remember(item.id, item.pinned, item.archived, busy) {
+                                                    buildList {
+                                                        add(CouiMenuItem("pin", if (item.pinned) "取消置顶" else "置顶"))
+                                                        add(CouiMenuItem("archive", if (item.archived) "取消归档" else "归档"))
+                                                        if (!busy) add(CouiMenuItem("rename", "改名"))
+                                                        add(CouiMenuItem("fork", "分支"))
+                                                        add(CouiMenuItem("export_md", "导出为 Markdown (.md)", dividerBefore = true))
+                                                        add(CouiMenuItem("export_txt", "导出为纯文本 (.txt)"))
+                                                        add(CouiMenuItem("delete", "删除", dividerBefore = true))
+                                                    }
+                                                }
+                                                Menu(
+                                                    expanded = true,
+                                                    onDismissRequest = { if (menuSessionId == item.id) menuSessionId = null },
+                                                    items = menuItems,
+                                                onItemClick = { clicked ->
+                                                    menuSessionId = null
+                                                    when (clicked.value) {
+                                                        "pin" -> s.togglePinSession(item.id)
+                                                        "archive" -> s.toggleArchiveSession(item.id)
+                                                        "rename" -> onRename(item)
+                                                        "fork" -> onFork(item)
+                                                        "export_md" -> {
+                                                            val res = exportSessionToFile(ctx, item, asMarkdown = true)
+                                                            Toast.makeText(
+                                                                ctx,
+                                                                res.fold(
+                                                                    onSuccess = { "已导出到 ${it.name}" },
+                                                                    onFailure = { "导出失败: ${it.message}" },
+                                                                ),
+                                                                Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        }
+                                                        "export_txt" -> {
+                                                            val res = exportSessionToFile(ctx, item, asMarkdown = false)
+                                                            Toast.makeText(
+                                                                ctx,
+                                                                res.fold(
+                                                                    onSuccess = { "已导出到 ${it.name}" },
+                                                                    onFailure = { "导出失败: ${it.message}" },
+                                                                ),
+                                                                Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        }
+                                                        "delete" -> onDelete(item)
+                                                    }
+                                                },
+                                            )
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            Text(
-                                text = prefix + item.title.ifBlank { "（无标题）" },
-                                kind = CouiTextKind.ItemSummary,
-                                color = if (active) cs.accent else cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (busy) "运行中" else turnCount(item),
-                                kind = CouiTextKind.GroupFooter,
-                                color = if (busy) cs.accent else cs.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CouiShape(10.dp, 3f))
-                                    .clickable { menuSession = item },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = CouiIcons.Outlined.More,
-                                    contentDescription = "更多操作",
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                            Spacer(Modifier.height(8.dp))
                         }
                     }
                 }
@@ -213,96 +278,83 @@ fun DrawerContent(
                 Modifier
                     .fillMaxWidth()
                     .clickable { onSettings() }
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = CouiIcons.Outlined.Setting,
-                    contentDescription = "设置",
-                    tint = cs.onSurface,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(text = "设置", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                if (activeAccount != null) {
+                    AccountAvatar(account = activeAccount, size = 34.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = activeAccount.displayName.ifBlank { activeAccount.email.substringBefore("@").ifBlank { "已登录账号" } },
+                            kind = CouiTextKind.ItemTitle,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (activeAccount.email.isNotBlank()) {
+                            Text(
+                                text = activeAccount.email,
+                                kind = CouiTextKind.GroupFooter,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Setting,
+                        contentDescription = "设置",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Setting,
+                        contentDescription = "设置",
+                        tint = cs.onSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(text = "设置", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                }
             }
         }
     }
-
-    menuSession?.let { target ->
-        val busy = s.runningSessions.contains(target.id)
-        Dialog(
-            onDismissRequest = { menuSession = null },
-            title = target.title.ifBlank { "（无标题）" },
-            confirmAction = CouiDialogAction("取消", onClick = { menuSession = null }),
-        ) {
-            Column(Modifier.fillMaxWidth()) {
-                DrawerActionRow(
-                    text = if (target.pinned) "取消置顶" else "置顶",
-                    color = cs.onSurface,
-                    onClick = {
-                        menuSession = null
-                        s.togglePinSession(target.id)
-                    },
-                )
-                DrawerActionRow(
-                    text = if (target.archived) "取消归档" else "归档",
-                    color = cs.onSurface,
-                    onClick = {
-                        menuSession = null
-                        s.toggleArchiveSession(target.id)
-                    },
-                )
-                if (!busy) {
-                    DrawerActionRow(
-                        text = "改名",
-                        color = cs.onSurface,
-                        onClick = {
-                            menuSession = null
-                            onRename(target)
-                        },
-                    )
-                }
-                DrawerActionRow(
-                    text = "分支",
-                    color = cs.onSurface,
-                    onClick = {
-                        menuSession = null
-                        onFork(target)
-                    },
-                )
-                DrawerActionRow(
-                    text = "删除",
-                    color = errorColor,
-                    onClick = {
-                        menuSession = null
-                        onDelete(target)
-                    },
-                )
-            }
-        }
     }
 }
 
-@Composable
-private fun DrawerActionRow(
-    text: String,
-    color: Color,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(CouiShape(12.dp, 3f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = text,
-            kind = CouiTextKind.ItemTitle,
-            color = color,
-        )
+private fun groupSessionsByTime(sessions: List<Session>): List<Pair<String, List<Session>>> {
+    if (sessions.isEmpty()) return emptyList()
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val todayStart = cal.timeInMillis
+    val yesterdayStart = todayStart - 86_400_000L
+
+    val pinned = mutableListOf<Session>()
+    val today = mutableListOf<Session>()
+    val yesterday = mutableListOf<Session>()
+    val earlier = mutableListOf<Session>()
+
+    val sorted = sessions.sortedByDescending { if (it.updatedAt > 0L) it.updatedAt else it.createdAt }
+    for (item in sorted) {
+        val ts = if (item.updatedAt > 0L) item.updatedAt else item.createdAt
+        when {
+            item.pinned -> pinned += item
+            ts >= todayStart -> today += item
+            ts >= yesterdayStart -> yesterday += item
+            else -> earlier += item
+        }
+    }
+    return buildList {
+        if (pinned.isNotEmpty()) add("置顶" to pinned)
+        if (today.isNotEmpty()) add("今天" to today)
+        if (yesterday.isNotEmpty()) add("昨天" to yesterday)
+        if (earlier.isNotEmpty()) add("更早" to earlier)
     }
 }
 
