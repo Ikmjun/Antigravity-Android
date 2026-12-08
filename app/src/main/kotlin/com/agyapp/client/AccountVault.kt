@@ -42,6 +42,51 @@ object AccountVault {
         return digest.joinToString("") { "%02x".format(it) }.take(16)
     }
 
+    /** 尝试修复末尾多余的 `}`（最多截断 3 个），校验花括号配平且以 `{` 开头、`}` 结尾。 */
+    fun repairJsonTrailingBraces(raw: String): String? {
+        var candidate = raw.trim()
+        if (!candidate.startsWith("{")) return null
+        for (trimCount in 0..3) {
+            if (isBalancedJsonObject(candidate)) return candidate
+            if (candidate.endsWith("}")) {
+                candidate = candidate.dropLast(1).trimEnd()
+            } else {
+                break
+            }
+        }
+        return null
+    }
+
+    private fun isBalancedJsonObject(s: String): Boolean {
+        if (!s.startsWith("{") || !s.endsWith("}")) return false
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in s.indices) {
+            val ch = s[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth < 0) return false
+                        if (depth == 0 && i != s.lastIndex) return false
+                    }
+                }
+            }
+        }
+        return depth == 0 && !inString
+    }
+
     /**
      * 读取 ACTIVE_TOKEN 并解析为 JSONObject；文件不存在或解析失败返回 null。
      * 这是判断「是否已登录」的唯一依据。

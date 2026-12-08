@@ -168,11 +168,7 @@ internal fun AgySession.compressImageAttachment(uri: Uri, dir: File, idx: Int): 
     val origH = bounds.outHeight
     if (origW <= 0 || origH <= 0) return null
 
-    var sample = 1
-    var maxSide = maxOf(origW, origH)
-    while (maxSide / sample > 2048) {
-        sample *= 2
-    }
+    val sample = computeImageSampleSize(origW, origH, 2048)
     val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
     val bmp = context.contentResolver.openInputStream(uri)?.use { ins ->
         BitmapFactory.decodeStream(ins, null, decodeOpts)
@@ -192,4 +188,13 @@ internal fun AgySession.compressImageAttachment(uri: Uri, dir: File, idx: Int): 
     } finally {
         if (!bmp.isRecycled) bmp.recycle()
     }
+}
+
+internal fun computeImageSampleSize(origW: Int, origH: Int, maxSide: Int = 2048): Int {
+    var sample = 1
+    val longest = maxOf(origW, origH)
+    while (longest / sample > maxSide) {
+        sample *= 2
+    }
+    return sample
 }

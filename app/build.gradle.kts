@@ -13,6 +13,9 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.2.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     signingConfigs {
@@ -26,7 +29,12 @@ android {
 
     buildTypes {
         debug {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.getByName("shared")
         }
     }
@@ -39,7 +47,10 @@ android {
     buildFeatures { compose = true }
 
     packaging {
-        jniLibs { useLegacyPackaging = true }
+        jniLibs {
+            useLegacyPackaging = true
+            excludes += listOf("**/x86/**", "**/x86_64/**", "**/armeabi-v7a/**")
+        }
     }
 
     sourceSets {
@@ -66,4 +77,6 @@ dependencies {
 
     // 端侧中文 OCR 兜底（无障碍/VH 均不可用时）
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+
+    testImplementation("junit:junit:4.13.2")
 }
