@@ -1,0 +1,470 @@
+package com.agyapp.client
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.util.Base64
+import android.webkit.MimeTypeMap
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URI
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+// RuntimeManager：运行时下载、更新、版本、模型、额度与状态检测
+fun AgySession.loadVersion() {
+        val out = runCatching {
+            val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE --version")
+            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        }.getOrNull()?.trim().orEmpty()
+        if (out.isNotEmpty()) main.post { version = out.lines().first() }
+    }
+
+fun AgySession.loadModels() {
+        val out = runCatching {
+            val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE models")
+            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        }.getOrNull().orEmpty()
+        val list = out.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("Fetching") }
+            .map { it.substringBefore('\t').trim() }
+            .filter { it.contains('-') && !it.contains(' ') }
+            .toList()
+        if (list.isNotEmpty() && models.isEmpty()) main.post { models.addAll(list) }
+    }
+
+    /** 导出会话表到共享存储，方便备份/换机。 */
+fun AgySession.exportSessions() {
+        Thread {
+            val name = "agy-sessions-" + System.currentTimeMillis() / 1000 + ".json"
+            save()
+            val out = runCatching {
+                execSu(
+                    "cp " + shq(File(context.filesDir, "sessions.json").absolutePath) +
+                        " " + shq("/sdcard/Download/$name") + " && chmod 644 " + shq("/sdcard/Download/$name"),
+                ).waitFor()
+            }
+            main.post {
+                initLog = if (out.isSuccess) "已导出 /sdcard/Download/$name" else "导出失败"
+            }
+        }.start()
+    }
+
+fun AgySession.refreshQuotaAsync(onDone: () -> Unit = {}) {
+        ioPool.execute {
+            runCatching { refreshQuota() }
+            main.post { onDone() }
+        }
+    }
+
+internal fun AgySession.refreshQuota() {
+        val out = runCatching {
+            val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE usage")
+            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        }.getOrNull() ?: return
+        val g = Regex("Gemini Models\\s+Weekly Limit Remaining\\s+(\\d+)%").find(out)?.groupValues?.get(1)
+        val c = Regex("Claude and GPT models\\s+Weekly Limit Remaining\\s+(\\d+)%").find(out)?.groupValues?.get(1)
+        if (g != null) main.post {
+            quota = buildString {
+                append("G ").append(g).append('%')
+                if (c != null) append(" · C ").append(c).append('%')
+            }
+        }
+    }
+
+internal fun AgySession.openHttpConnection(urlStr: String): HttpURLConnection {
+        val rawProxy = proxyUrl.trim()
+        val conn = if (rawProxy.isNotEmpty()) {
+            val normalized = if (rawProxy.contains("://")) rawProxy else "http://$rawProxy"
+            val uri = runCatching { URI(normalized) }.getOrNull()
+            val host = uri?.host
+            val port = uri?.port ?: -1
+            if (!host.isNullOrEmpty() && port > 0) {
+                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
+                URL(urlStr).openConnection(proxy) as HttpURLConnection
+            } else {
+                URL(urlStr).openConnection() as HttpURLConnection
+            }
+        } else {
+            URL(urlStr).openConnection() as HttpURLConnection
+        }
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 30_000
+        conn.instanceFollowRedirects = true
+        return conn
+    }
+
+internal fun AgySession.detectTarCmd(): String? {
+        val candidates = listOf(
+            "/system/bin/tar",
+            "toybox tar",
+            "/data/adb/ksu/bin/busybox tar",
+            "/data/adb/magisk/busybox tar",
+            "/data/adb/apatch/bin/busybox tar",
+        )
+        for (cand in candidates) {
+            val bin = cand.substringBefore(' ')
+            val check = if (bin.startsWith("/")) {
+                "[ -x ${shq(bin)} ] && echo OK"
+            } else {
+                "command -v ${shq(bin)} >/dev/null 2>&1 && echo OK"
+            }
+            val out = runCatching {
+                val p = execSu(check)
+                p.inputStream.bufferedReader().readText().also { p.waitFor() }
+            }.getOrDefault("")
+            if (out.contains("OK")) return cand
+        }
+        return null
+    }
+
+internal fun AgySession.sha512OfPath(path: String): String {
+        val f = File(path)
+        if (f.exists() && f.canRead()) {
+            val direct = sha512Of(f)
+            if (direct.isNotEmpty()) return direct
+        }
+        return runCatching {
+            val p = execSu("sha512sum ${shq(path)} 2>/dev/null")
+            val out = p.inputStream.bufferedReader().readText().trim().also { p.waitFor() }
+            out.substringBefore(' ').trim()
+        }.getOrDefault("")
+    }
+
+    /** 拉官方 manifest，下载 android_arm64 原生包并安装到 /data/local/tmp/agy/bin。 */
+fun AgySession.downloadRuntime() {
+        if (initializing) return
+        initializing = true
+        downloadProgress = 0f
+        initLog = "读取版本清单…"
+        fun failDownload(msg: String) {
+            main.post {
+                initLog = msg
+                downloadProgress = null
+                initializing = false
+            }
+        }
+        Thread {
+            try {
+                // 1. 拉取清单
+                val manifestText = runCatching {
+                    val conn = openHttpConnection(MANIFEST)
+                    try {
+                        val code = conn.responseCode
+                        if (code !in 200..299) throw java.io.IOException("HTTP $code")
+                        conn.inputStream.bufferedReader().readText()
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrElse {
+                    failDownload("清单失败：" + (it.message ?: it.javaClass.simpleName))
+                    return@Thread
+                }
+                val obj = runCatching { JSONObject(manifestText) }.getOrElse {
+                    failDownload("清单失败：JSON 解析异常")
+                    return@Thread
+                }
+                val ver = obj.optString("version")
+                val url = obj.optString("url")
+                if (url.isEmpty()) {
+                    failDownload("清单失败：清单里没有下载地址")
+                    return@Thread
+                }
+
+                // 2. 断点续传下载
+                main.post { initLog = "下载 $ver…" }
+                val part = File(context.cacheDir, "agy-cli.tgz.part")
+                val tgz = File(context.cacheDir, "agy-cli.tgz")
+                val existing = if (part.exists() && part.length() > 0L) part.length() else 0L
+                val dlResult = runCatching {
+                    val conn = openHttpConnection(url)
+                    try {
+                        if (existing > 0L) {
+                            conn.setRequestProperty("Range", "bytes=$existing-")
+                        }
+                        val code = conn.responseCode
+                        if (code == 416) {
+                            part.delete()
+                            throw java.io.IOException("HTTP 416（续传范围无效，已清理缓存请重试）")
+                        }
+                        if (code != 200 && code != 206) {
+                            throw java.io.IOException("HTTP $code")
+                        }
+                        val append = (code == 206 && existing > 0L)
+                        val totalBytes = if (append) {
+                            val cr = conn.getHeaderField("Content-Range")
+                            val fromHeader = cr?.substringAfter('/', "")?.toLongOrNull() ?: -1L
+                            when {
+                                fromHeader > 0L -> fromHeader
+                                conn.contentLengthLong > 0L -> existing + conn.contentLengthLong
+                                else -> -1L
+                            }
+                        } else {
+                            conn.contentLengthLong
+                        }
+                        var downloaded = if (append) existing else 0L
+                        var lastReportBytes = downloaded
+                        var lastReportTime = System.currentTimeMillis()
+                        conn.inputStream.use { input ->
+                            FileOutputStream(part, append).use { output ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    output.write(buf, 0, n)
+                                    downloaded += n
+                                    val now = System.currentTimeMillis()
+                                    if (downloaded - lastReportBytes >= 256L * 1024L || now - lastReportTime >= 500L) {
+                                        lastReportBytes = downloaded
+                                        lastReportTime = now
+                                        val cur = downloaded
+                                        if (totalBytes > 0L) {
+                                            val prog = (cur.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                            val pct = (prog * 100f).toInt()
+                                            val curMb = String.format(Locale.US, "%.1f", cur / 1_048_576.0)
+                                            val totMb = String.format(Locale.US, "%.1f", totalBytes / 1_048_576.0)
+                                            main.post {
+                                                downloadProgress = prog
+                                                initLog = "下载 ${pct}% · ${curMb}/${totMb} MB"
+                                            }
+                                        } else {
+                                            val curMb = String.format(Locale.US, "%.1f", cur / 1_048_576.0)
+                                            main.post {
+                                                downloadProgress = 0f
+                                                initLog = "下载 ${curMb} MB"
+                                            }
+                                        }
+                                    }
+                                }
+                                output.flush()
+                            }
+                        }
+                        main.post { downloadProgress = 1f }
+                    } finally {
+                        conn.disconnect()
+                    }
+                    tgz.delete()
+                    if (!part.renameTo(tgz)) {
+                        part.copyTo(tgz, overwrite = true)
+                        part.delete()
+                    }
+                }
+                dlResult.onFailure {
+                    failDownload("下载失败：" + (it.message ?: it.javaClass.simpleName))
+                    return@Thread
+                }
+
+                // 3. 校验压缩包 sha512
+                val expect = obj.optString("sha512")
+                if (expect.isNotEmpty()) {
+                    main.post { initLog = "校验 sha512…" }
+                    val actual = sha512Of(tgz)
+                    if (!actual.equals(expect, ignoreCase = true)) {
+                        tgz.delete()
+                        failDownload("校验失败：包损坏或被篡改（期望 ${expect.take(12)}… 实际 ${actual.take(12)}…）")
+                        return@Thread
+                    }
+                }
+
+                // 4. 探测 tar 并解包
+                main.post { initLog = "解包安装…" }
+                val tarCmd = detectTarCmd()
+                if (tarCmd == null) {
+                    failDownload("解包失败：缺少 tar")
+                    return@Thread
+                }
+                val unpackP = execSu(
+                    "mkdir -p /data/local/tmp/agy/bin /data/local/tmp/agy/tmp && " +
+                        "rm -rf /data/local/tmp/agy/tmp/* && " +
+                        "$tarCmd -xzf ${shq(tgz.absolutePath)} -C /data/local/tmp/agy/tmp 2>&1",
+                )
+                val unpackOut = unpackP.inputStream.bufferedReader().readText()
+                val unpackCode = unpackP.waitFor()
+                if (unpackCode != 0) {
+                    failDownload("解包失败：" + unpackOut.trim().ifEmpty { "exit $unpackCode" }.take(160))
+                    return@Thread
+                }
+
+                // 5. 解包后校验产物
+                val extracted = "/data/local/tmp/agy/tmp/antigravity"
+                val sizeP = execSu("if [ -f $extracted ]; then wc -c < $extracted; else echo -1; fi")
+                val binSize = sizeP.inputStream.bufferedReader().readText().trim().toLongOrNull() ?: -1L
+                sizeP.waitFor()
+                if (binSize <= 100L * 1024L * 1024L) {
+                    failDownload("校验失败：解包产物不存在或大小异常（${binSize} 字节）")
+                    return@Thread
+                }
+                val expectBinSha = obj.optString("binarySha512")
+                if (expectBinSha.isNotEmpty()) {
+                    main.post { initLog = "校验二进制 sha512…" }
+                    val actualBinSha = sha512OfPath(extracted)
+                    if (!actualBinSha.equals(expectBinSha, ignoreCase = true)) {
+                        failDownload("校验失败：二进制 sha512 不匹配（期望 ${expectBinSha.take(12)}… 实际 ${actualBinSha.take(12)}…）")
+                        return@Thread
+                    }
+                }
+
+                // 6. 备份旧版本并安装（失败回滚）
+                val installCmd =
+                    "if [ -f $NATIVE ]; then cp -f $NATIVE ${NATIVE}.bak; fi && " +
+                        "cp -f $extracted $NATIVE && chmod 755 $NATIVE && " +
+                        "[ -x $NATIVE ] && [ \$(wc -c < $NATIVE) -gt 104857600 ]"
+                val installP = execSu(installCmd)
+                val installOut = installP.inputStream.bufferedReader().readText()
+                val installCode = installP.waitFor()
+                if (installCode != 0) {
+                    runCatching {
+                        execSu("if [ -f ${NATIVE}.bak ]; then mv -f ${NATIVE}.bak $NATIVE && chmod 755 $NATIVE; fi").waitFor()
+                    }
+                    failDownload("安装失败：" + installOut.trim().ifEmpty { "exit $installCode" }.take(160))
+                    return@Thread
+                }
+                runCatching { execSu("rm -f ${NATIVE}.bak $extracted").waitFor() }
+                main.post {
+                    downloadProgress = null
+                    initializing = false
+                    refreshRuntime()
+                    initLog = "已安装 $ver"
+                    loadVersion()
+                }
+            } catch (t: Throwable) {
+                failDownload("安装失败：" + (t.message ?: t.javaClass.simpleName))
+            }
+        }.start()
+    }
+
+    /** 让二进制自己更新（agy update），成功后刷新版本号。 */
+fun AgySession.updateRuntime() {
+        if (initializing) return
+        initializing = true
+        initLog = "更新中…"
+        Thread {
+            val out = runCatching {
+                val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE update")
+                p.inputStream.bufferedReader().readText().also { p.waitFor() }
+            }.getOrElse { "失败：" + it.message }
+            main.post {
+                initLog = out.trim().ifEmpty { "已是最新" }.take(400)
+                initializing = false
+                loadVersion()
+            }
+        }.start()
+    }
+
+internal fun AgySession.sha512Of(f: File): String = runCatching {
+        val md = java.security.MessageDigest.getInstance("SHA-512")
+        f.inputStream().use { ins ->
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrDefault("")
+
+fun AgySession.initRuntime() = downloadRuntime()
+
+fun AgySession.refreshRuntime() {
+        repairTokenIfNeeded()
+        runtimeReady = File(NATIVE).exists()
+        suReady = File("/system/bin/su").exists()
+        a11yReady = AgyAccessibilityService.isReady()
+        bridgePort = PhoneBridgeServer.activePort
+        val activeObj = AccountVault.readActiveToken()
+        authReady = activeObj != null
+        activeAccountId = if (activeObj != null) AccountVault.activeAccountId() else null
+        recordingFlow = AgyAccessibilityService.recording
+    }
+
+
+internal fun AgySession.execSu(cmd: String): Process {
+    var last: java.io.IOException? = null
+    for (path in SU_CANDIDATES) {
+        try {
+            return ProcessBuilder(path, "-c", cmd).redirectErrorStream(true).start()
+        } catch (e: java.io.IOException) {
+            last = e
+        }
+    }
+    throw last ?: java.io.IOException("找不到可执行的 su")
+}
+
+fun AgySession.ensureWorkspaceDocs(host: String) {
+    runCatching {
+        val doc = File(context.cacheDir, "AGENTS.md")
+        if (!doc.exists()) doc.writeText(AGENTS_MD)
+        execSu("test -f " + shq(host + "/AGENTS.md") + " || cp " + shq(doc.absolutePath) + " " + shq(host + "/AGENTS.md"))
+            .waitFor()
+    }
+}
+
+/** 官方 android_arm64 构建（bionic，可直接在 Android 跑，不需要 chroot）。 */
+internal const val NATIVE = "/data/local/tmp/agy/bin/antigravity"
+internal const val HOME_DIR = "/data/local/tmp/agy/home"
+internal const val MANIFEST =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/android_arm64.json"
+internal val SU_CANDIDATES = listOf("/system/bin/su", "/debug_ramdisk/su", "/system/xbin/su", "su")
+internal fun shq(s: String) = "'" + s.replace("'", "'\\''") + "'"
+
+/** 通过 ACP 追加的系统提示：安全红线 + 手机操作规范。 */
+internal val SYSTEM_APPEND = """
+你运行在一台 Android 手机上，可以执行 shell 命令。
+- 操作手机界面：先 `uiautomator dump /sdcard/ui.xml` 看结构，再 `input tap X Y` / `input swipe` / `input text`。
+- 看屏幕：`screencap -p /sdcard/s.png` 再用 view_file 查看图片。
+- 启动应用：`am start -n 包名/Activity`；枚举：`pm list packages`。
+- 删改文件前先说明影响；只做被要求的事。
+- 每次回复的最后一行附带 3 条用户最可能接着说的简短追问或继续任务指令（每条 ≤ 14 字），格式固定为：<!-- NEXT: 建议1 | 建议2 | 建议3 -->
+""".trimIndent()
+
+internal val AGENTS_MD = """
+# 工作区约定
+
+- 先读 README / docs 再动手；改动前说明计划，改完说明改了哪些文件。
+- 只做被要求的事，不要顺手重构无关代码。
+- 命令在手机上直接执行（Android shell / toybox），没有 bash 就用 sh。
+
+## 操作这台手机（优先使用内置 `phone-ctl` 控机工具）
+
+- 打开应用（按桌面中文名或包名，宽屏自动分屏到右半屏）：`phone-ctl open <应用名或包名>`
+- 查看当前画面与带编号控件：`phone-ctl screen`（常规文字页直接按 `UI_NODES` 编号操作，无需看图）
+- 多步本地连招：`phone-ctl flow "open:应用名 -> click:按钮 -> send:消息内容"`
+- 按文字查找并点击：`phone-ctl find-click [--back|--scroll] <文字>`
+- 单步操作：`phone-ctl click <编号>` / `phone-ctl type <编号> <中文>` / `phone-ctl send <编号> <中文>` / `phone-ctl send-any <中文>` / `phone-ctl tap <x> <y>` / `phone-ctl swipe <x1> <y1> <x2> <y2>` / `phone-ctl key <BACK|HOME|ENTER>`
+- 系统直达：`phone-ctl goto url <网址>` / `phone-ctl goto alarm <时> <分> [标签]` / `phone-ctl goto settings <wifi|bt|display|sound|battery|apps|accessibility>`
+- 纯图标/图片看不清时：`phone-ctl look "<要找的目标>"`（或用 read_file 查看 `PATH=...` 标号截图）
+- 敏感操作确认：`phone-ctl ask "<说明>"`（收到 `APPROVED` 再执行）
+
+""".trimIndent()
+
+fun AgySession.exportArtifact(path: String) {
+    Thread {
+        val f = File(path)
+        val dst = "/sdcard/Download/${f.name}"
+        val ok = runCatching {
+            execSu("cp ${shq(path)} ${shq(dst)} && chmod 644 ${shq(dst)}").waitFor() == 0
+        }.getOrDefault(false)
+        main.post {
+            initLog = if (ok) "已导出 $dst" else "导出失败：$path"
+        }
+    }.start()
+}

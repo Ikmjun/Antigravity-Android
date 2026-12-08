@@ -1,0 +1,195 @@
+package com.agyapp.client
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Date
+
+internal fun AgySession.start(session: Session, prompt: String, images: List<Uri>) {
+    val isFirstTurn = session.turns.isEmpty() && (session.id != currentId || turns.isEmpty())
+    if (session.turns.isEmpty()) {
+        maybeUpdateAutoTitle(session, prompt)
+    }
+    val personaPrompt = if (isFirstTurn) currentPersona().prompt.trim() else ""
+    val acpPrompt = if (isFirstTurn && prompt.isNotBlank() && (personaPrompt.isNotEmpty() || memories.isNotEmpty())) {
+        buildString {
+            if (personaPrompt.isNotEmpty()) {
+                append("[角色设定] ")
+                append(personaPrompt)
+                append("\n\n")
+            }
+            if (memories.isNotEmpty()) {
+                val summary = memories.take(5).joinToString("\n") { "- ${it.content}" }
+                append("[长期记忆]\n")
+                append(summary)
+                append("\n\n")
+            }
+            append(prompt)
+        }
+    } else {
+        prompt
+    }
+    val attachDir = File(context.cacheDir, "attachments").apply { mkdirs() }
+    val copiedImages = mutableListOf<Pair<String, String>>()
+    val copiedFiles = mutableListOf<TurnFileAttachment>()
+    val filePromptBlocks = mutableListOf<String>()
+
+    images.forEachIndexed { idxImg, uri ->
+        runCatching {
+            val mime = resolveAttachmentMime(uri)
+            val name = resolveAttachmentName(uri, mime, idxImg)
+            if (mime.startsWith("image/", ignoreCase = true)) {
+                val compressed = compressImageAttachment(uri, attachDir, idxImg)
+                if (compressed != null) {
+                    copiedImages.add(compressed to "image/jpeg")
+                }
+            } else {
+                val safeExt = name.substringAfterLast('.', "").takeIf { it.isNotBlank() && it.length <= 10 }
+                    ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).orEmpty()
+                val base = name.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_").take(40).ifBlank { "file" }
+                val outName = if (safeExt.isNotBlank()) "${base}_${System.currentTimeMillis()}_$idxImg.$safeExt" else "${base}_${System.currentTimeMillis()}_$idxImg"
+                val outFile = File(attachDir, outName)
+                context.contentResolver.openInputStream(uri)?.use { ins ->
+                    outFile.outputStream().use { outs -> ins.copyTo(outs) }
+                }
+                if (outFile.exists()) {
+                    val size = outFile.length()
+                    copiedFiles.add(TurnFileAttachment(name = name, sizeBytes = size, mime = mime, path = outFile.absolutePath))
+                    val isText = isTextAttachment(mime, safeExt)
+                    if (isText) {
+                        val maxBytes = 20 * 1024
+                        val rawBytes = outFile.inputStream().use { ins ->
+                            val buf = ByteArray(maxBytes)
+                            val read = ins.read(buf)
+                            if (read > 0) buf.copyOf(read) else ByteArray(0)
+                        }
+                        val textContent = rawBytes.toString(Charsets.UTF_8)
+                        val truncHint = if (size > maxBytes) "\n...（已截断，仅展示前 20 KB，完整文件位于 ${outFile.absolutePath}）" else ""
+                        filePromptBlocks.add("[附件] $name\n```\n$textContent$truncHint\n```")
+                    } else {
+                        filePromptBlocks.add("[附件] $name（路径：${outFile.absolutePath}），需要时用 read_file 读取")
+                    }
+                }
+            }
+        }
+    }
+    val finalAcpPrompt = if (filePromptBlocks.isEmpty()) {
+        acpPrompt
+    } else {
+        buildString {
+            if (acpPrompt.isNotBlank()) {
+                append(acpPrompt)
+                append("\n\n")
+            }
+            append(filePromptBlocks.joinToString("\n\n"))
+        }
+    }
+    val paths = copiedImages.map { it.first }
+    if (isDefaultSessionTitle(session.title) && prompt.isNotBlank()) {
+        val autoTitle = prompt.trim().replace(Regex("\\s+"), " ").take(12)
+        if (autoTitle.isNotEmpty()) {
+            session.title = autoTitle
+        }
+    }
+    val bubbleText = when {
+        prompt.isNotEmpty() -> prompt
+        copiedFiles.isNotEmpty() -> "（文件）"
+        else -> "（图片）"
+    }
+    val userTurn = Turn(
+        Role.User,
+        bubbleText,
+        "你 · ${clock.format(Date())}",
+        imagePath = paths.firstOrNull(),
+        imagePaths = paths,
+        files = copiedFiles,
+    )
+    val agentTurn = Turn(Role.Agent, "", "agy · 连接中", status = RunStatus.RUNNING)
+    if (session.id == currentId) {
+        turns.add(userTurn); turns.add(agentTurn)
+    } else {
+        session.turns = session.turns + userTurn + agentTurn
+    }
+    val idx = if (session.id == currentId) turns.lastIndex else session.turns.lastIndex
+    ensureWorkspaceDocs(workspaces.getOrElse(session.workspace) { workspaces[0] }.host)
+    val ctx = RunCtx(session.id, idx, prompt, copiedImages, retried = false)
+    runs[session.id] = ctx
+    if (!runningSessions.contains(session.id)) runningSessions.add(session.id)
+    touchActivity()
+    (context.applicationContext as? AgyApp)?.setTaskRunning(true)
+    RunService.updateStatus("agy · 思考中")
+    RunService.start(context)
+    save()
+
+    Thread {
+        captureGitSnapshot(session, ctx)
+        runPrompt(session, finalAcpPrompt, copiedImages)
+    }.start()
+}
+
+internal fun AgySession.resolveAttachmentMime(uri: Uri): String {
+    val fromCr = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+    if (!fromCr.isNullOrBlank() && fromCr != "application/octet-stream") return fromCr
+    val ext = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
+    return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: (fromCr ?: "application/octet-stream")
+}
+
+internal fun AgySession.resolveAttachmentName(uri: Uri, mime: String, idx: Int): String {
+    val queried = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+    if (!queried.isNullOrBlank()) return queried
+    val seg = uri.lastPathSegment?.substringAfterLast('/')
+    if (!seg.isNullOrBlank()) return seg
+    val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).orEmpty()
+    return if (ext.isNotBlank()) "attachment_$idx.$ext" else "attachment_$idx"
+}
+
+internal fun AgySession.isTextAttachment(mime: String, ext: String): Boolean {
+    val lowMime = mime.lowercase()
+    val lowExt = ext.lowercase()
+    return lowMime.startsWith("text/") ||
+        lowMime == "application/json" ||
+        lowExt in setOf("md", "txt", "kt", "py", "sh", "log", "json", "xml", "yaml", "yml", "gradle", "kts", "java", "js", "ts", "css", "html", "csv")
+}
+
+internal fun AgySession.compressImageAttachment(uri: Uri, dir: File, idx: Int): String? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { ins ->
+        BitmapFactory.decodeStream(ins, null, bounds)
+    }
+    val origW = bounds.outWidth
+    val origH = bounds.outHeight
+    if (origW <= 0 || origH <= 0) return null
+
+    var sample = 1
+    var maxSide = maxOf(origW, origH)
+    while (maxSide / sample > 2048) {
+        sample *= 2
+    }
+    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val bmp = context.contentResolver.openInputStream(uri)?.use { ins ->
+        BitmapFactory.decodeStream(ins, null, decodeOpts)
+    } ?: return null
+
+    val outFile = File(dir, "img_${System.currentTimeMillis()}_$idx.jpg")
+    try {
+        FileOutputStream(outFile).use { fos ->
+            bmp.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+        }
+        if (outFile.length() > 1_500_000L) {
+            FileOutputStream(outFile).use { fos ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 70, fos)
+            }
+        }
+        return outFile.absolutePath
+    } finally {
+        if (!bmp.isRecycled) bmp.recycle()
+    }
+}

@@ -1,0 +1,554 @@
+package com.agyapp.client
+
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.util.Base64
+import android.webkit.MimeTypeMap
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URI
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+// AcpConnector：ACP 连接、initialize、session、流式读取、Git 快照与 Diff
+internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: List<Pair<String, String>>) {
+        try {
+            ensureClient()
+            val sid = ensureSession(session) ?: run { fail(session, "会话建立失败"); return }
+            val arr = JSONArray()
+            if (prompt.isNotEmpty()) arr.put(JSONObject().put("type", "text").put("text", prompt))
+            for ((path, mimeType) in imageFiles) {
+                val f = File(path)
+                if (f.exists()) {
+                    val bytes = f.readBytes()
+                    arr.put(
+                        JSONObject().put("type", "image")
+                            .put("mimeType", mimeType)
+                            .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)),
+                    )
+                }
+            }
+            val params = JSONObject().put("sessionId", sid).put("prompt", arr)
+            client?.request("session/prompt", params) { resp -> finalizeTurn(session.id, resp) }
+        } catch (t: Throwable) {
+            fail(session, t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
+        val result = resp?.optJSONObject("result")
+        val err = resp?.optJSONObject("error")
+        val stopped = result?.optString("stopReason")
+        val usage = result?.optJSONObject("usage")
+        val tokens = usage?.optInt("totalTokens", 0) ?: 0
+        val thought = usage?.optInt("thoughtTokens", 0) ?: 0
+
+        main.post {
+            val ctx = runs.remove(sessionId)
+            val errMsg = err?.optString("message").orEmpty()
+            if (errMsg.contains("keyringAuth: failed to load stored token")) {
+                Thread { repairTokenIfNeeded() }.start()
+            }
+            if (err != null && ctx != null && !ctx.retried && shouldAutoRetry(errMsg)) {
+                retryRun(sessionId, ctx, errMsg)
+                return@post
+            }
+            runningSessions.remove(sessionId)
+            if (runs.isEmpty()) {
+            RunService.stop(context)
+            (context.applicationContext as? AgyApp)?.setTaskRunning(false)
+        }
+            if (tokens > 0) {
+                sessionOf(sessionId)?.contextUsed = tokens
+                if (sessionId == currentId) contextUsed = tokens
+            }
+            if (ctx != null) {
+                val old = getTurn(sessionId, ctx.index)
+                if (old != null) {
+                    val status = when {
+                        err != null -> RunStatus.FAILED
+                        stopped == "cancelled" -> RunStatus.CANCELLED
+                        else -> RunStatus.FINISHED
+                    }
+                    val toolArtifacts = old.tools.mapNotNull { it.imagePath }.distinct()
+                    setTurn(sessionId, ctx.index, old.copy(
+                        text = ctx.acc.toString(),
+                        thoughtText = ctx.thoughtAcc.toString().trim(),
+                        meta = when {
+                            err != null -> "失败 · $errMsg"
+                            stopped == "cancelled" -> "agy · 已停止"
+                            tokens > 0 -> "agy · ${tokens / 1000}k tok"
+                            else -> "agy · 完成"
+                        },
+                        thought = thought,
+                        status = status,
+                        artifacts = (old.artifacts + toolArtifacts).distinct(),
+                        snapshotRef = ctx.snapshotRef,
+                        snapshotHost = ctx.snapshotHost,
+                    ))
+                    if (ctx.snapshotRef.isNotEmpty() && ctx.snapshotHost.isNotEmpty()) {
+                        Thread { computeChangedFiles(sessionId, ctx) }.start()
+                    }
+                }
+            }
+            updatePendingPerm(null)
+            if (ctx != null && ctx.prompt.isNotBlank()) {
+                sessionOf(sessionId)?.let { maybeUpdateAutoTitle(it, ctx.prompt) }
+            }
+            save()
+            pumpWaiting(sessionId)
+            if (err == null && stopped != "cancelled") {
+                val body = ctx?.acc?.toString().orEmpty()
+                if (body.isNotBlank()) {
+                    RunService.notifyDone(context, "agy 回复好了", body.take(120), sessionId)
+                }
+            }
+            val isCompactTurn = ctx?.prompt?.trim() == "/compact"
+            if (isCompactTurn) {
+                justCompacted.add(sessionId)
+            } else if (contextLimit > 0 && contextUsed.toFloat() / contextLimit < 0.78f) {
+                justCompacted.remove(sessionId)
+            } else if (
+                sessionId == currentId &&
+                err == null &&
+                stopped != "cancelled" &&
+                !running &&
+                contextLimit > 0 &&
+                contextUsed.toFloat() / contextLimit >= 0.78f &&
+                !justCompacted.contains(sessionId)
+            ) {
+                justCompacted.add(sessionId)
+                val pct = (contextUsed.toLong() * 100 / contextLimit).toInt()
+                initLog = "上下文已达 ${pct}%，自动静默压缩中…"
+                RunService.updateStatus("agy · 自动压缩")
+                main.post {
+                    if (!running && currentId == sessionId) compactCurrent()
+                }
+            }
+        }
+    }
+
+internal fun AgySession.fail(session: Session, msg: String) {
+        if (msg.contains("keyringAuth: failed to load stored token")) {
+            Thread { repairTokenIfNeeded() }.start()
+        }
+        main.post {
+            val ctx = runs.remove(session.id)
+            if (ctx != null && !ctx.retried && shouldAutoRetry(msg)) {
+                retryRun(session.id, ctx, msg)
+                return@post
+            }
+            runningSessions.remove(session.id)
+            if (runs.isEmpty()) {
+            RunService.stop(context)
+            (context.applicationContext as? AgyApp)?.setTaskRunning(false)
+        }
+            ctx?.let { c ->
+                getTurn(session.id, c.index)?.let { setTurn(session.id, c.index, it.copy(text = msg, status = RunStatus.FAILED, meta = "agy · 失败")) }
+            }
+            save()
+        }
+    }
+
+    private val streamFlushPending = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+internal fun AgySession.scheduleStreamFlush(sessionId: String, ctx: RunCtx) {
+        if (streamFlushPending.putIfAbsent(sessionId, true) != null) return
+        main.postDelayed({
+            streamFlushPending.remove(sessionId)
+            val (textSnap, thoughtSnap) = synchronized(ctx) {
+                ctx.acc.toString() to ctx.thoughtAcc.toString()
+            }
+            getTurn(sessionId, ctx.index)?.let { old ->
+                if (old.text != textSnap || old.thoughtText != thoughtSnap) {
+                    setTurn(sessionId, ctx.index, old.copy(text = textSnap, thoughtText = thoughtSnap))
+                }
+            }
+        }, 50L)
+    }
+
+internal fun AgySession.shouldAutoRetry(errMsg: String): Boolean {
+        if (errMsg.isBlank()) return false
+        val low = errMsg.lowercase()
+        return !low.contains("security_blocked") && !low.contains("cancel")
+    }
+
+internal fun AgySession.retryRun(sessionId: String, prev: RunCtx, errMsg: String) {
+        val session = sessionOf(sessionId) ?: return
+        val retryCtx = RunCtx(sessionId, prev.index, prev.prompt, prev.imageFiles, retried = true).apply {
+            snapshotRef = prev.snapshotRef
+            snapshotHost = prev.snapshotHost
+            untrackedBefore = prev.untrackedBefore
+        }
+        runs[sessionId] = retryCtx
+        getTurn(sessionId, prev.index)?.let {
+            setTurn(sessionId, prev.index, it.copy(text = "", meta = "agy · 失败自动重试中…", status = RunStatus.RUNNING))
+        }
+        RunService.updateStatus("agy · 自动重试中")
+        val retryPrompt = "上一轮执行失败，报错信息如下：\n$errMsg\n\n请根据报错修正后重新完成任务：\n${prev.prompt}"
+        Thread { runPrompt(session, retryPrompt, prev.imageFiles) }.start()
+    }
+
+internal fun AgySession.captureGitSnapshot(session: Session, ctx: RunCtx) {
+        val host = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
+        runCatching {
+            val check = execSu("git -C ${shq(host)} rev-parse --is-inside-work-tree 2>/dev/null")
+            val inside = check.inputStream.bufferedReader().readText().trim().also { check.waitFor() }
+            if (inside != "true") return
+            val stashP = execSu("git -C ${shq(host)} stash create 2>/dev/null")
+            val stashRef = stashP.inputStream.bufferedReader().readText().trim().also { stashP.waitFor() }
+            val ref = stashRef.ifEmpty {
+                val headP = execSu("git -C ${shq(host)} rev-parse HEAD 2>/dev/null")
+                headP.inputStream.bufferedReader().readText().trim().also { headP.waitFor() }
+            }
+            val untrackedP = execSu("git -C ${shq(host)} ls-files --others --exclude-standard 2>/dev/null")
+            val untracked = untrackedP.inputStream.bufferedReader().readText().lines()
+                .map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                .also { untrackedP.waitFor() }
+            if (ref.isNotEmpty()) {
+                ctx.snapshotRef = ref
+                ctx.snapshotHost = host
+                ctx.untrackedBefore = untracked
+            }
+        }
+    }
+
+internal fun AgySession.computeChangedFiles(sessionId: String, ctx: RunCtx) {
+        val host = ctx.snapshotHost
+        val ref = ctx.snapshotRef
+        val changed = runCatching {
+            val diffP = execSu("git -C ${shq(host)} diff --name-only ${shq(ref)} 2>/dev/null")
+            val tracked = diffP.inputStream.bufferedReader().readText().lines()
+                .map { it.trim() }.filter { it.isNotEmpty() }.also { diffP.waitFor() }
+            val untP = execSu("git -C ${shq(host)} ls-files --others --exclude-standard 2>/dev/null")
+            val added = untP.inputStream.bufferedReader().readText().lines()
+                .map { it.trim() }.filter { it.isNotEmpty() && !ctx.untrackedBefore.contains(it) }
+                .also { untP.waitFor() }
+            (tracked + added).distinct()
+        }.getOrDefault(emptyList())
+        if (changed.isEmpty()) return
+        main.post {
+            getTurn(sessionId, ctx.index)?.let {
+                val fullPaths = changed.map { rel -> "${ctx.snapshotHost.trimEnd('/')}/$rel" }
+                setTurn(sessionId, ctx.index, it.copy(
+                    changedFiles = changed,
+                    artifacts = (it.artifacts + fullPaths).distinct(),
+                ))
+                save()
+            }
+        }
+    }
+
+    /** 一键撤销某一轮对工作区文件的改动。 */
+fun AgySession.revertTurn(turnIndex: Int) {
+        val sessionId = currentId ?: return
+        val t = turns.getOrNull(turnIndex) ?: return
+        if (t.reverted || t.snapshotRef.isEmpty() || t.snapshotHost.isEmpty() || t.changedFiles.isEmpty()) return
+        Thread {
+            val host = t.snapshotHost
+            val ref = t.snapshotRef
+            val cmds = t.changedFiles.joinToString("; ") { path ->
+                "if git -C ${shq(host)} cat-file -e ${shq("$ref:$path")} 2>/dev/null; then " +
+                    "git -C ${shq(host)} checkout ${shq(ref)} -- ${shq(path)}; " +
+                    "else rm -f ${shq("$host/$path")}; fi"
+            }
+            val ok = runCatching { execSu(cmds).waitFor() == 0 }.getOrDefault(false)
+            main.post {
+                if (ok) {
+                    getTurn(sessionId, turnIndex)?.let {
+                        setTurn(sessionId, turnIndex, it.copy(reverted = true))
+                    }
+                    initLog = "已撤销 ${t.changedFiles.size} 个文件的改动"
+                    save()
+                } else {
+                    initLog = "撤销失败，请检查工作区状态"
+                }
+            }
+        }.start()
+    }
+
+    /** 在后台线程读取该轮改动内容（git diff）回调给 UI。 */
+fun AgySession.loadTurnDiff(turnIndex: Int, onResult: (String) -> Unit) {
+        val t = turns.getOrNull(turnIndex)
+        if (t == null) {
+            main.post { onResult("") }
+            return
+        }
+        val host = t.snapshotHost.ifEmpty { work.host }
+        val ref = t.snapshotRef
+        Thread {
+            val diff = runCatching {
+                val targetRef = if (ref.isNotEmpty()) shq(ref) else "HEAD"
+                val p = execSu("git -C ${shq(host)} diff $targetRef 2>/dev/null")
+                val text = p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                if (text.isNotBlank()) {
+                    text.take(20000)
+                } else if (t.changedFiles.isNotEmpty()) {
+                    t.changedFiles.joinToString("\n") { "M $it" }
+                } else {
+                    ""
+                }
+            }.getOrDefault("")
+            main.post { onResult(diff.ifBlank { "无代码改动" }) }
+        }.start()
+    }
+
+    /** 在后台线程读取最近 80 行本包 logcat / 异常日志回调给 UI。 */
+fun AgySession.loadRecentLogs(onResult: (String) -> Unit) {
+        Thread {
+            val pid = android.os.Process.myPid()
+            val logs = runCatching {
+                val p = execSu("logcat -d -t 80 --pid=$pid 2>/dev/null")
+                val out = p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                if (out.isNotBlank()) {
+                    out
+                } else {
+                    val p2 = execSu("logcat -d -t 80 *:W 2>/dev/null")
+                    p2.inputStream.bufferedReader().readText().also { p2.waitFor() }
+                }
+            }.getOrDefault("")
+            main.post { onResult(logs.trim().ifEmpty { "暂无日志" }) }
+        }.start()
+    }
+
+
+    // ---------- ACP ----------
+
+    /** App 启动后后台静默预热常驻 ACP 进程，消除首条消息冷启动等待。 */
+fun AgySession.warmupAcp() {
+        Thread {
+            runCatching { ensureClient() }
+        }.start()
+    }
+
+    @Synchronized
+internal fun AgySession.ensureClient(): Boolean {
+        if (client?.alive() == true) return true
+        val c = AcpClient(
+            onServer = { onServerMessage(it) },
+            onExit = { msg ->
+                if (msg.contains("keyringAuth: failed to load stored token")) {
+                    Thread { repairTokenIfNeeded() }.start()
+                }
+                main.post { acpState = msg }
+            },
+        )
+        val binDir = PhoneCtlInstaller.ensureInstalled(context)
+        val bridgeEnv = PhoneBridgeServer.bridgeEnvPath.ifEmpty { File(context.filesDir, "bridge.env").absolutePath }
+        val tmpDir = PhoneCtlInstaller.tmpDir(context)
+        val cmd = "mkdir -p $HOME_DIR ${shq(tmpDir)}; " +
+            "echo \$\$ > ${shq(cliPidFile.absolutePath)}; " +
+            proxyEnvPrefix() +
+            "HOME=$HOME_DIR " +
+            "AGY_BRIDGE_ENV=${shq(bridgeEnv)} " +
+            "AGY_TMP_DIR=${shq(tmpDir)} " +
+            "AGY_LAUNCH_MODE=${if (splitMode) "SPLIT" else "FULL"} " +
+            "PATH=${shq(binDir)}:/system/bin:/system/xbin:/vendor/bin " +
+            "exec $NATIVE acp"
+        if (!c.start(cmd)) return false
+        client = c
+        touchActivity()
+        main.post { scheduleIdleCheck() }
+        main.post { acpState = "启动中…" }
+        val init = rpc("initialize", JSONObject()
+            .put("protocolVersion", 1)
+            .put("clientCapabilities", JSONObject()
+                .put("fs", JSONObject().put("readTextFile", true).put("writeTextFile", false))
+                .put("terminal", false))
+            .put("_meta", JSONObject().put("antigravity", JSONObject()
+                .put("systemPrompt", JSONObject().put("append", SYSTEM_APPEND)))), 30000)
+        if (init == null) { main.post { acpState = "initialize 超时" }; return false }
+        main.post { acpState = "已连接" }
+        return true
+    }
+
+internal fun AgySession.ensureSession(session: Session): String? {
+        acpSessions[session.id]?.let { return it }
+        val cwdPath = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
+        val extra = JSONArray()
+        workspaces.map { it.host }.distinct().filter { it != cwdPath }.forEach { extra.put(it) }
+        val base = JSONObject()
+            .put("cwd", cwdPath)
+            .put("additionalDirectories", extra)
+            .put("mcpServers", JSONArray())
+        val method = if (session.agyId != null) "session/load" else "session/new"
+        session.agyId?.let { base.put("sessionId", it) }
+        val resp = rpc(method, base, 30000) ?: return null
+        val res = resp.optJSONObject("result") ?: return null
+        val sid = res.optString("sessionId").ifEmpty { return null }
+        acpSessions[session.id] = sid
+        session.agyId = sid
+        res.optJSONObject("models")?.optJSONArray("availableModels")?.let { arr ->
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) list.add(arr.getJSONObject(i).optString("modelId"))
+            main.post { if (models.isEmpty()) models.addAll(list) }
+        }
+        val wanted = session.model ?: model
+        if (wanted.isNotEmpty()) {
+            client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))
+            session.model = wanted
+        }
+        return sid
+    }
+
+internal fun AgySession.rpc(method: String, params: JSONObject, timeoutMs: Long): JSONObject? {
+        val c = client ?: return null
+        val latch = CountDownLatch(1)
+        var out: JSONObject? = null
+        c.request(method, params) { r -> out = r; latch.countDown() }
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        return out
+    }
+
+internal fun AgySession.onServerMessage(o: JSONObject) {
+        val method = o.optString("method")
+        val id = o.optInt("id", -1)
+
+        if (method == "session/request_permission") {
+            val p = o.optJSONObject("params") ?: return
+            val tool = p.optJSONObject("toolCall")
+            val opts = mutableListOf<Pair<String, String>>()
+            p.optJSONArray("options")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val op = arr.getJSONObject(i)
+                    opts.add(op.optString("optionId") to op.optString("name"))
+                }
+            }
+            val req = PermRequest(id, tool?.optString("name").orEmpty(), tool?.optString("title").orEmpty(), opts)
+            if (autoApprove) {
+                val allow = opts.firstOrNull { it.first == "allow" }?.first ?: opts.firstOrNull()?.first
+                if (allow != null) approveAs(req.requestId, allow)
+            } else {
+                main.post { updatePendingPerm(req) }
+            }
+            return
+        }
+        if (method != "session/update") return
+        touchActivity()
+        RunService.renewWakeLockIfNeeded()
+
+        val params = o.optJSONObject("params") ?: return
+        val update = params.optJSONObject("update") ?: return
+        val acpSid = params.optString("sessionId")
+        val sessionId = acpSessions.entries.firstOrNull { it.value == acpSid }?.key ?: return
+
+        if (update.optString("sessionUpdate") == "usage_update") {
+            val u = update.optJSONObject("usage") ?: update
+            val used = u.optInt("used", u.optInt("totalTokens", u.optInt("contextTokens", 0)))
+            val size = u.optInt("size", u.optInt("limit", u.optInt("maxTokens", 0)))
+            if (used > 0 || size > 0) {
+                main.post {
+                    sessionOf(sessionId)?.let { s ->
+                        if (used > 0) s.contextUsed = used
+                        if (size > 0) s.contextLimit = size
+                    }
+                    if (sessionId == currentId) {
+                        if (used > 0) contextUsed = used
+                        if (size > 0) contextLimit = size
+                    }
+                }
+            }
+            return
+        }
+
+        val ctx = runs[sessionId] ?: return
+
+        when (update.optString("sessionUpdate")) {
+            "agent_thought_chunk" -> {
+                val text = update.optJSONObject("content")?.optString("text").orEmpty()
+                if (text.isNotEmpty()) {
+                    synchronized(ctx) { ctx.thoughtAcc.append(text) }
+                    scheduleStreamFlush(sessionId, ctx)
+                }
+            }
+
+            "agent_message_chunk" -> {
+                val text = update.optJSONObject("content")?.optString("text").orEmpty()
+                if (text.isNotEmpty()) {
+                    synchronized(ctx) { ctx.acc.append(text) }
+                    scheduleStreamFlush(sessionId, ctx)
+                }
+            }
+
+            "tool_call", "tool_call_update" -> {
+                val tcId = update.optString("toolCallId")
+                val name = update.optString("name").ifEmpty { "tool" }
+                val title = update.optString("title")
+                val status = update.optString("status")
+                val detail = title.ifEmpty {
+                    update.optJSONObject("args")?.let { a ->
+                        a.keys().asSequence().firstOrNull()?.let { k -> a.optString(k) } ?: ""
+                    }.orEmpty()
+                }.take(120)
+                val outText = StringBuilder()
+                var imgPath: String? = null
+                update.optJSONArray("content")?.let { arr ->
+                    for (k in 0 until arr.length()) {
+                        val item = arr.optJSONObject(k) ?: continue
+                        val inner = item.optJSONObject("content") ?: item
+                        inner.optString("text").takeIf { it.isNotEmpty() }?.let { outText.append(it).append('\n') }
+                        if (inner.optString("type") == "image" || inner.optString("mimeType").startsWith("image/")) {
+                            val b64 = inner.optString("data")
+                            if (b64.isNotEmpty()) {
+                                imgPath = runCatching {
+                                    val f = File(context.cacheDir, "tool-" + System.currentTimeMillis() + ".png")
+                                    f.writeBytes(Base64.decode(b64, Base64.DEFAULT))
+                                    f.absolutePath
+                                }.getOrNull()
+                            }
+                        }
+                    }
+                }
+                val done = status == "completed" || status == "failed"
+                RunService.updateStatus(if (done) "agy · 生成中" else "agy · $name")
+                main.post {
+                    val cur = getTurn(sessionId, ctx.index) ?: return@post
+                    val list = cur.tools.toMutableList()
+                    val idx = ctx.toolIds[tcId]
+                    if (idx == null) {
+                        ctx.toolIds[tcId] = list.size
+                        list.add(ToolCall(name, detail, "", !done, status == "failed"))
+                    } else if (idx < list.size) {
+                        list[idx] = list[idx].copy(
+                            running = !done,
+                            failed = status == "failed",
+                            detail = if (detail.isNotEmpty()) detail else list[idx].detail,
+                            output = if (outText.isNotEmpty()) outText.toString().trimEnd() else list[idx].output,
+                            imagePath = imgPath ?: list[idx].imagePath,
+                        )
+                    }
+                    setTurn(sessionId, ctx.index, cur.copy(tools = list))
+                }
+            }
+
+            "session_info_update" -> {
+                val title = update.optString("title")
+                if (title.isNotEmpty()) main.post {
+                    sessionOf(sessionId)?.let { it.title = title; it.updatedAt = System.currentTimeMillis(); save() }
+                }
+            }
+        }
+    }
+
