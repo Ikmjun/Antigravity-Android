@@ -39,7 +39,7 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
     val filePromptBlocks = mutableListOf<String>()
 
     images.forEachIndexed { idxImg, uri ->
-        runCatching {
+        safeRunUnit("Attachment.copy") {
             val mime = resolveAttachmentMime(uri)
             val name = resolveAttachmentName(uri, mime, idxImg)
             if (mime.startsWith("image/", ignoreCase = true)) {

@@ -263,19 +263,19 @@ class AgySession(internal val context: Context) {
         Thread(r, "agy-save").apply { isDaemon = true }
     }
 
-    internal fun runSuSafe(cmd: String, timeoutSec: Long = 10L): String = runCatching {
+    internal fun runSuSafe(cmd: String, timeoutSec: Long = 10L): String = safeRun("AgySession.runSuSafe") {
         val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
         try {
             val out = p.inputStream.bufferedReader().readText().trim()
             if (!p.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)) {
                 p.destroyForcibly()
-                return@runCatching ""
+                return@safeRun ""
             }
             out
         } finally {
             if (p.isAlive) p.destroyForcibly()
         }
-    }.getOrDefault("")
+    } ?: ""
     internal val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
     internal val cliPidFile = File(context.filesDir, "cli.pid")
 
@@ -550,7 +550,7 @@ class AgySession(internal val context: Context) {
         val snap = sessions.map { it.copy(turns = it.turns.toList()) }
         val cid = currentId
         saveExecutor.execute {
-            runCatching { store.save(snap, cid) }
+            safeRunUnit("AgySession.save") { store.save(snap, cid) }
         }
     }
 

@@ -1,4 +1,5 @@
 package com.agyapp.client
+import com.itos.coui.shape.CouiShape
 
 import android.app.Activity
 import android.content.Intent
@@ -101,6 +102,7 @@ private enum class SettingsPage(val title: String) {
     Personas("角色与提示词预设"),
     Permissions("权限与安全"),
     Runtime("运行环境与备份"),
+    LinuxEnv("Linux 环境"),
     Plugins("插件管理"),
     Agents("子代理"),
 }
@@ -180,7 +182,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(text = page.title, kind = CouiTextKind.TopBar) },
+                    title = { ScreenTitle(text = page.title) },
                     navigationIcon = {
                         if (Build.VERSION.SDK_INT >= 34) {
                             TopAppBarButton(onClick = navigateBack) {
@@ -268,7 +270,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = { Text(text = "自动批准工具", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                                     summary = {
                                         Text(
-                                            text = if (s.autoApprove) "工具直接执行（仍受金融安全红线拦截）" else "每次工具调用前弹窗审批",
+                                            text = if (s.autoApprove) "工具直接执行" else "每次工具调用前弹窗审批",
                                             kind = CouiTextKind.ItemSummary,
                                             color = cs.onSurfaceVariant,
                                         )
@@ -487,6 +489,41 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     showArrow = true,
                                     onClick = { page = SettingsPage.Runtime },
                                 )
+                                Divider()
+                                SettingItem(
+                                    title = "Linux 独立环境",
+                                    value = if (isAgyLinuxInstalled()) "Ubuntu 24.04" else "未安装",
+                                    valueColor = if (isAgyLinuxInstalled()) cs.accent else cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.LayoutSpliced,
+                                    showArrow = true,
+                                    onClick = { page = SettingsPage.LinuxEnv },
+                                )
+                                Divider()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { s.setSuperIsland(!s.superIslandEnabled) }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "小米超级岛",
+                                            kind = CouiTextKind.ItemTitle,
+                                            color = cs.onSurface,
+                                        )
+                                        Text(
+                                            text = "任务运行与审批状态实时显示在顶部超级岛",
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Switch(
+                                        checked = s.superIslandEnabled,
+                                        onCheckedChange = { s.setSuperIsland(it) },
+                                    )
+                                }
                                 Divider()
                                 SettingItem(
                                     title = "诊断与崩溃日志",
@@ -911,10 +948,13 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     },
                                 )
                                 Divider()
+                                val overlayGranted by rememberOverlayGranted()
+                                val cameraGranted by rememberPermissionGranted(android.Manifest.permission.CAMERA)
+                                val localNetGranted by rememberPermissionGranted("android.permission.ACCESS_LOCAL_NETWORK")
                                 SettingItem(
                                     title = "悬浮窗权限",
-                                    value = if (AndroidSettings.canDrawOverlays(ctx)) "已开启" else "未开启（去授权）",
-                                    valueColor = if (AndroidSettings.canDrawOverlays(ctx)) cs.onSurfaceVariant else cs.accent,
+                                    value = if (overlayGranted) "已开启" else "未开启（去授权）",
+                                    valueColor = if (overlayGranted) cs.onSurfaceVariant else cs.accent,
                                     onClick = {
                                         runCatching {
                                             ctx.startActivity(
@@ -928,17 +968,53 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 )
                                 Divider()
                                 SettingItem(
-                                    title = "电池优化白名单",
-                                    value = "去设置",
-                                    valueColor = cs.accent,
+                                    title = "相机权限",
+                                    value = if (cameraGranted) "已开启" else "未开启（去授权）",
+                                    valueColor = if (cameraGranted) cs.onSurfaceVariant else cs.accent,
                                     onClick = {
                                         runCatching {
                                             ctx.startActivity(
                                                 Intent(
-                                                    AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                                    Uri.parse("package:${ctx.packageName}"),
+                                                    AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                    Uri.parse("package:" + ctx.packageName),
                                                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                             )
+                                        }
+                                    },
+                                )
+                                Divider()
+                                SettingItem(
+                                    title = "本地网络权限",
+                                    value = if (localNetGranted) "已开启" else "未开启（去授权）",
+                                    valueColor = if (localNetGranted) cs.onSurfaceVariant else cs.accent,
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                Intent(
+                                                    AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                    Uri.parse("package:" + ctx.packageName),
+                                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    },
+                                )
+                                Divider()
+                                val batteryWhitelisted by rememberBatteryWhitelisted()
+                                SettingItem(
+                                    title = "电池优化白名单",
+                                    value = if (batteryWhitelisted) "已加入白名单" else "去设置",
+                                    valueColor = if (batteryWhitelisted) cs.onSurfaceVariant else cs.accent,
+                                    onClick = {
+                                        runCatching {
+                                            val intent = if (batteryWhitelisted) {
+                                                Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                            } else {
+                                                Intent(
+                                                    AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                                    Uri.parse("package:${ctx.packageName}"),
+                                                )
+                                            }
+                                            ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                         }
                                     },
                                 )
@@ -1024,10 +1100,48 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                         }
                         item {
                             SecurityAuditCard()
+                            Spacer(Modifier.height(12.dp))
+                            RecentErrorsCard()
                         }
                     }
 
+                    SettingsPage.LinuxEnv -> LinuxEnvSettingsPanel(pad)
                     SettingsPage.Runtime -> SettingsLazyList(pad) {
+                        item {
+                            var compilingArt by remember { mutableStateOf(false) }
+                            Group(title = "流畅度优化") {
+                                SettingItem(
+                                    title = "一键流畅度优化（ART 预编译）",
+                                    summary = "提前编译本机机器码，提升冷启动与滑动帧率",
+                                    value = if (compilingArt) "优化中…" else "立即优化",
+                                    valueColor = cs.accent,
+                                    onClick = {
+                                        if (!compilingArt) {
+                                            compilingArt = true
+                                            Thread {
+                                                val ok = runCatching {
+                                                    val p = ProcessBuilder("su", "-c", "cmd package compile -m speed-profile -f ${ctx.packageName}").start()
+                                                    try {
+                                                        p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0
+                                                    } finally {
+                                                        if (p.isAlive) p.destroyForcibly()
+                                                    }
+                                                }.getOrDefault(false)
+                                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                                    compilingArt = false
+                                                    android.widget.Toast.makeText(
+                                                        ctx,
+                                                        if (ok) "ART 预编译完成，流畅度已优化" else "预编译失败，请确认 Root 权限",
+                                                        android.widget.Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            }.start()
+                                        }
+                                    },
+                                )
+                            }
+                            Spacer(Modifier.height(14.dp))
+                        }
                         item {
                             RuntimeModeAndAdvancedCard(s)
                         }
@@ -1418,7 +1532,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             Box(
                                 Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(CouiShape(12.dp, 3f))
                                     .background(cs.card)
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                             ) {
@@ -1506,7 +1620,8 @@ private fun SettingsLazyList(
 private fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
     val cs = CouiTheme.colorScheme
     val errColor = MaterialTheme.colorScheme.error
-    val overlayOk = AndroidSettings.canDrawOverlays(ctx)
+    val overlayOk by rememberOverlayGranted()
+    val batteryOk by rememberBatteryWhitelisted()
     val checks = listOf(
         Triple("无障碍", s.a11yReady) {
             runCatching {
@@ -1519,6 +1634,16 @@ private fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
                     Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
+            }
+        },
+        Triple("电池白名单", batteryOk) {
+            runCatching {
+                val intent = if (batteryOk) {
+                    Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                } else {
+                    Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+                }
+                ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         },
         Triple("Root", s.suReady) { s.refreshRuntime() },
@@ -1553,7 +1678,7 @@ private fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .background(chipColor.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                            .background(chipColor.copy(alpha = 0.12f), CouiShape(10.dp, 3f))
                             .clickable { action() }
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
@@ -1592,7 +1717,7 @@ private fun SettingIconBadge(
 }
 
 @Composable
-private fun SettingItem(
+internal fun SettingItem(
     title: String,
     value: String,
     valueColor: Color,
@@ -1701,7 +1826,7 @@ private fun DialogField(value: String, onValueChange: (String) -> Unit, placehol
         cursorBrush = SolidColor(cs.accent),
         modifier = Modifier
             .fillMaxWidth()
-            .background(cs.surface.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+            .background(cs.surface.copy(alpha = 0.65f), CouiShape(12.dp, 3f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         decorationBox = { inner ->
             if (value.isEmpty()) Text(text = placeholder, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)

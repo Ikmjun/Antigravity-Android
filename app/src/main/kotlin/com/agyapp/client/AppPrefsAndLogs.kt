@@ -56,6 +56,7 @@ object AppPrefs {
         private set
 
     fun init(ctx: Context) {
+        ErrorLogStore.init(ctx)
         val sp = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         themeMode = runCatching {
             ThemeMode.valueOf(sp.getString(KEY_THEME, ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
@@ -255,5 +256,91 @@ object CronHistoryStore {
 
     fun clear(ctx: Context) {
         runCatching { File(ctx.filesDir, FILE_NAME).delete() }
+    }
+}
+
+
+data class ErrorLogEntry(
+    val timestamp: Long = System.currentTimeMillis(),
+    val tag: String,
+    val message: String,
+)
+
+object ErrorLogStore {
+    private const val FILE_NAME = "recent_errors.json"
+    private const val MAX_ITEMS = 50
+    private val lock = Any()
+    private val memory = ArrayDeque<ErrorLogEntry>()
+    @Volatile
+    private var logFile: File? = null
+
+    fun init(ctx: Context) {
+        synchronized(lock) {
+            val f = File(ctx.filesDir, FILE_NAME)
+            logFile = f
+            if (memory.isEmpty() && f.exists()) {
+                runCatching {
+                    val arr = JSONArray(f.readText())
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        memory.addLast(
+                            ErrorLogEntry(
+                                timestamp = o.optLong("timestamp", 0L),
+                                tag = o.optString("tag"),
+                                message = o.optString("message"),
+                            ),
+                        )
+                    }
+                    while (memory.size > MAX_ITEMS) memory.removeLast()
+                }
+            }
+        }
+    }
+
+    fun record(tag: String, message: String) {
+        val entry = ErrorLogEntry(System.currentTimeMillis(), tag.take(40), message.take(240))
+        synchronized(lock) {
+            memory.addFirst(entry)
+            while (memory.size > MAX_ITEMS) memory.removeLast()
+            val f = logFile ?: return
+            runCatching {
+                val arr = JSONArray()
+                memory.forEach { e ->
+                    arr.put(
+                        JSONObject()
+                            .put("timestamp", e.timestamp)
+                            .put("tag", e.tag)
+                            .put("message", e.message),
+                    )
+                }
+                f.writeText(arr.toString())
+            }
+        }
+    }
+
+    fun load(): List<ErrorLogEntry> = synchronized(lock) { memory.toList() }
+
+    fun clear() {
+        synchronized(lock) {
+            memory.clear()
+            runCatching { logFile?.delete() }
+        }
+    }
+}
+
+inline fun <T> safeRun(tag: String, block: () -> T): T? = try {
+    block()
+} catch (e: Throwable) {
+    android.util.Log.w("agy", "[$tag] ${e.message}", e)
+    ErrorLogStore.record(tag, "${e.javaClass.simpleName}: ${e.message ?: "unknown"}")
+    null
+}
+
+inline fun safeRunUnit(tag: String, block: () -> Unit) {
+    try {
+        block()
+    } catch (e: Throwable) {
+        android.util.Log.w("agy", "[$tag] ${e.message}", e)
+        ErrorLogStore.record(tag, "${e.javaClass.simpleName}: ${e.message ?: "unknown"}")
     }
 }

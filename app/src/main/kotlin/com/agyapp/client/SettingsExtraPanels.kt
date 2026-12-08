@@ -1,5 +1,8 @@
 package com.agyapp.client
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -236,6 +239,84 @@ fun CronHistoryCard() {
                     history = emptyList()
                 },
             )
+        }
+    }
+}
+
+@Composable
+fun RecentErrorsCard() {
+    val cs = CouiTheme.colorScheme
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    var entries by remember { mutableStateOf(ErrorLogStore.load()) }
+    val fmt = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(cs.surface, androidx.compose.foundation.shape.RoundedCornerShape(ThemeTokens.radii.chip))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "最近错误（${entries.size}/50）",
+                kind = CouiTextKind.ItemTitle,
+                color = cs.onSurface,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "刷新",
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.accent,
+                    modifier = Modifier.clickable { entries = ErrorLogStore.load() },
+                )
+                if (entries.isNotEmpty()) {
+                    Text(
+                        text = "清空",
+                        kind = CouiTextKind.ItemSummary,
+                        color = ThemeTokens.danger(isDark),
+                        modifier = Modifier.clickable {
+                            ErrorLogStore.clear()
+                            entries = emptyList()
+                        },
+                    )
+                }
+            }
+        }
+        if (entries.isEmpty()) {
+            Text(
+                text = "暂无异常记录",
+                kind = CouiTextKind.ItemSummary,
+                color = cs.onSurfaceVariant,
+            )
+        } else {
+            entries.take(20).forEach { e ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(cs.background, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "${fmt.format(Date(e.timestamp))}  [${e.tag}]",
+                        kind = CouiTextKind.GroupFooter,
+                        color = ThemeTokens.warning(isDark),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = e.message,
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

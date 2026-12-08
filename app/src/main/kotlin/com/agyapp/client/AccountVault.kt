@@ -28,14 +28,14 @@ object AccountVault {
 
     private fun shq(s: String): String = "'" + s.replace("'", "'\"'\"'") + "'"
 
-    private fun execSu(cmd: String): Pair<Int, String> = runCatching {
+    private fun execSu(cmd: String): Pair<Int, String> = safeRun("AccountVault.execSu") {
         val p = ProcessBuilder("/system/bin/su", "-c", cmd)
             .redirectErrorStream(true)
             .start()
         val out = p.inputStream.bufferedReader().readText()
         val code = p.waitFor()
         code to out
-    }.getOrDefault(-1 to "")
+    } ?: (-1 to "")
 
     fun tokenHash(token: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
@@ -51,7 +51,7 @@ object AccountVault {
         if (code != 0) return null
         val txt = raw.trim()
         if (txt.isEmpty()) return null
-        return runCatching { JSONObject(txt) }.getOrNull()
+        return safeRun("AccountVault.readActiveToken") { JSONObject(txt) }
     }
 
     private fun extractAccessToken(obj: JSONObject): String {
