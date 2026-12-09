@@ -9,16 +9,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.itos.coui.messageinput.CouiMessageInputAction
 import com.itos.coui.messageinput.MessageInputBar
 import com.itos.coui.shape.CouiShape
 
 /**
  * 聊天输入栏（COUI 原厂 [MessageInputBar]）。
  *
- * 为了让外观与改造前一致，尺寸按原输入栏对齐：
- * - 文本行 `minHeight` 43dp（原 10dp 上下内边距 + 23dp 行高）
- * - 外壳外边距 12/10dp（原 composer 的外边距）
- * - 操作按钮行（附件 / 上下文 / 发送）由调用方通过 [footer] 传入，保持两行布局与按钮尺寸
+ * 附件、发送这类动作通过 [leadingAction] / [primaryAction] 交给库渲染 —— 库保证 40/48dp 触摸区、
+ * 24dp 图标、日/夜配色与按压反馈，宿主不要自己画图标按钮（自带圆底的 Send 再套一层会变双圈）。
+ * [footer] 只放装饰内容（例如上下文用量环）。运行时若有额外动作（如停止），也放在 footer 里右对齐。
  */
 @RequiresApi(34)
 @Composable
@@ -26,8 +26,10 @@ internal fun CouiChatComposer(
     modifier: Modifier = Modifier,
     state: TextFieldState,
     placeholder: String,
-    footer: @Composable () -> Unit,
     onSubmit: () -> Unit,
+    leadingAction: CouiMessageInputAction? = null,
+    primaryAction: CouiMessageInputAction? = null,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     MessageInputBar(
         modifier = modifier,
@@ -41,6 +43,8 @@ internal fun CouiChatComposer(
         minHeight = 43.dp,
         textPadding = 10.dp,
         surfacePadding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 10.dp),
+        leadingAction = leadingAction,
+        primaryAction = primaryAction,
         footer = footer,
     )
 }

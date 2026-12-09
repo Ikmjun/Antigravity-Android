@@ -1,5 +1,6 @@
 package com.agyapp.client
 
+import com.itos.coui.messageinput.CouiMessageInputAction
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
@@ -130,6 +131,7 @@ import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBarButton
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 
 @Composable
 fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
@@ -568,6 +570,14 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 }
                             }
                         }
+                        // 附件来源选择：API 34 用 COUI 底部单选弹窗，低版本仍走输入栏上的 Menu
+                        val attachChoices = remember {
+                            listOf(
+                                CouiSingleChoiceItem("image", "相册"),
+                                CouiSingleChoiceItem("file", "文件"),
+                                CouiSingleChoiceItem("camera", "拍照"),
+                            )
+                        }
                         // 输入栏操作行（附件 / 上下文 / 发送）：API 34 组件与低版本自绘共用
                         val chatActionRow: @Composable () -> Unit = {
                             Row(
@@ -718,6 +728,71 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             }
                         }
                         if (Build.VERSION.SDK_INT >= 34) {
+                            // 上下文用量环：装饰内容，交给 footer
+                            val composerContextRing: @Composable () -> Unit = {
+                                val limit = s.contextLimit.coerceAtLeast(1)
+                                val ratio = (s.contextUsed.toFloat() / limit).coerceIn(0f, 1f)
+                                val pct = (ratio * 100).toInt()
+                                if (pct >= 3) {
+                                    val warn = ratio >= 0.78f
+                                    val ringColor = if (warn) errColor else cs.accent
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .pressBounce { showContextSheet = true },
+                                    ) {
+                                        Canvas(Modifier.size(34.dp)) {
+                                            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                                            drawArc(
+                                                color = cs.outlineVariant.copy(alpha = 0.35f),
+                                                startAngle = 0f,
+                                                sweepAngle = 360f,
+                                                useCenter = false,
+                                                style = stroke,
+                                            )
+                                            drawArc(
+                                                color = ringColor,
+                                                startAngle = -90f,
+                                                sweepAngle = (ratio * 360f).coerceAtLeast(10f),
+                                                useCenter = false,
+                                                style = stroke,
+                                            )
+                                        }
+                                        androidx.compose.material3.Text(
+                                            text = "${pct}%",
+                                            color = if (warn) errColor else cs.onSurfaceVariant,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            // 运行态：库里没有停止动作的语义色，这里保留自绘红色停止键，
+                            // 触摸区做成 48dp 与库 action 对齐，避免两种状态位置跳动
+                            val composerStopButton: @Composable () -> Unit = {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .pressBounce { s.stop() },
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(errColor),
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(12.dp)
+                                                .clip(CouiShape(3.dp, 3f))
+                                                .background(Color.White),
+                                        )
+                                    }
+                                }
+                            }
                             CouiChatComposer(
                                 modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                                 state = input,
@@ -727,15 +802,64 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                     attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
                                     else -> "输入指令或问题..."
                                 },
+                                leadingAction = CouiMessageInputAction(
+                                    icon = rememberVectorPainter(CouiIcons.Outlined.Add),
+                                    contentDescription = "添加附件",
+                                    onClick = { showAttachMenu = true },
+                                ),
+                                primaryAction = if (s.running) null else CouiMessageInputAction(
+                                    icon = rememberVectorPainter(CouiIcons.Filled.Send),
+                                    contentDescription = "发送",
+                                    onClick = { submit(s, input, attachments.toList()) { attachments.clear() } },
+                                    enabled = hasInput,
+                                ),
                                 footer = {
-                                    // 文本行自带 10dp 下内边距，这里只补左右 + 底部，
-                                    // 否则按钮贴到胶囊底边、在圆角处"溢出"
-                                    Box(
-                                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
-                                    ) { chatActionRow() }
+                                    // 文本行自带 10dp 下内边距，这里只补左右 + 底部
+                                    Box(Modifier.padding(start = 14.dp, end = 4.dp, bottom = 10.dp)) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Spacer(Modifier.weight(1f))
+                                            composerContextRing()
+                                            if (s.running) {
+                                                Spacer(Modifier.width(4.dp))
+                                                composerStopButton()
+                                            }
+                                        }
+                                    }
                                 },
                                 onSubmit = { submit(s, input, attachments.toList()) { attachments.clear() } },
                             )
+                            if (showAttachMenu) {
+                                SingleChoiceDialog(
+                                    visible = true,
+                                    title = "添加附件",
+                                    items = attachChoices,
+                                    selectedValue = "",
+                                    onItemSelected = { picked ->
+                                        showAttachMenu = false
+                                        when (picked) {
+                                            "image" -> pickImage.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            )
+                                            "file" -> pickFiles.launch(arrayOf("*/*"))
+                                            "camera" -> {
+                                                runCatching {
+                                                    val dir = File(ctx.cacheDir, "attachments").apply { mkdirs() }
+                                                    val f = File(dir, "cam_${System.currentTimeMillis()}.jpg")
+                                                    val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+                                                    cameraOutputUri = u
+                                                    takePicture.launch(u)
+                                                }.onFailure {
+                                                    showToast("无法打开相机")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onDismissRequest = { showAttachMenu = false },
+                                )
+                            }
                         } else {
                         val composerShape = CouiShape(24.dp, 3f)
                         Column(
