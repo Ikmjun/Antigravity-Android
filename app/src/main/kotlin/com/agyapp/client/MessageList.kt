@@ -135,6 +135,9 @@ internal fun TurnRow(
                     .background(userBubbleBrush)
                     .border(0.7.dp, cs.accent.copy(alpha = if (CouiTheme.isDark) 0.28f else 0.16f), userBubbleShape)
                     .combinedClickable(
+                        // 按压不叠加 ripple 蒙层：气泡是半透明渐变，蒙层会让整条消息明显变暗
+                        interactionSource = null,
+                        indication = null,
                         onClick = {
                             AgentHaptics.tap(hapticCtx)
                             showActions = !showActions
@@ -265,7 +268,13 @@ internal fun TurnRow(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp)
-            .combinedClickable(onClick = {}, onLongClick = { showActions = !showActions }),
+            // 整段消息可长按，但按压不该把整块（含长文本）压暗
+            .combinedClickable(
+                interactionSource = null,
+                indication = null,
+                onClick = {},
+                onLongClick = { showActions = !showActions },
+            ),
     ) {
         Text(text = agentMeta, kind = CouiTextKind.GroupFooter, color = metaColor)
 
@@ -324,7 +333,7 @@ internal fun TurnRow(
                     .clip(thoughtShape)
                     .background(ThemeTokens.cardBg(CouiTheme.isDark, cs.card))
                     .then(borderModifier)
-                    .clickable { thoughtExpanded = !thoughtExpanded }
+                    .clickable(interactionSource = null, indication = null) { thoughtExpanded = !thoughtExpanded }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Row(
@@ -521,7 +530,7 @@ internal fun TurnRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp, bottom = 2.dp)
-                        .clickable { toolsGroupExpanded = false },
+                        .clickable(interactionSource = null, indication = null) { toolsGroupExpanded = false },
                 ) {
                     Text(
                         text = "已执行 ${turn.tools.size} 步 · 点击收起轨迹",
