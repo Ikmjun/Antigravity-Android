@@ -272,6 +272,8 @@ fun AgySession.toggleSkill(name: String) {
 fun AgySession.mcpList(): List<String> = runCli("mcp list")
         .lines().map { it.trim() }
         .filter { it.isNotEmpty() && !it.startsWith("No MCP") && !it.startsWith("ERROR") }
+        // CLI 输出第一行是表头（NAME  TYPE  STATUS  COMMAND/URL），不是真实配置项
+        .filterNot { it.startsWith("NAME") || it.contains("COMMAND/URL") }
 
 fun AgySession.mcpAdd(name: String, url: String) {
         Thread { runCli("mcp add " + shq(name) + " " + shq(url)); main.post { initLog = "已添加 MCP：" + name } }.start()
