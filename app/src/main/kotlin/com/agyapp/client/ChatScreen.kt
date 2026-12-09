@@ -568,98 +568,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 }
                             }
                         }
-                        if (Build.VERSION.SDK_INT >= 34) {
-                            CouiChatComposer(
-                                modifier = Modifier.fillMaxWidth(),
-                                state = input,
-                                placeholder = when {
-                                    s.running -> "正在跑，可排队..."
-                                    s.isPaused -> "已暂停，输入新指令或点上方继续..."
-                                    attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
-                                    else -> "输入指令或问题..."
-                                },
-                                running = s.running,
-                                onSubmit = { submit(s, input, attachments.toList()) { attachments.clear() } },
-                                onStop = { s.stop() },
-                                onAttach = { showAttachMenu = true },
-                                onContext = { showContextSheet = true },
-                            )
-                            // 附件菜单改成输入栏外部浮层（组件只暴露按钮回调）
-                            Menu(
-                                expanded = showAttachMenu,
-                                onDismissRequest = { showAttachMenu = false },
-                                items = listOf(
-                                    CouiMenuItem("image", "相册"),
-                                    CouiMenuItem("file", "文件"),
-                                    CouiMenuItem("camera", "拍照"),
-                                ),
-                                onItemClick = { clicked ->
-                                    showAttachMenu = false
-                                    when (clicked.value) {
-                                        "image" -> pickImage.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                        )
-                                        "file" -> pickFiles.launch(arrayOf("*/*"))
-                                        "camera" -> {
-                                            runCatching {
-                                                val dir = File(ctx.cacheDir, "attachments").apply { mkdirs() }
-                                                val f = File(dir, "cam_${System.currentTimeMillis()}.jpg")
-                                                val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
-                                                cameraOutputUri = u
-                                                takePicture.launch(u)
-                                            }.onFailure {
-                                                showToast("无法打开相机")
-                                            }
-                                        }
-                                    }
-                                },
-                            )
-                        } else {
-                        val composerShape = CouiShape(24.dp, 3f)
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .clip(composerShape)
-                                .background(cs.surface)
-                                .background(cs.card)
-                                .border(0.5.dp, cs.outlineVariant.copy(alpha = 0.45f), composerShape)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            BasicTextField(
-                                state = input,
-                                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
-                                textStyle = TextStyle(
-                                    fontSize = 16.sp,
-                                    lineHeight = 23.sp,
-                                    color = cs.onSurface,
-                                ),
-                                cursorBrush = SolidColor(cs.accent),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 2.dp, vertical = 2.dp),
-                                decorator = { inner ->
-                                    Box(Modifier.fillMaxWidth()) {
-                                        if (input.text.isEmpty()) {
-                                            androidx.compose.material3.Text(
-                                                text = when {
-                                                    s.running -> "正在跑，可排队..."
-                                                    s.isPaused -> "已暂停，输入新指令或点上方继续..."
-                                                    attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
-                                                    else -> "输入指令或问题..."
-                                                },
-                                                color = cs.onSurfaceVariant.copy(alpha = 0.7f),
-                                                fontSize = 16.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        inner()
-                                    }
-                                },
-                            )
+                        // 输入栏操作行（附件 / 上下文 / 发送）：API 34 组件与低版本自绘共用
+                        val chatActionRow: @Composable () -> Unit = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -806,6 +716,71 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                     }
                                 }
                             }
+                        }
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            CouiChatComposer(
+                                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                                state = input,
+                                placeholder = when {
+                                    s.running -> "正在跑，可排队..."
+                                    s.isPaused -> "已暂停，输入新指令或点上方继续..."
+                                    attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
+                                    else -> "输入指令或问题..."
+                                },
+                                footer = {
+                                    Spacer(Modifier.height(8.dp))
+                                    // 操作行左右内边距与原 composer 一致（14dp）
+                                    Box(Modifier.padding(horizontal = 14.dp)) { chatActionRow() }
+                                },
+                                onSubmit = { submit(s, input, attachments.toList()) { attachments.clear() } },
+                            )
+                        } else {
+                        val composerShape = CouiShape(24.dp, 3f)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .clip(composerShape)
+                                .background(cs.surface)
+                                .background(cs.card)
+                                .border(0.5.dp, cs.outlineVariant.copy(alpha = 0.45f), composerShape)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            BasicTextField(
+                                state = input,
+                                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
+                                textStyle = TextStyle(
+                                    fontSize = 16.sp,
+                                    lineHeight = 23.sp,
+                                    color = cs.onSurface,
+                                ),
+                                cursorBrush = SolidColor(cs.accent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                                decorator = { inner ->
+                                    Box(Modifier.fillMaxWidth()) {
+                                        if (input.text.isEmpty()) {
+                                            androidx.compose.material3.Text(
+                                                text = when {
+                                                    s.running -> "正在跑，可排队..."
+                                                    s.isPaused -> "已暂停，输入新指令或点上方继续..."
+                                                    attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
+                                                    else -> "输入指令或问题..."
+                                                },
+                                                color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                                                fontSize = 16.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                },
+                            )
+                            chatActionRow()
                         }
                         }
 
