@@ -58,9 +58,6 @@ fun RuntimeModeAndAdvancedCard(s: AgySession) {
     val currentIdx = modeKeys.indexOf(s.agentMode).coerceAtLeast(0)
 
     var showProjectDialog by remember { mutableStateOf(false) }
-    var confirmInstall by remember { mutableStateOf(false) }
-    var installRunning by remember { mutableStateOf(false) }
-    var installOutput by remember { mutableStateOf<String?>(null) }
 
     Group(
         title = "执行模式",
@@ -89,7 +86,7 @@ fun RuntimeModeAndAdvancedCard(s: AgySession) {
 
     Group(
         title = "高级 CLI 参数",
-        footer = installOutput ?: "修改项目 ID 或 Remote Agent 后需重启会话生效",
+        footer = "修改项目 ID 或 Remote Agent 后需重启会话生效",
     ) {
         Item(
             title = { Text(text = "Remote Agent", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
@@ -114,12 +111,6 @@ fun RuntimeModeAndAdvancedCard(s: AgySession) {
             summary = { Text(text = s.projectId.ifBlank { "默认（留空）" }, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
             onClick = { showProjectDialog = true },
         )
-        Divider()
-        Item(
-            title = { Text(text = if (installRunning) "正在初始化 CLI 环境…" else "初始化 CLI 环境", kind = CouiTextKind.ItemTitle, color = cs.accent) },
-            summary = { Text(text = "执行 agy install，配置 CLI 环境路径", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
-            onClick = { if (!installRunning) confirmInstall = true },
-        )
     }
 
     if (showProjectDialog) {
@@ -142,32 +133,6 @@ fun RuntimeModeAndAdvancedCard(s: AgySession) {
         )
     }
 
-    if (confirmInstall) {
-        Dialog(
-            onDismissRequest = { confirmInstall = false },
-            title = "初始化 CLI 环境",
-            confirmAction = CouiDialogAction(
-                text = "继续执行",
-                style = CouiButtonStyle.Primary,
-                onClick = {
-                    confirmInstall = false
-                    installRunning = true
-                    scope.launch {
-                        val (ok, out) = withContext(Dispatchers.IO) { s.runCliInstall() }
-                        installOutput = if (ok) "成功：$out" else "失败：$out"
-                        installRunning = false
-                    }
-                },
-            ),
-            dismissAction = CouiDialogAction(text = "取消", onClick = { confirmInstall = false }),
-        ) {
-            Text(
-                text = "将执行 agy install，会修改 CLI 自身的环境与 shell 配置，是否继续？",
-                kind = CouiTextKind.ItemSummary,
-                color = cs.onSurfaceVariant,
-            )
-        }
-    }
 }
 
 /**

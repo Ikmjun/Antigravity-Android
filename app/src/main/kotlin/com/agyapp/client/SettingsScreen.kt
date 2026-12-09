@@ -1154,47 +1154,32 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             RuntimeModeAndAdvancedCard(s)
                         }
                         item {
+                            // 版本 / 就绪状态 / ACP 合并成一行，点一行看 CLI 更新日志（原来三行信息 + 一个独立按钮）
                             Group(title = "运行环境") {
                                 SettingItem(
-                                    title = "运行时",
-                                    value = if (s.runtimeReady) "就绪" else "缺失",
+                                    title = "agy",
+                                    value = buildString {
+                                        append(if (s.runtimeReady) "就绪" else "缺失")
+                                        if (s.acpState.isNotBlank()) append(" · ").append(s.acpState)
+                                        val ver = cleanVer.takeIf { it.isNotBlank() && !it.contains("读取中") }
+                                        if (ver != null) append(" · ").append(ver)
+                                    },
                                     valueColor = if (s.runtimeReady) cs.onSurfaceVariant else cs.accent,
+                                    onClick = { showChangelog = true },
                                 )
-                                Divider()
-                                SettingItem(
-                                    title = "Root 授权",
-                                    value = if (s.suReady) "su 可用" else "未找到 su",
-                                    valueColor = if (s.suReady) cs.onSurfaceVariant else cs.accent,
-                                )
-                                Divider()
-                                SettingItem(
-                                    title = "ACP 通道",
-                                    value = s.acpState,
-                                    valueColor = if (s.acpState == "已连接") cs.accent else cs.onSurfaceVariant,
-                                )
-                                Divider()
-                                SettingItem("agy 版本", cleanVer, cs.onSurfaceVariant)
-                                Divider()
-                                SettingItem("额度", s.quota.ifEmpty { "读取中…" }, cs.onSurfaceVariant)
                             }
                         }
 
                         item {
-                            Group(title = "网络与编排") {
-                                SettingItem(
-                                    title = "网络代理 (HTTP/HTTPS)",
-                                    value = s.proxyUrl.ifBlank { "未配置" },
-                                    valueColor = if (s.proxyUrl.isBlank()) cs.onSurfaceVariant else cs.accent,
-                                    onClick = { editProxy = true },
-                                )
-                                Divider()
+                            // 网络代理在「通用」页已有，这里只留编排
+                            Group(title = "模型编排") {
                                 val orchLabel = if (s.orchestratorPlanner.isBlank() && s.orchestratorExecutor.isBlank()) {
                                     "单模型默认"
                                 } else {
                                     "${s.orchestratorPlanner.ifBlank { "-" }} / ${s.orchestratorExecutor.ifBlank { "-" }}"
                                 }
                                 SettingItem(
-                                    title = "双模型编排 (Planner / Executor)",
+                                    title = "双模型编排",
                                     value = orchLabel,
                                     valueColor = cs.onSurfaceVariant,
                                     onClick = { editOrchestrator = true },
@@ -1203,14 +1188,8 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                         }
 
                         item {
-                            Group(title = "会话维护与诊断") {
-                                SettingItem(
-                                    title = "压缩当前会话",
-                                    value = "/compact",
-                                    valueColor = cs.onSurfaceVariant,
-                                    onClick = { s.compactCurrent() },
-                                )
-                                Divider()
+                            // /compact 在输入框就能打，不再单独占一行
+                            Group(title = "会话维护") {
                                 SettingItem(
                                     title = "清理服务端会话",
                                     value = s.serverSessionCount?.let { "服务端 $it 条 · 清理" } ?: "清理",
@@ -1228,43 +1207,51 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                         }
 
                         item {
+                            // 更新类操作收成两行四颗按钮；不再把 CLI 的原始 stderr 当 footer
                             Group(
                                 title = "备份与更新",
-                                footer = if (s.initLog.isNotEmpty()) s.initLog else "原生 android_arm64 运行时位于 /data/local/tmp/agy/bin/antigravity。",
+                                footer = "运行时位于 /data/local/tmp/agy/bin/antigravity。",
                             ) {
-                                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
                                         Button(
+                                            modifier = Modifier.weight(1f),
+                                            text = if (s.initializing) "处理中…" else "检查更新",
+                                            onClick = { s.updateRuntime() },
+                                            enabled = !s.initializing,
+                                        )
+                                        Button(
+                                            modifier = Modifier.weight(1f),
                                             text = when {
                                                 s.downloadProgress != null -> "下载 ${(s.downloadProgress!! * 100).toInt()}%"
                                                 s.initializing -> "处理中…"
-                                                else -> "下载/重装运行时"
+                                                else -> "重装运行时"
                                             },
                                             onClick = { s.downloadRuntime() },
                                             enabled = !s.initializing,
                                             style = CouiButtonStyle.Primary,
                                         )
-                                        Spacer(Modifier.width(10.dp))
-                                        Button(
-                                            text = if (s.initializing) "处理中…" else "检查更新",
-                                            onClick = { s.updateRuntime() },
-                                            enabled = !s.initializing,
-                                        )
                                     }
-                                    Spacer(Modifier.height(10.dp))
-                                    Button(
-                                        text = "查看 CLI 更新日志",
-                                        onClick = { showChangelog = true },
-                                        style = CouiButtonStyle.Secondary,
+                                    Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Spacer(Modifier.height(10.dp))
-                                    Row {
-                                        Button(text = "导出会话", onClick = { s.exportSessions() })
-                                        Spacer(Modifier.width(10.dp))
-                                        Button(text = "导入会话", onClick = { importLauncher.launch("application/json") })
-                                        Spacer(Modifier.width(10.dp))
-                                        Button(text = "新对话", onClick = { s.newSession(); onClose() })
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Button(
+                                            modifier = Modifier.weight(1f),
+                                            text = "导出会话",
+                                            onClick = { s.exportSessions() },
+                                        )
+                                        Button(
+                                            modifier = Modifier.weight(1f),
+                                            text = "导入会话",
+                                            onClick = { importLauncher.launch("application/json") },
+                                        )
                                     }
                                 }
                             }
