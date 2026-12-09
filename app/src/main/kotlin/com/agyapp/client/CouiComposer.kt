@@ -16,10 +16,9 @@ import com.itos.coui.shape.CouiShape
 /**
  * 聊天输入栏（COUI 原厂 [MessageInputBar]）。
  *
- * 与原厂一致的单行结构：动作全部走 [leadingAction] / [trailingAction] / [primaryAction]，
- * 由库负责 40/48dp 触摸区、24dp 图标、日/夜配色、按压反馈与按钮语义。
- * 宿主不要自己画图标按钮（自带圆底的 Send 再套一层会变双圈），也不要额外加 footer 行——
- * 那会变成两行，和原厂的图标位置就对不上了。
+ * 附件、发送这类动作通过 [leadingAction] / [primaryAction] 交给库渲染 —— 库保证 40/48dp 触摸区、
+ * 24dp 图标、日/夜配色与按压反馈，宿主不要自己画图标按钮（自带圆底的 Send 再套一层会变双圈）。
+ * [footer] 只放装饰内容（例如上下文用量环）。运行时若有额外动作（如停止），也放在 footer 里右对齐。
  */
 @RequiresApi(34)
 @Composable
@@ -29,8 +28,8 @@ internal fun CouiChatComposer(
     placeholder: String,
     onSubmit: () -> Unit,
     leadingAction: CouiMessageInputAction? = null,
-    trailingAction: CouiMessageInputAction? = null,
     primaryAction: CouiMessageInputAction? = null,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     MessageInputBar(
         modifier = modifier,
@@ -45,7 +44,7 @@ internal fun CouiChatComposer(
         textPadding = 10.dp,
         surfacePadding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 10.dp),
         leadingAction = leadingAction,
-        trailingAction = trailingAction,
         primaryAction = primaryAction,
+        footer = footer,
     )
 }
