@@ -1,43 +1,50 @@
 package com.agyapp.client
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
-import com.itos.coui.shape.CouiShape
+import com.itos.coui.shape.CouiCapsuleShape
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
+import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
+import com.itos.coui.topappbar.CouiTopAppBarDefaults
+import com.itos.coui.topappbar.TopAppBarButton
+import com.itos.coui.topappbar.TopAppBarSurface
+
+/** `CouiTopAppBarDefaults.horizontalPadding`（12dp）在库里是 internal，这里按其值复刻。 */
+private val TopBarHorizontalPadding = 12.dp
 
 /**
- * 顶栏：一行三段式。
- * 左＝抽屉圆钮；中＝会话胶囊（标题 + 模型名，点开换模型）；右＝额度小胶囊 + 更多圆钮。
- * 不再有 30sp 大字标题，也不再单独占一行放额度。
+ * 顶栏：套 COUI `TopAppBarSurface`（渐进模糊 + 渐变由库负责），内部用 COUI 的
+ * 高度 / 水平边距 / 标题排版 token 自排一行。
+ *
+ * 左＝抽屉按钮；中＝会话胶囊（标题 + 模型名，点开换模型）；右＝更多菜单。
+ * 额度不再占独立胶囊，收进「更多」菜单里（`账号额度 · G 3% · C 78%`）。
  */
 @Composable
 internal fun ChatTopBarSection(
@@ -56,24 +63,24 @@ internal fun ChatTopBarSection(
     onOpenQuotaSheet: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    Column(
-        modifier
-            .fillMaxWidth()
-            .background(cs.background)
-            .statusBarsPadding(),
+    val titleStyle = CouiTopAppBarDefaults.titleTextStyle()
+    TopAppBarSurface(
+        modifier = modifier.fillMaxWidth(),
+        gradientColor = cs.background,
+        dark = dark,
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(60.dp)
-                .padding(horizontal = 8.dp),
+                .windowInsetsPadding(CouiTopAppBarDefaults.windowInsets)
+                .height(CouiTopAppBarDefaults.height)
+                .padding(horizontal = TopBarHorizontalPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BarRoundButton(
+            ChatBarButton(
                 icon = CouiIcons.Outlined.ListFilter,
                 description = "会话抽屉",
-                tint = cs.onSurface,
-                background = cs.surface.copy(alpha = 0.55f),
+                dark = dark,
                 onClick = onOpenDrawer,
             )
             Box(
@@ -83,22 +90,15 @@ internal fun ChatTopBarSection(
                 SessionPill(
                     title = title,
                     modelName = modelName,
+                    titleStyle = titleStyle,
                     onClick = onOpenModelPicker,
                 )
             }
-            QuotaPill(
-                quotaText = quotaText,
-                modelName = modelName,
-                dark = dark,
-                onClick = onOpenQuotaSheet,
-            )
-            Spacer(Modifier.width(6.dp))
             Box {
-                BarRoundButton(
+                ChatBarButton(
                     icon = CouiIcons.Outlined.More,
                     description = "更多",
-                    tint = cs.onSurface,
-                    background = cs.surface.copy(alpha = 0.55f),
+                    dark = dark,
                     onClick = { onShowTopMenuChange(true) },
                 )
                 Menu(
@@ -108,6 +108,11 @@ internal fun ChatTopBarSection(
                         CouiMenuItem(onNewSession, "新建对话"),
                         CouiMenuItem(onOpenTerminal, "打开终端"),
                         CouiMenuItem(onOpenBrowser, "打开浏览器"),
+                        CouiMenuItem(
+                            onOpenQuotaSheet,
+                            "账号额度 · ${quotaText.ifBlank { "读取中…" }}",
+                            dividerBefore = true,
+                        ),
                     ),
                     onItemClick = {
                         onShowTopMenuChange(false)
@@ -119,27 +124,71 @@ internal fun ChatTopBarSection(
     }
 }
 
-/** 会话胶囊：第一行标题，第二行模型名 + 下拉箭头，整块点击打开模型选择。 */
+/**
+ * 顶栏圆钮：API 34+ 直接用 COUI `TopAppBarButton`（自带两层混色材质、边光与按压反馈）；
+ * 低版本退到同形状的轻量按钮，避免 `@RequiresApi(34)` 的崩溃。
+ */
+@Composable
+private fun ChatBarButton(
+    icon: ImageVector,
+    description: String,
+    dark: Boolean,
+    onClick: () -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    if (Build.VERSION.SDK_INT >= 34) {
+        TopAppBarButton(
+            onClick = onClick,
+            style = CouiTopAppBarButtonDefaults.style(dark = dark),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = cs.onSurface,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CouiCapsuleShape)
+                .background(cs.surface.copy(alpha = 0.55f))
+                .clickable { onClick() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = cs.onSurface,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+/** 会话胶囊：标题走 COUI 顶栏排版 token（18sp），模型名走 GroupFooter（12sp）。 */
 @Composable
 private fun SessionPill(
     title: String,
     modelName: String,
+    titleStyle: androidx.compose.ui.text.TextStyle,
     onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
     Column(
         modifier = Modifier
-            .clip(CouiShape(20.dp, 3f))
-            .background(cs.surface.copy(alpha = 0.92f))
+            // 上限 260dp：标题再长也当"胶囊"，不能把整条顶栏撑成一块白板。
+            .widthIn(max = 260.dp)
+            .clip(CouiCapsuleShape)
+            .background(cs.surface.copy(alpha = 0.72f))
             .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 5.dp),
+            .padding(horizontal = 18.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
+        BasicText(
             text = title.ifBlank { "新对话" },
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = cs.onSurface,
+            style = titleStyle.copy(color = cs.onSurface),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -149,7 +198,7 @@ private fun SessionPill(
         ) {
             Text(
                 text = modelName.ifBlank { "选择模型" },
-                fontSize = 12.sp,
+                kind = CouiTextKind.GroupFooter,
                 color = cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -164,89 +213,4 @@ private fun SessionPill(
             )
         }
     }
-}
-
-/** 额度小胶囊：一个状态点 + 百分比，只显示当前模型所属档位那条额度。 */
-@Composable
-private fun QuotaPill(
-    quotaText: String,
-    modelName: String,
-    dark: Boolean,
-    onClick: () -> Unit,
-) {
-    val cs = CouiTheme.colorScheme
-    val quota = remember(quotaText, modelName) { parseQuota(quotaText, modelName) }
-    val dotColor = when {
-        quota == null -> cs.onSurfaceVariant.copy(alpha = 0.5f)
-        quota >= 50 -> ThemeTokens.success(dark)
-        quota >= 20 -> ThemeTokens.warning(dark)
-        else -> ThemeTokens.danger(dark)
-    }
-    Row(
-        modifier = Modifier
-            .clip(CouiShape(16.dp, 3f))
-            .background(cs.surface)
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(dotColor),
-        )
-        Text(
-            text = if (quota == null) "--" else "$quota%",
-            fontSize = 12.sp,
-            color = if (quota == null) cs.onSurfaceVariant else cs.onSurface,
-            maxLines = 1,
-        )
-    }
-}
-
-/** 圆底图标按钮：视觉 40dp，触控区 48dp。 */
-@Composable
-private fun BarRoundButton(
-    icon: ImageVector,
-    description: String,
-    tint: Color,
-    background: Color,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(background),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = description,
-                tint = tint,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-/**
- * 从 `G 69% · C 78%` 里取当前模型对应那一条：Gemini 取 G，Claude/GPT 取 C；
- * 缺一侧时回落到存在的那条。解析不到就返回 null（显示 `--`）。
- */
-internal fun parseQuota(quotaText: String, modelName: String): Int? {
-    val g = Regex("G\\s*(\\d+)%").find(quotaText)?.groupValues?.get(1)?.toIntOrNull()
-    val c = Regex("C\\s*(\\d+)%").find(quotaText)?.groupValues?.get(1)?.toIntOrNull()
-    val low = modelName.lowercase()
-    val preferClaude = low.contains("claude") || low.contains("gpt") || low.contains("sonnet") || low.contains("opus")
-    return if (preferClaude) c ?: g else g ?: c
 }
