@@ -386,13 +386,19 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         ?.title
                         ?.ifBlank { "新对话" }
                         ?: "新对话"
+                    val modelLabel = remember(s.model) {
+                        val (family, tier) = splitModelFamilyAndTier(s.model)
+                        if (tier.isBlank()) family else "$family $tier"
+                    }
                     ChatTopBarSection(
                         modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
                         title = currentTitle,
+                        modelName = modelLabel,
                         quotaText = s.quota,
                         dark = dark,
                         showTopMenu = showTopMenu,
                         onOpenDrawer = { drawerOpen = true },
+                        onOpenModelPicker = { modelPicker = true },
                         onShowTopMenuChange = { showTopMenu = it },
                         onNewSession = { s.newSession() },
                         onOpenTerminal = { subPage = "terminal" },
