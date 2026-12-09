@@ -102,8 +102,8 @@ internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
                     }
                     val toolArtifacts = old.tools.mapNotNull { it.imagePath }.distinct()
                     setTurn(sessionId, ctx.index, old.copy(
-                        text = ctx.acc.toString(),
-                        thoughtText = ctx.thoughtAcc.toString().trim(),
+                        text = clampStreamText(ctx.acc.toString()),
+                        thoughtText = clampStreamText(ctx.thoughtAcc.toString().trim()),
                         meta = when {
                             err != null -> "失败 · $errMsg"
                             stopped == "cancelled" -> "agy · 已停止"
@@ -186,8 +186,10 @@ internal fun AgySession.scheduleStreamFlush(sessionId: String, ctx: RunCtx) {
         if (streamFlushPending.putIfAbsent(sessionId, true) != null) return
         main.postDelayed({
             streamFlushPending.remove(sessionId)
+            // 只做 UI 状态刷新（每 chunk 一次），不写盘；写盘由 AgySession.save() 的 800ms 防抖统一负责。
+            // 截断在这里生效，保证进入 State 的流式文本有上限。
             val (textSnap, thoughtSnap) = synchronized(ctx) {
-                ctx.acc.toString() to ctx.thoughtAcc.toString()
+                clampStreamText(ctx.acc.toString()) to clampStreamText(ctx.thoughtAcc.toString())
             }
             getTurn(sessionId, ctx.index)?.let { old ->
                 if (old.text != textSnap || old.thoughtText != thoughtSnap) {

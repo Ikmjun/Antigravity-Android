@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -43,6 +44,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +67,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
@@ -94,6 +99,7 @@ internal fun TurnRow(
     }
     val cs = CouiTheme.colorScheme
     var thoughtExpanded by remember(turnIndex) { mutableStateOf(false) }
+    var thoughtFullscreen by remember(turnIndex) { mutableStateOf(false) }
     var toolsGroupExpanded by remember(turnIndex) { mutableStateOf(false) }
     val hapticCtx = LocalContext.current
     val errColor = MaterialTheme.colorScheme.error
@@ -266,6 +272,17 @@ internal fun TurnRow(
         if (turn.thoughtText.isNotBlank()) {
             val thoughtShape = CouiShape(12.dp, 3f)
             val thoughtScroll = rememberScrollState()
+            // 贴底跟随：距底部 120px（约 40dp）以内视为"看最新内容"。用户上滑后自动为 false，
+            // 由 derivedStateOf 自然失效，不需要额外的锁。
+            val followTail by remember(turnIndex) {
+                derivedStateOf { thoughtScroll.maxValue - thoughtScroll.value <= 120 }
+            }
+            LaunchedEffect(thoughtExpanded, turn.running, turn.thoughtText) {
+                // 首次布局前 maxValue 还是 0，此时不滚，等下一帧文本变化再审
+                if (thoughtExpanded && turn.running && followTail && thoughtScroll.maxValue > 0) {
+                    thoughtScroll.animateScrollTo(thoughtScroll.maxValue)
+                }
+            }
             val shimmerPhase = if (turn.running) {
                 rememberInfiniteTransition(label = "thoughtBorder").animateFloat(
                     initialValue = 0.22f,
@@ -335,6 +352,30 @@ internal fun TurnRow(
                         color = if (turn.running) cs.accent else cs.onSurface,
                         modifier = Modifier.weight(1f),
                     )
+                    Icon(
+                        imageVector = CouiIcons.Outlined.LayoutSpliced,
+                        contentDescription = "复制思考内容",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .size(16.dp)
+                            .clickable {
+                                AgentHaptics.tap(hapticCtx)
+                                onCopyBlock(turn.thoughtText)
+                            },
+                    )
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Scan,
+                        contentDescription = "全屏查看思考过程",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(start = 10.dp)
+                            .size(16.dp)
+                            .clickable {
+                                AgentHaptics.tap(hapticCtx)
+                                thoughtFullscreen = true
+                            },
+                    )
                     Text(
                         text = if (thoughtExpanded) "⌃" else "⌄",
                         kind = CouiTextKind.GroupFooter,
@@ -370,16 +411,72 @@ internal fun TurnRow(
                         )
                     }
                 } else if (turn.running) {
-                    val previewLines = turn.thoughtText.trim().lines().filter { it.isNotBlank() }.takeLast(2).joinToString("\n")
-                    if (previewLines.isNotEmpty()) {
+                    // 只从尾部反向扫描取最后两个非空行，running 时文本每帧都可能变但重算只有 O(尾部)
+                    val thoughtPreview = remember(turn.thoughtText) { tailNonBlankLines(turn.thoughtText) }
+                    if (thoughtPreview.isNotEmpty()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = previewLines,
+                            text = thoughtPreview,
                             kind = CouiTextKind.GroupFooter,
                             color = cs.onSurfaceVariant.copy(alpha = 0.85f),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+            }
+
+            if (thoughtFullscreen) {
+                // 全屏查看长思考：内容复用 chunkThoughtText 分段渲染，绝不把几万字塞进单个 Text
+                Dialog(
+                    onDismissRequest = { thoughtFullscreen = false },
+                    properties = DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .background(cs.background)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "思考过程",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = CouiIcons.Outlined.Close,
+                                contentDescription = "关闭",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable {
+                                        AgentHaptics.tap(hapticCtx)
+                                        thoughtFullscreen = false
+                                    },
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        val fullChunks = remember(turn.thoughtText) { chunkThoughtText(turn.thoughtText) }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            fullChunks.forEach { seg ->
+                                Text(
+                                    text = seg,
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -638,4 +735,34 @@ internal fun chunkThoughtText(text: String, chunkSize: Int = 1200): List<String>
         start = end
     }
     return out
+}
+
+/**
+ * 从字符串尾部反向扫描，只取最后 [count] 个非空行（用 lastIndexOf 风格的反向遍历）。
+ * 折叠态预览每帧都会用到它，所以不能对全文做 lines()/filter/joinToString（几万字时全是临时对象）。
+ */
+private fun tailNonBlankLines(text: String, count: Int = 2): String {
+    if (count <= 0 || text.isEmpty()) return ""
+    val picked = ArrayList<String>(count)
+    var end = text.length
+    while (end > 0 && picked.size < count) {
+        // 先跳过行尾的空白/回车，保持行内容不含尾随空白
+        var i = end - 1
+        while (i >= 0 && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r')) i--
+        val lineEnd = i + 1
+        var start = i
+        while (start >= 0 && text[start] != '\n') start--
+        if (i >= 0) {
+            val line = text.substring(start + 1, lineEnd)
+            if (line.isNotBlank()) picked.add(line)
+        }
+        end = start
+    }
+    if (picked.isEmpty()) return ""
+    val sb = StringBuilder()
+    for (idx in picked.indices.reversed()) {
+        if (sb.isNotEmpty()) sb.append('\n')
+        sb.append(picked[idx])
+    }
+    return sb.toString()
 }

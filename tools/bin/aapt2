@@ -1,0 +1,13 @@
+#!/bin/sh
+# aapt2 wrapper（agyapp 工程内自带，用于本机 Debian chroot 构建）
+#
+# 系统 build-tools 里的 aapt2 是 x86-64 ELF，本机是 arm64，跑不了；
+# 改用 Termux 的 aarch64 aapt2（bionic 二进制，interpreter 为 /system/bin/linker64）。
+# chroot 里没有 /system/bin/linker64（Android 14+ 已迁到 /apex），
+# 因此把宿主的 linker64 复制到 tools/bin/linker64，由这里显式加载。
+#
+# 文件名必须以 aapt2 结尾：AGP 对自定义 aapt2 路径用 endsWith("aapt2") 校验。
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+TERMUX=/workspace/balance-island/tools/termux/data/data/com.termux/files/usr
+export LD_LIBRARY_PATH="$ROOT/lib64:$TERMUX/lib"
+exec "$ROOT/bin/linker64" "$TERMUX/bin/aapt2" "$@"

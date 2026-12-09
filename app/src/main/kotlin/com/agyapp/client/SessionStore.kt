@@ -126,13 +126,14 @@ class SessionStore(private val file: File) {
         t.artifacts.forEach { arts.put(it) }
         return JSONObject()
             .put("role", t.role.name)
-            .put("text", t.text)
+            // 落盘前再兜一次截断：防止旧数据 / 其他写入路径把超长流式文本写进 sessions.json
+            .put("text", clampStreamText(t.text))
             .put("meta", t.meta)
             .put("imagePath", t.imagePath ?: "")
             .put("imagePaths", imgs)
             .put("files", filesArr)
             .put("thought", t.thought)
-            .put("thoughtText", t.thoughtText)
+            .put("thoughtText", clampStreamText(t.thoughtText))
             .put("runId", t.runId)
             .put("status", t.status.name)
             .put("changedFiles", changed)

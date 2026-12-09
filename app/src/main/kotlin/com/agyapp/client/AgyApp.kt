@@ -3,6 +3,7 @@ package com.agyapp.client
 import android.app.Application
 import android.content.Context
 import android.os.PowerManager
+import android.util.Log
 
 /**
  * 进程级单例托管会话与控机 Bridge：
@@ -27,10 +28,26 @@ class AgyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 崩溃兜底：尽早安装（幂等），失败的异常仍会交给系统原 handler
+        CrashLogger.install(this)
         AppPrefs.init(this)
         SecurityAuditStore.init(this)
         bridge = PhoneBridgeServer(this) {
             session.refreshRuntime()
+        }
+        reportPendingCrashes()
+    }
+
+    /** 上次运行留下的崩溃记录：只打日志，不弹窗，避免干扰启动流程。 */
+    private fun reportPendingCrashes() {
+        runCatching {
+            val pending = CrashLogger.pendingCrashes(this)
+            if (pending.isNotEmpty()) {
+                Log.w(
+                    TAG,
+                    "检测到 ${pending.size} 个未处理崩溃记录，目录 ${CrashLogger.dir(this).absolutePath}，最新 ${pending.first().absolutePath}",
+                )
+            }
         }
     }
 
@@ -56,6 +73,10 @@ class AgyApp : Application() {
         } else {
             bridge.stop()
         }
+    }
+
+    private companion object {
+        const val TAG = "AgyApp"
     }
 }
 

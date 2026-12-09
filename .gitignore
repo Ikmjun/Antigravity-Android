@@ -7,3 +7,7 @@ local.properties
 *.aab
 *.log
 .DS_Store
+
+# 本机构建用的 aapt2 二进制（从宿主复制，不入库，重建方式见 tools/bin/aapt2 注释）
+tools/bin/linker64
+tools/lib64/

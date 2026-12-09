@@ -25,6 +25,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +46,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import kotlinx.coroutines.delay
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -396,6 +400,40 @@ private fun highlightCodeUncached(code: String, lang: String, isDark: Boolean): 
     }
 }
 
+/** 超过这个字符数就认为"流式解析有成本"，开始降频采样。 */
+private const val STREAM_PARSE_HEAVY_CHARS = 4000
+
+/** 长文本流式渲染的采样间隔。 */
+private const val STREAM_PARSE_SAMPLE_MS = 140L
+
+/**
+ * 流式文本降频采样：把高频变化的 [text] 收敛成变化更慢的渲染值。
+ *
+ * 背景：流式输出每 ~50ms 就 flush 一次新文本，`remember(text) { parseMarkdown(text) }`
+ * 会因此每 50ms 全量重新解析整段 markdown，长回复时是持续的 CPU 抖动。
+ * - 非追加式变化（切会话 / 重试 / 编辑）立即切换，避免闪旧内容；
+ * - 追加式变化（流式输出）在长文本时按 [STREAM_PARSE_SAMPLE_MS] 采样；
+ * - 文本停止增长后循环会把最新值追平，最终内容不会缺尾。
+ */
+@Composable
+private fun rememberStreamStableText(text: String): String {
+    val latest = rememberUpdatedState(text)
+    var stable by remember { mutableStateOf(text) }
+    LaunchedEffect(text) {
+        if (!text.startsWith(stable)) stable = text
+    }
+    if (text.length > STREAM_PARSE_HEAVY_CHARS) {
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(STREAM_PARSE_SAMPLE_MS)
+                val t = latest.value
+                if (t != stable) stable = t
+            }
+        }
+    }
+    return stable
+}
+
 @Composable
 fun MarkdownBody(
     text: String,
@@ -405,7 +443,8 @@ fun MarkdownBody(
     fontScale: Float = 1.0f,
     onCopy: (String) -> Unit = {},
 ) {
-    val blocks = remember(text) { parseMarkdown(text) }
+    val renderText = rememberStreamStableText(text)
+    val blocks = remember(renderText) { parseMarkdown(renderText) }
     if (blocks.isEmpty()) return
 
     val isDark = color.luminance() > 0.5f
