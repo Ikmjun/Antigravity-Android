@@ -98,119 +98,110 @@ fun AccountStatusAndPingCard(s: AgySession) {
         tokenStatus = withContext(Dispatchers.IO) { AccountVault.readTokenStatus() }
     }
 
-    Group(title = "账号与多账号管理") {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+    Group(title = "账号管理") {
+        // 当前账号概览
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AccountAvatar(account = activeAcc, size = 42.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = activeAcc?.displayName?.ifBlank { activeAcc.email } ?: "未登录 Google 账号",
-                        kind = CouiTextKind.ItemTitle,
-                        color = cs.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = tokenStatus,
-                        kind = CouiTextKind.ItemSummary,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            AccountAvatar(account = activeAcc, size = 40.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = activeAcc?.displayName?.ifBlank { activeAcc.email } ?: "未登录 Google 账号",
+                    kind = CouiTextKind.ItemTitle,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = tokenStatus,
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
+        }
 
-            if (savedAccounts.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "已保存账号（${savedAccounts.size}）· 点击切换",
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.onSurfaceVariant,
-                    )
-                    savedAccounts.forEach { acc ->
-                        val isActive = acc.id == s.activeAccountId
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    if (isActive) cs.accent.copy(alpha = 0.12f) else cs.background,
-                                    androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                                )
-                                .clickable(enabled = !isActive) { s.switchAccount(acc.id) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            AccountAvatar(account = acc, size = 32.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = acc.displayName.ifBlank { acc.email.ifBlank { acc.id } },
-                                    kind = CouiTextKind.ItemTitle,
-                                    color = cs.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (acc.email.isNotBlank() && acc.displayName.isNotBlank() && acc.email != acc.displayName) {
-                                    Text(
-                                        text = acc.email,
-                                        kind = CouiTextKind.GroupFooter,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            if (isActive) {
-                                Text(
-                                    text = "当前",
-                                    kind = CouiTextKind.GroupFooter,
-                                    color = ThemeTokens.success(isDark),
-                                )
-                            } else {
-                                Text(
-                                    text = "删除",
-                                    kind = CouiTextKind.GroupFooter,
-                                    color = ThemeTokens.danger(isDark),
-                                    modifier = Modifier
-                                        .clickable { s.removeAccount(acc.id) }
-                                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                                )
-                            }
+        // 多账号切换列表（仅在有多个账号或非当前账号时展示，避免与顶部重复）
+        if (savedAccounts.size > 1) {
+            savedAccounts.forEach { acc ->
+                val isActive = acc.id == s.activeAccountId || (s.activeAccountId == null && acc == activeAcc)
+                Divider()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isActive) { s.switchAccount(acc.id) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    AccountAvatar(account = acc, size = 32.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = acc.displayName.ifBlank { acc.email.ifBlank { acc.id } },
+                            kind = CouiTextKind.ItemTitle,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (acc.email.isNotBlank() && acc.email != acc.displayName) {
+                            Text(
+                                text = acc.email,
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
+                    }
+                    if (isActive) {
+                        Text(
+                            text = "当前使用",
+                            kind = CouiTextKind.ItemSummary,
+                            color = ThemeTokens.success(isDark),
+                        )
+                    } else {
+                        Text(
+                            text = "删除",
+                            kind = CouiTextKind.ItemSummary,
+                            color = ThemeTokens.danger(isDark),
+                            modifier = Modifier
+                                .clickable { s.removeAccount(acc.id) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
                     }
                 }
             }
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    text = "+ 添加新账号",
-                    style = CouiButtonStyle.Primary,
-                    onClick = { s.addNewAccount() },
-                    modifier = Modifier.weight(1f),
+        Divider()
+        Item(
+            title = { Text(text = "添加新账号", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+            summary = { Text(text = "保留当前账号并登录新 Google 账号", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            onClick = { s.addNewAccount() },
+        )
+        Divider()
+        Item(
+            title = { Text(text = "同步当前账号", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+            summary = { Text(text = "将本机当前凭据写入多账号列表", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            onClick = { s.saveAsAccount("") },
+        )
+        Divider()
+        Item(
+            title = { Text(text = "检测 OAuth 连通性", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+            summary = {
+                Text(
+                    text = if (pinging) "正在检测连通性…" else (pingResult ?: "测试与 Google OAuth 的网络连通性"),
+                    kind = CouiTextKind.ItemSummary,
+                    color = if (pingResult != null) cs.accent else cs.onSurfaceVariant,
                 )
-                Button(
-                    text = "同步当前账号",
-                    style = CouiButtonStyle.Secondary,
-                    onClick = { s.saveAsAccount("") },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            pingResult?.let {
-                Text(text = it, kind = CouiTextKind.GroupFooter, color = cs.accent)
-            }
-            Button(
-                text = if (pinging) "正在检测连通性…" else "一键检测 OAuth 连通性",
-                style = CouiButtonStyle.Secondary,
-                enabled = !pinging,
-                onClick = {
+            },
+            onClick = {
+                if (!pinging) {
                     pinging = true
                     scope.launch {
                         val (_, msg) = withContext(Dispatchers.IO) {
@@ -219,10 +210,9 @@ fun AccountStatusAndPingCard(s: AgySession) {
                         pingResult = msg
                         pinging = false
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+                }
+            },
+        )
     }
 }
 
