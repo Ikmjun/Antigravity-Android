@@ -83,6 +83,7 @@ import com.itos.coui.slider.Slider
 import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
@@ -321,14 +322,11 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     value = if (s.mcpServers.isEmpty()) "未配置" else "${s.mcpServers.size} 项",
                                     valueColor = cs.onSurfaceVariant,
                                     icon = CouiIcons.Outlined.CloudLink,
-                                    showArrow = s.mcpServers.isNotEmpty(),
+                                    showArrow = true,
                                     onClick = {
-                                        if (s.mcpServers.isEmpty()) {
-                                            newMcp = true
-                                        } else {
-                                            s.refreshExtras()
-                                            page = SettingsPage.Mcp
-                                        }
+                                        // 统一进页面：列表 / 空态 / 添加入口都在页内，点一下不再直接弹窗
+                                        s.refreshExtras()
+                                        page = SettingsPage.Mcp
                                     },
                                 )
                                 Divider()
@@ -793,6 +791,25 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         valueColor = MaterialTheme.colorScheme.error,
                                         onClick = { pendingDeleteMcp = mcp },
                                     )
+                                }
+                                if (s.mcpServers.isEmpty()) {
+                                    Divider()
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    ) {
+                                        Text(
+                                            text = "还没有配置 MCP 服务",
+                                            kind = CouiTextKind.ItemTitle,
+                                            color = cs.onSurface,
+                                        )
+                                        Text(
+                                            text = "添加后可把外部工具或自建服务接入会话",
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                                 Divider()
                                 SettingItem(
@@ -1931,20 +1948,13 @@ private fun WorkspaceDialog(onCancel: () -> Unit, onConfirm: (String, String) ->
 
 @Composable
 private fun DialogField(value: String, onValueChange: (String) -> Unit, placeholder: String) {
-    val cs = CouiTheme.colorScheme
-    BasicTextField(
+    // COUI 规范：弹窗内输入用 textfield.UnderlinedTextField（焦点展开下划线 + 清除按钮），
+    // 不再自绘灰底圆角输入块
+    UnderlinedTextField(
+        modifier = Modifier.fillMaxWidth(),
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = TextStyle(fontSize = 15.sp, color = cs.onSurface),
-        cursorBrush = SolidColor(cs.accent),
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(cs.surface.copy(alpha = 0.65f), CouiShape(12.dp, 3f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        decorationBox = { inner ->
-            if (value.isEmpty()) Text(text = placeholder, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-            inner()
-        },
+        placeholder = placeholder,
+        clearable = value.isNotEmpty(),
     )
 }
