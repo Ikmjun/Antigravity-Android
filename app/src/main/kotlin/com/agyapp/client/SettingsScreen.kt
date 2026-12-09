@@ -71,6 +71,7 @@ import com.itos.coui.dialog.CouiSingleChoiceItem
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.InputDialog
 import com.itos.coui.dialog.SingleChoiceDialog
+import com.itos.coui.progressbar.ConicGlowProgressBar
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
@@ -95,7 +96,7 @@ private enum class SettingsPage(val title: String) {
     Home("设置"),
     Appearance("外观与主题"),
     Workspace("工作区与账号"),
-    Skills("Skills"),
+    Extensions("扩展"),
     Mcp("MCP 服务"),
     Cron("定时任务"),
     Memory("长期记忆库"),
@@ -103,7 +104,6 @@ private enum class SettingsPage(val title: String) {
     Permissions("权限与安全"),
     Runtime("运行环境与备份"),
     LinuxEnv("Linux 环境"),
-    Plugins("插件管理"),
     Agents("子代理"),
 }
 
@@ -302,14 +302,17 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                         item {
                             Group(title = "扩展与任务") {
                                 SettingItem(
-                                    title = "Skills",
-                                    value = if (s.skillList.isEmpty()) "未配置" else "${s.skillList.size} 项",
+                                    title = "扩展",
+                                    value = listOfNotNull(
+                                        "${s.skillList.size} 个 Skill".takeIf { s.skillList.isNotEmpty() },
+                                        s.pluginCount.ifBlank { null }?.let { "插件 $it" },
+                                    ).joinToString(" · ").ifBlank { "未配置" },
                                     valueColor = cs.onSurfaceVariant,
                                     icon = CouiIcons.Outlined.WandSpark,
-                                    showArrow = s.skillList.isNotEmpty(),
+                                    showArrow = true,
                                     onClick = {
                                         s.refreshExtras()
-                                        page = SettingsPage.Skills
+                                        page = SettingsPage.Extensions
                                     },
                                 )
                                 Divider()
@@ -343,15 +346,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         }
                                     },
                                 )
-                                Divider()
-                                SettingItem(
-                                    title = "插件管理",
-                                    value = "管理",
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.More,
-                                    showArrow = true,
-                                    onClick = { page = SettingsPage.Plugins },
-                                )
+
                                 Divider()
                                 SettingItem(
                                     title = "子代理",
@@ -502,15 +497,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     showArrow = true,
                                     onClick = { page = SettingsPage.Runtime },
                                 )
-                                Divider()
-                                SettingItem(
-                                    title = "Linux 独立环境",
-                                    value = if (isAgyLinuxInstalled()) "Ubuntu 24.04" else "未安装",
-                                    valueColor = if (isAgyLinuxInstalled()) cs.accent else cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.LayoutSpliced,
-                                    showArrow = true,
-                                    onClick = { page = SettingsPage.LinuxEnv },
-                                )
+
                                 Divider()
                                 Row(
                                     modifier = Modifier
@@ -759,7 +746,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                         }
                     }
 
-                    SettingsPage.Skills -> SettingsLazyList(pad) {
+                    SettingsPage.Extensions -> SettingsLazyList(pad) {
                         item {
                             Group(
                                 title = "内置 Skills（${s.skillList.size}）",
@@ -786,16 +773,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             }
                         }
 
-                        item {
-                            Group(title = "插件") {
-                                SettingItem(
-                                    title = "已安装插件",
-                                    value = s.pluginCount.ifEmpty { "读取中…" },
-                                    valueColor = cs.onSurfaceVariant,
-                                    onClick = { s.refreshExtras() },
-                                )
-                            }
-                        }
+                        item { PluginManagerPanel(s) }
                     }
 
                     SettingsPage.Mcp -> SettingsLazyList(pad) {
@@ -947,10 +925,11 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
 
                         item {
                             Group(title = "系统权限与保活") {
+                                val a11yGranted by rememberA11yGranted()
                                 SettingItem(
                                     title = "无障碍控机",
-                                    value = if (s.a11yReady) "已开启" else "未开启（去授权）",
-                                    valueColor = if (s.a11yReady) cs.onSurfaceVariant else cs.accent,
+                                    value = if (a11yGranted) "已开启" else "未开启（去授权）",
+                                    valueColor = if (a11yGranted) cs.onSurfaceVariant else cs.accent,
                                     onClick = {
                                         runCatching {
                                             ctx.startActivity(
@@ -1172,6 +1151,13 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     valueColor = if (s.runtimeReady) cs.onSurfaceVariant else cs.accent,
                                     onClick = { showChangelog = true },
                                 )
+                                Divider()
+                                SettingItem(
+                                    title = "Linux 独立环境",
+                                    value = "管理",
+                                    valueColor = cs.accent,
+                                    onClick = { page = SettingsPage.LinuxEnv },
+                                )
                             }
                         }
 
@@ -1243,6 +1229,17 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                             style = CouiButtonStyle.Primary,
                                         )
                                     }
+                                    // 下载/重装期间用 COUI 的锥光进度条给出确定进度，不再只靠按钮文字变
+                                    if (s.initializing || s.downloadProgress != null) {
+                                        ConicGlowProgressBar(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(40.dp),
+                                            progress = (s.downloadProgress ?: 0f).coerceIn(0f, 1f),
+                                            playing = true,
+                                            onSeek = null,
+                                        )
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1280,10 +1277,6 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             }
                         }
                     }
-                    SettingsPage.Plugins -> SettingsLazyList(pad) {
-                        item { PluginManagerPanel(s) }
-                    }
-
                     SettingsPage.Agents -> SettingsLazyList(pad) {
                         item { AgentsListPanel(s) }
                     }

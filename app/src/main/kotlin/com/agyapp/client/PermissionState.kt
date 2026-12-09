@@ -72,3 +72,30 @@ fun rememberPermissionGranted(permission: String): State<Boolean> {
     }
     return state
 }
+
+/**
+ * 本应用的无障碍服务是否被系统启用；返回前台时重读。
+ * 以前这行读的是会话里的 `a11yReady`，只有 refreshRuntime() 才更新，
+ * 用户去系统里开完权限回来仍显示「未开启」。
+ */
+@Composable
+fun rememberA11yGranted(): State<Boolean> {
+    val ctx = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    fun check(): Boolean = runCatching {
+        val enabled = Settings.Secure.getInt(ctx.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+        val services = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        enabled && services.split(':').any {
+            it.startsWith(ctx.packageName) && it.contains(AgyAccessibilityService::class.java.simpleName)
+        }
+    }.getOrDefault(false)
+    val state = remember(ctx) { mutableStateOf(check()) }
+    DisposableEffect(owner, ctx) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) state.value = check()
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    return state
+}
