@@ -90,6 +90,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -108,6 +109,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.effect.drawCouiGradientBackdrop
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
@@ -325,6 +329,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         val drawerProgress = remember { Animatable(0f) }
         var bottomBarHeightPx by remember { mutableStateOf(0) }
         var topBarHeightPx by remember { mutableStateOf(0) }
+        // 底栏模糊用的正文录制：Scaffold 自己的 backdrop 在库里是 internal，这里单独录一份。
+        val pageBackdrop = rememberCouiBackdrop()
         LaunchedEffect(drawerOpen) {
             drawerProgress.animateTo(
                 targetValue = if (drawerOpen) 1f else 0f,
@@ -412,14 +418,26 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             .fillMaxWidth()
                             .onSizeChanged { bottomBarHeightPx = it.height },
                     ) {
+                        // COUI 渐进模糊：库的梯度是"顶部最糊"，这里把背景层纵向翻转，
+                        // 于是底栏变成"贴着底部最糊、往上渐清"。
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .graphicsLayer { scaleY = -1f }
+                                .drawCouiGradientBackdrop(
+                                    backdrop = pageBackdrop,
+                                    fadeHeightPx = with(density) { BottomBarBlurFade.toPx() },
+                                    referenceBlurRadiusPx = with(density) { BottomBarBlurRadius.toPx() },
+                                ),
+                        )
                         Box(
                             Modifier
                                 .matchParentSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        0f to Color.Transparent,
-                                        0.42f to cs.background.copy(alpha = 0.72f),
-                                        1f to cs.background,
+                                        0f to cs.background.copy(alpha = 0.42f),
+                                        0.18f to cs.background.copy(alpha = 0.74f),
+                                        1f to cs.background.copy(alpha = 0.96f),
                                     ),
                                 ),
                         )
@@ -477,11 +495,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             visible = !s.running && !s.isPaused && input.text.isEmpty() && attachments.isEmpty(),
                             enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 2 },
                             exit = fadeOut(tween(120)),
-                            // 快捷行原本浮在渐变最淡的一段上，正文会透上来压住"agy · 思考"那行；
-                            // 列表已经物理内缩，这里再铺一层实底，边界那几像素的残影也一并盖掉。
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(cs.background),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             QuickCommandBar(
                                 s = s,
@@ -774,22 +788,21 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                     val overscroll = rememberCouiOverscrollEffect()
                     val measuredBottomDp = with(density) { bottomBarHeightPx.toDp() }
                     val measuredTopDp = with(density) { topBarHeightPx.toDp() }
-                    // 物理占位：列表视口本身避开顶栏与底栏。contentPadding 只决定首尾留白，
-                    // 滚动过程中条目照样会画进 padding 区域，于是正文会盖在额度胶囊／快捷行下面；
-                    // 这里改用真实布局内缩，正文永远不进入两条栏位。
+                    // 要让顶栏/底栏的模糊有内容可糊，正文必须能从两条栏位下面滚过，
+                    // 所以这里回到 contentPadding（真实内缩会让栏位底下永远只有纯色）。
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .padding(
-                                top = maxOf(padding.calculateTopPadding(), measuredTopDp),
-                                bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp),
-                            ),
+                            .couiBackdrop(pageBackdrop),
                     ) {
                         LazyColumn(
                             state = listState,
                             overscrollEffect = overscroll,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp),
+                            contentPadding = PaddingValues(
+                                top = maxOf(padding.calculateTopPadding(), measuredTopDp) + 12.dp,
+                                bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 16.dp,
+                            ),
                         ) {
                             itemsIndexed(
                                 items = s.turns,
@@ -837,7 +850,10 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 14.dp),
+                                .padding(
+                                    end = 16.dp,
+                                    bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 14.dp,
+                                ),
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -1125,3 +1141,6 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
     }
 }
 
+/** 底栏模糊带的渐隐高度与参考半径，与 COUI 顶栏同一套量级。 */
+private val BottomBarBlurFade = 110.dp
+private val BottomBarBlurRadius = 10.8.dp

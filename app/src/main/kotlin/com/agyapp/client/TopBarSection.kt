@@ -67,6 +67,9 @@ internal fun ChatTopBarSection(
     TopAppBarSurface(
         modifier = modifier.fillMaxWidth(),
         gradientColor = cs.background,
+        // 遮罩留一点透明度 + 打开 COUI 渐进模糊，抬起来才能糊住下面滚过去的正文。
+        backgroundAlpha = 0.68f,
+        useCouiBlur = true,
         dark = dark,
     ) {
         Row(
@@ -181,7 +184,7 @@ private fun SessionPill(
             // 上限 260dp：标题再长也当"胶囊"，不能把整条顶栏撑成一块白板。
             .widthIn(max = 260.dp)
             .clip(CouiCapsuleShape)
-            .background(cs.surface.copy(alpha = 0.72f))
+            .background(cs.surface.copy(alpha = 0.86f))
             .clickable { onClick() }
             .padding(horizontal = 18.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
