@@ -568,6 +568,53 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 }
                             }
                         }
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            CouiChatComposer(
+                                modifier = Modifier.fillMaxWidth(),
+                                state = input,
+                                placeholder = when {
+                                    s.running -> "正在跑，可排队..."
+                                    s.isPaused -> "已暂停，输入新指令或点上方继续..."
+                                    attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
+                                    else -> "输入指令或问题..."
+                                },
+                                running = s.running,
+                                onSubmit = { submit(s, input, attachments.toList()) { attachments.clear() } },
+                                onStop = { s.stop() },
+                                onAttach = { showAttachMenu = true },
+                                onContext = { showContextSheet = true },
+                            )
+                            // 附件菜单改成输入栏外部浮层（组件只暴露按钮回调）
+                            Menu(
+                                expanded = showAttachMenu,
+                                onDismissRequest = { showAttachMenu = false },
+                                items = listOf(
+                                    CouiMenuItem("image", "相册"),
+                                    CouiMenuItem("file", "文件"),
+                                    CouiMenuItem("camera", "拍照"),
+                                ),
+                                onItemClick = { clicked ->
+                                    showAttachMenu = false
+                                    when (clicked.value) {
+                                        "image" -> pickImage.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        )
+                                        "file" -> pickFiles.launch(arrayOf("*/*"))
+                                        "camera" -> {
+                                            runCatching {
+                                                val dir = File(ctx.cacheDir, "attachments").apply { mkdirs() }
+                                                val f = File(dir, "cam_${System.currentTimeMillis()}.jpg")
+                                                val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+                                                cameraOutputUri = u
+                                                takePicture.launch(u)
+                                            }.onFailure {
+                                                showToast("无法打开相机")
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                        } else {
                         val composerShape = CouiShape(24.dp, 3f)
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -760,6 +807,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 }
                             }
                         }
+                        }
+
                         }
                     }
                 },
