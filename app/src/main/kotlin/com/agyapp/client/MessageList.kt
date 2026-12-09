@@ -23,6 +23,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,8 +50,13 @@ import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -257,6 +265,7 @@ internal fun TurnRow(
 
         if (turn.thoughtText.isNotBlank()) {
             val thoughtShape = CouiShape(12.dp, 3f)
+            val thoughtScroll = rememberScrollState()
             val shimmerPhase = if (turn.running) {
                 rememberInfiniteTransition(label = "thoughtBorder").animateFloat(
                     initialValue = 0.22f,
@@ -265,18 +274,29 @@ internal fun TurnRow(
                     label = "thoughtBorderAlpha",
                 ).value
             } else 0f
+            // 渐变描边必须自绘。Modifier.border(brush = ...) 内部会把渐变预渲染成
+            // (宽+2R) x (高+2R) x 4B 的位图；长思考展开后高度上万 dp，位图超过
+            // Canvas 100MB 上限会直接抛 RuntimeException 闪退（曾实测 358MB 崩）。
             val borderModifier = if (turn.running) {
-                Modifier.border(
-                    width = 1.dp,
-                    brush = Brush.linearGradient(
+                Modifier.drawWithCache {
+                    val outline = thoughtShape.createOutline(size, layoutDirection, this)
+                    val borderPath = Path().apply { addOutline(outline) }
+                    val shimmerBrush = Brush.linearGradient(
                         listOf(
                             cs.accent.copy(alpha = shimmerPhase),
                             cs.accent.copy(alpha = shimmerPhase * 0.28f),
                             cs.accent.copy(alpha = shimmerPhase * 0.85f),
                         ),
-                    ),
-                    shape = thoughtShape,
-                )
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    // 描边居中画，外层 .clip(thoughtShape) 会裁掉外侧一半，故宽度取 2 倍
+                    val strokeWidth = 1.dp.toPx() * 2f
+                    onDrawWithContent {
+                        drawContent()
+                        drawPath(borderPath, brush = shimmerBrush, style = Stroke(width = strokeWidth))
+                    }
+                }
             } else {
                 Modifier.border(0.7.dp, cs.outlineVariant.copy(alpha = 0.45f), thoughtShape)
             }
@@ -323,11 +343,32 @@ internal fun TurnRow(
                 }
                 if (thoughtExpanded) {
                     Spacer(Modifier.height(5.dp))
-                    Text(
-                        text = turn.thoughtText,
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.onSurfaceVariant,
-                    )
+                    val thoughtChunks = remember(turn.thoughtText) { chunkThoughtText(turn.thoughtText) }
+                    if (thoughtChunks.size > 1) {
+                        // 分段渲染 + 限高滚动：单个 Paragraph 扛几万字符排版会卡主线程
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(thoughtScroll),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                thoughtChunks.forEach { seg ->
+                                    Text(
+                                        text = seg,
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = turn.thoughtText,
+                            kind = CouiTextKind.GroupFooter,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
                 } else if (turn.running) {
                     val previewLines = turn.thoughtText.trim().lines().filter { it.isNotBlank() }.takeLast(2).joinToString("\n")
                     if (previewLines.isNotEmpty()) {
@@ -579,5 +620,22 @@ internal fun TurnRow(
     }
 }
 
-
-
+/**
+ * 把超长思考文本切成可独立排版的段落。
+ * Compose 单个 Paragraph 承载数万字符时排版开销随长度线性上升，分段后每次只排一段。
+ */
+internal fun chunkThoughtText(text: String, chunkSize: Int = 1200): List<String> {
+    if (text.length <= chunkSize) return listOf(text)
+    val out = ArrayList<String>(text.length / chunkSize + 2)
+    var start = 0
+    while (start < text.length) {
+        var end = minOf(start + chunkSize, text.length)
+        if (end < text.length) {
+            val nl = text.lastIndexOf('\n', end - 1)
+            if (nl >= start + chunkSize / 2) end = nl + 1
+        }
+        out.add(text.substring(start, end))
+        start = end
+    }
+    return out
+}
