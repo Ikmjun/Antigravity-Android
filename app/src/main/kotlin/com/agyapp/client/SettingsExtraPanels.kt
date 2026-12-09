@@ -82,22 +82,23 @@ fun FontSizeAndOledCard() {
  */
 @Composable
 fun AccountStatusAndPingCard(s: AgySession) {
-    val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
     val scope = rememberCoroutineScope()
-    val savedAccounts = remember(s.accounts, s.activeAccountId) { AccountVault.load(ctx) }
-    val activeAcc = remember(savedAccounts, s.activeAccountId) {
-        savedAccounts.firstOrNull { it.id == s.activeAccountId } ?: savedAccounts.firstOrNull()
-    }
-    var tokenStatus by remember(s.activeAccountId) { mutableStateOf("正在读取凭证状态…") }
+    val savedAccounts = s.savedAccounts
+    val activeAcc = savedAccounts.firstOrNull { it.id == s.activeAccountId } ?: savedAccounts.firstOrNull()
+    var tokenStatus by remember(s.activeAccountId, savedAccounts.size) { mutableStateOf("正在读取凭证状态…") }
     var pingResult by remember { mutableStateOf<String?>(null) }
     var pinging by remember { mutableStateOf(false) }
 
-    LaunchedEffect(s.activeAccountId) {
+    LaunchedEffect(Unit) {
+        s.refreshAccounts()
+    }
+    LaunchedEffect(s.activeAccountId, savedAccounts.size) {
         tokenStatus = withContext(Dispatchers.IO) { AccountVault.readTokenStatus() }
     }
 
-    Group(title = "当前账号") {
+    Group(title = "账号与多账号管理") {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -122,6 +123,86 @@ fun AccountStatusAndPingCard(s: AgySession) {
                     )
                 }
             }
+
+            if (savedAccounts.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "已保存账号（${savedAccounts.size}）· 点击切换",
+                        kind = CouiTextKind.GroupFooter,
+                        color = cs.onSurfaceVariant,
+                    )
+                    savedAccounts.forEach { acc ->
+                        val isActive = acc.id == s.activeAccountId
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (isActive) cs.accent.copy(alpha = 0.12f) else cs.background,
+                                    androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                )
+                                .clickable(enabled = !isActive) { s.switchAccount(acc.id) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            AccountAvatar(account = acc, size = 32.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = acc.displayName.ifBlank { acc.email.ifBlank { acc.id } },
+                                    kind = CouiTextKind.ItemTitle,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (acc.email.isNotBlank() && acc.displayName.isNotBlank() && acc.email != acc.displayName) {
+                                    Text(
+                                        text = acc.email,
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (isActive) {
+                                Text(
+                                    text = "当前",
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = ThemeTokens.success(isDark),
+                                )
+                            } else {
+                                Text(
+                                    text = "删除",
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = ThemeTokens.danger(isDark),
+                                    modifier = Modifier
+                                        .clickable { s.removeAccount(acc.id) }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    text = "+ 添加新账号",
+                    style = CouiButtonStyle.Primary,
+                    onClick = { s.addNewAccount() },
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    text = "同步当前账号",
+                    style = CouiButtonStyle.Secondary,
+                    onClick = { s.saveAsAccount("") },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
             pingResult?.let {
                 Text(text = it, kind = CouiTextKind.GroupFooter, color = cs.accent)
             }

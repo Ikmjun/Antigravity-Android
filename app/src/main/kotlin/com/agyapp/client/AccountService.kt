@@ -413,6 +413,18 @@ fun AgySession.refreshAccounts() {
         }.start()
     }
 
+    /** 保留当前账号并准备登录一个新 Google 账号。 */
+fun AgySession.addNewAccount() {
+        Thread {
+            AccountVault.syncActive(context, proxyUrl)
+            AccountVault.prepareForNewLogin()
+            main.post {
+                refreshAccounts()
+                startOAuthLogin()
+            }
+        }.start()
+    }
+
     /** 把当前凭据同步保存到账号仓库。 */
 fun AgySession.saveAsAccount(name: String) {
         val n = name.trim()
