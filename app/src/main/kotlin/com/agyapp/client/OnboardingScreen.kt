@@ -105,6 +105,7 @@ fun OnboardingScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
+                    useCouiBlur = true,
                     title = { ScreenTitle(text = "初始化引导") },
                 )
             },

@@ -182,6 +182,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
         Scaffold(
             topBar = {
                 TopAppBar(
+                    useCouiBlur = true,
                     title = { ScreenTitle(text = page.title) },
                     navigationIcon = {
                         if (Build.VERSION.SDK_INT >= 34) {

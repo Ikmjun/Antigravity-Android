@@ -95,6 +95,7 @@ fun BrowserScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
+                useCouiBlur = true,
                 title = { ScreenTitle(text = "浏览器") },
                 navigationIcon = {
                     if (Build.VERSION.SDK_INT >= 34) {

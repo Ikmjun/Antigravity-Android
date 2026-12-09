@@ -119,6 +119,7 @@ fun TerminalScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
+                useCouiBlur = true,
                 title = { ScreenTitle(text = if (useLinux) "Linux 终端" else "终端") },
                 navigationIcon = {
                     if (Build.VERSION.SDK_INT >= 34) {
