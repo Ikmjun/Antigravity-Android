@@ -324,6 +324,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         val drawerPanelWidthPx = with(density) { (screenWidthDp * 0.76f).coerceAtMost(320.dp).toPx() }
         val drawerProgress = remember { Animatable(0f) }
         var bottomBarHeightPx by remember { mutableStateOf(0) }
+        var topBarHeightPx by remember { mutableStateOf(0) }
         LaunchedEffect(drawerOpen) {
             drawerProgress.animateTo(
                 targetValue = if (drawerOpen) 1f else 0f,
@@ -386,6 +387,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         ?.ifBlank { "新对话" }
                         ?: "新对话"
                     ChatTopBarSection(
+                        modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
                         title = currentTitle,
                         quotaText = s.quota,
                         dark = dark,
@@ -469,6 +471,11 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             visible = !s.running && !s.isPaused && input.text.isEmpty() && attachments.isEmpty(),
                             enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 2 },
                             exit = fadeOut(tween(120)),
+                            // 快捷行原本浮在渐变最淡的一段上，正文会透上来压住"agy · 思考"那行；
+                            // 列表已经物理内缩，这里再铺一层实底，边界那几像素的残影也一并盖掉。
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(cs.background),
                         ) {
                             QuickCommandBar(
                                 s = s,
@@ -779,21 +786,32 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         s = s,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(padding),
+                            .padding(
+                                top = maxOf(padding.calculateTopPadding(), with(density) { topBarHeightPx.toDp() }),
+                                bottom = maxOf(padding.calculateBottomPadding(), with(density) { bottomBarHeightPx.toDp() }),
+                            ),
                         onPickPrompt = { p -> s.send(p, emptyList()) },
                     )
                 } else {
                     val overscroll = rememberCouiOverscrollEffect()
                     val measuredBottomDp = with(density) { bottomBarHeightPx.toDp() }
-                    Box(Modifier.fillMaxSize()) {
+                    val measuredTopDp = with(density) { topBarHeightPx.toDp() }
+                    // 物理占位：列表视口本身避开顶栏与底栏。contentPadding 只决定首尾留白，
+                    // 滚动过程中条目照样会画进 padding 区域，于是正文会盖在额度胶囊／快捷行下面；
+                    // 这里改用真实布局内缩，正文永远不进入两条栏位。
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(
+                                top = maxOf(padding.calculateTopPadding(), measuredTopDp),
+                                bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp),
+                            ),
+                    ) {
                         LazyColumn(
                             state = listState,
                             overscrollEffect = overscroll,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                top = padding.calculateTopPadding() + 12.dp,
-                                bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 16.dp,
-                            ),
+                            contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp),
                         ) {
                             itemsIndexed(
                                 items = s.turns,
@@ -841,10 +859,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(
-                                    end = 16.dp,
-                                    bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 14.dp,
-                                ),
+                                .padding(end = 16.dp, bottom = 14.dp),
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,

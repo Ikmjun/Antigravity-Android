@@ -32,6 +32,7 @@ import com.itos.coui.topappbar.TopAppBarButton
 
 @Composable
 internal fun ChatTopBarSection(
+    modifier: Modifier = Modifier,
     title: String,
     quotaText: String,
     dark: Boolean,
@@ -44,7 +45,13 @@ internal fun ChatTopBarSection(
     onOpenQuotaSheet: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    Column(Modifier.fillMaxWidth()) {
+    // 顶栏整体铺实色底：消息列表滚动时会穿过 Scaffold 的 contentPadding 区域，
+    // 第二行（额度胶囊那一行）若透明，正文就会从胶囊周围透上来，看起来像"胶囊浮在正文上"。
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(cs.background),
+    ) {
         TopAppBar(
             colors = CouiTopAppBarDefaults.colors(
                 backgroundColor = cs.background,

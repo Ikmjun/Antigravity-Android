@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -143,7 +144,11 @@ fun DrawerContent(
                 )
             } else {
                 val overscroll = rememberCouiOverscrollEffect()
-                LazyColumn(Modifier.weight(1f), overscrollEffect = overscroll) {
+                LazyColumn(
+                    Modifier.weight(1f),
+                    overscrollEffect = overscroll,
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                ) {
                     grouped.forEach { (groupTitle, groupItems) ->
                         item(key = "group_$groupTitle") {
                             Group(title = groupTitle) {
@@ -162,7 +167,7 @@ fun DrawerContent(
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
-                                            .heightIn(min = 52.dp)
+                                            .heightIn(min = 56.dp)
                                             .background(if (active) cs.accent.copy(alpha = 0.12f) else Color.Transparent)
                                             .combinedClickable(
                                                 onClick = { onPick(item) },
@@ -175,31 +180,37 @@ fun DrawerContent(
                                             if (item.pinned) append("📌 ")
                                             if (item.archived) append("归档 · ")
                                         }
-                                        Text(
-                                            text = prefix + item.title.ifBlank { "（无标题）" },
-                                            kind = CouiTextKind.ItemTitle,
-                                            color = if (active) cs.accent else cs.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
                                         val subText = if (busy) {
                                             "运行中"
                                         } else {
                                             val n = item.turns.size
                                             if (n > 0) "$n 条消息" else ""
                                         }
-                                        if (subText.isNotEmpty()) {
-                                            Spacer(Modifier.width(8.dp))
+                                        // 标题独占整行宽度、副标题下移一行：原来「n 条消息」和 ⋮ 挤在同一行，
+                                        // 标题只剩一百多 dp，会话名几乎全被省略号截断。
+                                        Column(Modifier.weight(1f)) {
                                             Text(
-                                                text = subText,
-                                                kind = CouiTextKind.ItemSummary,
-                                                color = if (busy) cs.accent else cs.onSurfaceVariant,
+                                                text = prefix + item.title.ifBlank { "（无标题）" },
+                                                kind = CouiTextKind.ItemTitle,
+                                                color = if (active) cs.accent else cs.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.fillMaxWidth(),
                                             )
+                                            if (subText.isNotEmpty()) {
+                                                Text(
+                                                    text = subText,
+                                                    kind = CouiTextKind.GroupFooter,
+                                                    color = if (busy) cs.accent else cs.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                            }
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .size(48.dp)
+                                                .size(44.dp)
                                                 .clip(CouiShape(12.dp, 3f))
                                                 .clickable { menuSessionId = item.id },
                                             contentAlignment = Alignment.Center,
