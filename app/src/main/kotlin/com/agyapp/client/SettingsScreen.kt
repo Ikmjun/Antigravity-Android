@@ -231,7 +231,14 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                 when (currentPage) {
                     SettingsPage.Home -> SettingsLazyList(pad) {
                         item {
-                            AccountStatusAndPingCard(s)
+                            AccountStatusAndPingCard(
+                                s = s,
+                                onAddAccount = {
+                                    // 先弹登录窗再发起，否则用户看不到任何反馈（PTY 拿链接要十几秒）。
+                                    showLoginDialog = true
+                                    s.addNewAccount()
+                                },
+                            )
                         }
                         item {
                             Group(

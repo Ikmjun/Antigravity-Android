@@ -81,7 +81,11 @@ fun FontSizeAndOledCard() {
  * OAuth 账号状态可视化 + Google 头像 + 一键检测连通性（COUI 原生 Group）。
  */
 @Composable
-fun AccountStatusAndPingCard(s: AgySession) {
+fun AccountStatusAndPingCard(
+    s: AgySession,
+    /** 「添加新账号」的落点由宿主决定：设置页要同时把「Antigravity 登录」弹窗打开。 */
+    onAddAccount: () -> Unit = { s.addNewAccount() },
+) {
     val cs = CouiTheme.colorScheme
     val isDark = androidx.compose.foundation.isSystemInDarkTheme()
     val scope = rememberCoroutineScope()
@@ -182,7 +186,7 @@ fun AccountStatusAndPingCard(s: AgySession) {
         Item(
             title = { Text(text = "添加新账号", kind = CouiTextKind.ItemTitle, color = cs.accent) },
             summary = { Text(text = "保留当前账号并登录新 Google 账号", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
-            onClick = { s.addNewAccount() },
+            onClick = onAddAccount,
         )
         Divider()
         Item(
