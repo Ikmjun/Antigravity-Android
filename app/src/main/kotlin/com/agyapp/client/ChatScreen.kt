@@ -109,9 +109,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.itos.coui.backdrop.couiBackdrop
-import com.itos.coui.backdrop.rememberCouiBackdrop
-import com.itos.coui.effect.drawCouiGradientBackdrop
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
@@ -124,6 +121,7 @@ import com.itos.coui.menu.Menu
 import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
+import com.itos.coui.topappbar.TopAppBarSurface
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
@@ -329,8 +327,6 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         val drawerProgress = remember { Animatable(0f) }
         var bottomBarHeightPx by remember { mutableStateOf(0) }
         var topBarHeightPx by remember { mutableStateOf(0) }
-        // 底栏模糊用的正文录制：Scaffold 自己的 backdrop 在库里是 internal，这里单独录一份。
-        val pageBackdrop = rememberCouiBackdrop()
         LaunchedEffect(drawerOpen) {
             drawerProgress.animateTo(
                 targetValue = if (drawerOpen) 1f else 0f,
@@ -418,29 +414,25 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             .fillMaxWidth()
                             .onSizeChanged { bottomBarHeightPx = it.height },
                     ) {
-                        // COUI 渐进模糊：库的梯度是"顶部最糊"，这里把背景层纵向翻转，
-                        // 于是底栏变成"贴着底部最糊、往上渐清"。
+                        // 底栏背景用 COUI 的模糊容器 TopAppBarSurface（文档里的"可自由排版的背景容器"）。
+                        // 它把模糊与不透明渐变都锚在"自身上下沿"，对底栏是反的：
+                        // 外层纵向翻转一次，模糊才会落在栏位顶边、底色落在底部 composer 那一侧。
                         Box(
                             Modifier
                                 .matchParentSize()
-                                .graphicsLayer { scaleY = -1f }
-                                .drawCouiGradientBackdrop(
-                                    backdrop = pageBackdrop,
-                                    fadeHeightPx = with(density) { BottomBarBlurFade.toPx() },
-                                    referenceBlurRadiusPx = with(density) { BottomBarBlurRadius.toPx() },
-                                ),
-                        )
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0f to cs.background.copy(alpha = 0.42f),
-                                        0.18f to cs.background.copy(alpha = 0.74f),
-                                        1f to cs.background.copy(alpha = 0.96f),
-                                    ),
-                                ),
-                        )
+                                .graphicsLayer { scaleY = -1f },
+                        ) {
+                            TopAppBarSurface(
+                                modifier = Modifier.fillMaxSize(),
+                                gradientColor = cs.background,
+                                backgroundAlpha = 0.9f,
+                                fadeHeight = 96.dp,
+                                useCouiBlur = true,
+                                dark = dark,
+                            ) {
+                                Box(Modifier.fillMaxSize()) {}
+                            }
+                        }
                         Column(
                             Modifier.fillMaxWidth(),
                         ) {
@@ -792,8 +784,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                     // 所以这里回到 contentPadding（真实内缩会让栏位底下永远只有纯色）。
                     Box(
                         Modifier
-                            .fillMaxSize()
-                            .couiBackdrop(pageBackdrop),
+                            .fillMaxSize(),
                     ) {
                         LazyColumn(
                             state = listState,
@@ -1140,7 +1131,3 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         }
     }
 }
-
-/** 底栏模糊带的渐隐高度与参考半径，与 COUI 顶栏同一套量级。 */
-private val BottomBarBlurFade = 110.dp
-private val BottomBarBlurRadius = 10.8.dp
