@@ -728,9 +728,11 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                     else -> "输入指令或问题..."
                                 },
                                 footer = {
-                                    Spacer(Modifier.height(8.dp))
-                                    // 操作行左右内边距与原 composer 一致（14dp）
-                                    Box(Modifier.padding(horizontal = 14.dp)) { chatActionRow() }
+                                    // 文本行自带 10dp 下内边距，这里只补左右 + 底部，
+                                    // 否则按钮贴到胶囊底边、在圆角处"溢出"
+                                    Box(
+                                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                                    ) { chatActionRow() }
                                 },
                                 onSubmit = { submit(s, input, attachments.toList()) { attachments.clear() } },
                             )

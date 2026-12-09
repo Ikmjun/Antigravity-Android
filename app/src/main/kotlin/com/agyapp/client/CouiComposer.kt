@@ -39,6 +39,7 @@ internal fun CouiChatComposer(
         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
         placeholder = placeholder,
         minHeight = 43.dp,
+        textPadding = 10.dp,
         surfacePadding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 10.dp),
         footer = footer,
     )
