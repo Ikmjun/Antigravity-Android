@@ -52,6 +52,7 @@ class PhoneBridgeServer(
     @Volatile
     private var running = false
 
+    @Synchronized
     fun start() {
         if (running) return
         running = true
@@ -72,6 +73,7 @@ class PhoneBridgeServer(
         }, "agy-bridge").apply { isDaemon = true }.start()
     }
 
+    @Synchronized
     fun stop() {
         running = false
         runCatching { serverSocket?.close() }
@@ -162,7 +164,7 @@ class PhoneBridgeServer(
                 }
                 val srcPath = query["src"].orEmpty()
                 if (srcPath.isNotEmpty()) {
-                    val ocrNodes = OcrFallback.recognizeNodes(srcPath, pkg)
+                    val ocrNodes = OcrFallback.recognizeNodes(srcPath, pkg, context)
                     if (ocrNodes.isNotEmpty()) {
                         val combinedText = ocrNodes.joinToString(" ") { it.text }
                         if (SecurityGuard.isBlockedScreenText(combinedText)) {

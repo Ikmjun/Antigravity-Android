@@ -1,4 +1,5 @@
 package com.agyapp.client
+import com.itos.coui.shape.CouiShape
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -74,7 +75,13 @@ fun TerminalScreen(onBack: () -> Unit) {
     val scrollState = rememberScrollState()
 
     var command by remember { mutableStateOf("") }
-    var output by remember { mutableStateOf("就绪。输入命令后点击「执行」（su -c，超时 10 秒，最多显示 500 行）。") }
+    var useLinux by remember { mutableStateOf(isAgyLinuxInstalled()) }
+    var output by remember {
+        mutableStateOf(
+            if (isAgyLinuxInstalled()) "已连接 agy 独立 Linux 容器（Ubuntu 24.04 ARM64）。点击右上角可切换 Android Shell。"
+            else "就绪。输入命令后点击「执行」（su -c，超时 10 秒，最多显示 500 行）。",
+        )
+    }
     var running by remember { mutableStateOf(false) }
 
     BackHandler { onBack() }
@@ -87,10 +94,17 @@ fun TerminalScreen(onBack: () -> Unit) {
         val cmd = command.trim()
         if (cmd.isNotEmpty() && !running) {
             running = true
-            output = "$ $cmd\n正在执行…"
+            val prefix = if (useLinux) "linux$" else "$"
+            output = "$prefix $cmd\n正在执行…"
             scope.launch {
-                val result = executeRootCommand(cmd)
-                output = "$ $cmd\n$result"
+                val actualCmd = if (useLinux) {
+                    val escaped = cmd.replace("'", "'\\''")
+                    "sh $AGY_LINUX_SCRIPT /bin/sh -c '$escaped'"
+                } else {
+                    cmd
+                }
+                val result = executeRootCommand(actualCmd)
+                output = "$prefix $cmd\n$result"
                 running = false
             }
         }
@@ -105,7 +119,7 @@ fun TerminalScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(text = "终端", kind = CouiTextKind.TopBar) },
+                title = { ScreenTitle(text = if (useLinux) "Linux 终端" else "终端") },
                 navigationIcon = {
                     if (Build.VERSION.SDK_INT >= 34) {
                         TopAppBarButton(onClick = onBack) {
@@ -163,9 +177,9 @@ fun TerminalScreen(onBack: () -> Unit) {
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(CouiShape(14.dp, 3f))
                     .background(cs.surface)
-                    .border(1.dp, cs.onSurfaceVariant.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                    .border(1.dp, cs.onSurfaceVariant.copy(alpha = 0.25f), CouiShape(14.dp, 3f))
                     .padding(12.dp)
                     .verticalScroll(scrollState),
             ) {
@@ -189,9 +203,9 @@ fun TerminalScreen(onBack: () -> Unit) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CouiShape(12.dp, 3f))
                         .background(cs.surface)
-                        .border(1.dp, cs.onSurfaceVariant.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                        .border(1.dp, cs.onSurfaceVariant.copy(alpha = 0.25f), CouiShape(12.dp, 3f))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     if (command.isEmpty()) {

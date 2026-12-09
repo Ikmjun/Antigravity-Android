@@ -84,7 +84,8 @@ fun OnboardingScreen(
         val cs = CouiTheme.colorScheme
         val ctx = LocalContext.current
         val errColor = MaterialTheme.colorScheme.error
-        var overlayOk by remember { mutableStateOf(AndroidSettings.canDrawOverlays(ctx)) }
+        val overlayOk by rememberOverlayGranted()
+        var linuxOk by remember { mutableStateOf(isAgyLinuxInstalled()) }
         val overscroll = rememberCouiOverscrollEffect()
         var editProxy by remember { mutableStateOf(false) }
         var showLoginDialog by remember { mutableStateOf(false) }
@@ -93,7 +94,7 @@ fun OnboardingScreen(
         DisposableEffect(lifecycleOwner) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
-                    overlayOk = AndroidSettings.canDrawOverlays(ctx)
+                    // overlayOk 由 rememberOverlayGranted() 在 ON_RESUME 自动刷新
                     s.refreshRuntime()
                 }
             }
@@ -104,7 +105,7 @@ fun OnboardingScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(text = "初始化引导", kind = CouiTextKind.TopBar) },
+                    title = { ScreenTitle(text = "初始化引导") },
                 )
             },
         ) { pad ->
@@ -183,6 +184,16 @@ fun OnboardingScreen(
                                     )
                                 }
                             },
+                        )
+                        Divider()
+                        OnboardingStatusRow(
+                            title = "Linux 独立环境",
+                            summary = "Ubuntu 24.04 ARM64（Node / FFmpeg / Python，按需启动零驻留）",
+                            ready = linuxOk,
+                            readyText = "已就绪",
+                            pendingText = "未安装",
+                            errColor = errColor,
+                            onClick = { linuxOk = isAgyLinuxInstalled() },
                         )
                         Divider()
                         OnboardingActionRow(
@@ -514,7 +525,7 @@ fun OnboardingScreen(
                 Button(
                     text = "刷新环境与权限状态",
                     onClick = {
-                        overlayOk = AndroidSettings.canDrawOverlays(ctx)
+                        // overlayOk 由 rememberOverlayGranted() 在 ON_RESUME 自动刷新
                         s.refreshRuntime()
                     },
                     modifier = Modifier.fillMaxWidth(),

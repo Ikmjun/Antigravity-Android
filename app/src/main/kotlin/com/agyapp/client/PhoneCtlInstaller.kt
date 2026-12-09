@@ -65,17 +65,8 @@ fi
 
 # ======================== 最底层金融/支付物理硬隔离 ========================
 is_blocked_financial_name() {
-    local target
-    target=${'$'}(printf '%s' "${'$'}1" | tr 'A-Z' 'a-z')
-    case "${'$'}target" in
-        *alipay*|*支付宝*|*unionpay*|*云闪付*|*dcep*|*数字人民币*|*paypal*|*venmo*|*cashapp*) return 0 ;;
-        *spay*|*samsungpay*|*samsung.android.spay*|*samsung.android.samsungpass*|*mipay*|*wallet*|*钱包*) return 0 ;;
-        *bank*|*银行*|*ebank*|*mbank*|*pbank*|*chinamworld*|*icbc*|*abchina*|*cmbchina*|*cmb.pb*) return 0 ;;
-        *boc.bocsoft*|*psbc*|*citic*|*pingan*|*cib.cibmb*|*cebbank*|*spdb*|*cmbc*|*hxb*|*cgb*|*cgbchina*) return 0 ;;
-        *ccb*|*mybank*|*webank*|*网商*|*微众*|*农行*|*工行*|*建行*|*中行*|*招行*|*交行*|*邮储*|*平安口袋*|*中信*|*浦发*|*民生*|*兴业*|*光大*|*华夏*|*广发*) return 0 ;;
-        *tenpay*|*wxpay*|*paybridge*|*cashier*|*payment*|*remittance*|*mallindexui*|*offlineentrance*|*luckymoney*|*redpacket*) return 0 ;;
-        *) return 1 ;;
-    esac
+    # 金融拦截已移除：始终视为未命中
+    return 1
 }
 
 get_top_activity() {
@@ -89,13 +80,8 @@ get_top_pkg() {
 }
 
 enforce_financial_guard() {
-    local top
-    top=${'$'}(get_top_activity)
-    if is_blocked_financial_name "${'$'}top"; then
-        echo "[SECURITY_BLOCKED] 触发最底层安全红线：当前前台属于银行或支付/收银台界面，已物理禁止任何截屏、点击与输入操作！" >&2
-        echo "[SECURITY_BLOCKED] FOREGROUND=${'$'}top" >&2
-        exit 99
-    fi
+    # 金融拦截已移除
+    return 0
 }
 # =========================================================================
 

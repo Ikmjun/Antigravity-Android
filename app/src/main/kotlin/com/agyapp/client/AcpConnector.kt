@@ -35,7 +35,15 @@ import java.util.Locale
 // AcpConnector：ACP 连接、initialize、session、流式读取、Git 快照与 Diff
 internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: List<Pair<String, String>>) {
         try {
-            ensureClient()
+            if (!ensureClient()) {
+                // 连接初始化失败：清掉坏连接后重连一次，仍失败则明确报错，避免在死连接上等 30 秒
+                runCatching { client?.stop() }
+                client = null
+                if (!ensureClient()) {
+                    fail(session, "连接初始化失败：请检查运行时与登录状态")
+                    return
+                }
+            }
             val sid = ensureSession(session) ?: run { fail(session, "会话建立失败"); return }
             val arr = JSONArray()
             if (prompt.isNotEmpty()) arr.put(JSONObject().put("type", "text").put("text", prompt))
@@ -379,7 +387,12 @@ internal fun AgySession.ensureClient(): Boolean {
                 .put("terminal", false))
             .put("_meta", JSONObject().put("antigravity", JSONObject()
                 .put("systemPrompt", JSONObject().put("append", SYSTEM_APPEND)))), 30000)
-        if (init == null) { main.post { acpState = "initialize 超时" }; return false }
+        if (init == null) {
+            main.post { acpState = "initialize 超时" }
+            runCatching { c.stop() }
+            client = null
+            return false
+        }
         main.post { acpState = "已连接" }
         return true
     }
@@ -395,8 +408,25 @@ internal fun AgySession.ensureSession(session: Session): String? {
             .put("mcpServers", JSONArray())
         val method = if (session.agyId != null) "session/load" else "session/new"
         session.agyId?.let { base.put("sessionId", it) }
-        val resp = rpc(method, base, 30000) ?: return null
-        val res = resp.optJSONObject("result") ?: return null
+        var resp = rpc(method, base, 20000)
+        if (resp == null && method == "session/load") {
+            // 原会话在 CLI 侧已失效：清掉死指针，改用新建，避免永远 load 失败
+            session.agyId = null
+            acpSessions.remove(session.id)
+            runCatching { save() }
+            base.remove("sessionId")
+            main.post { acpState = "原会话已失效，已重建" }
+            resp = rpc("session/new", base, 20000)
+        }
+        if (resp == null) {
+            main.post { acpState = "会话请求超时（$method）" }
+            return null
+        }
+        val res = resp.optJSONObject("result") ?: run {
+            val msg = resp.optJSONObject("error")?.optString("message").orEmpty()
+            main.post { acpState = if (msg.isEmpty()) "会话建立失败：无 result" else "会话建立失败：$msg" }
+            return null
+        }
         val sid = res.optString("sessionId").ifEmpty { return null }
         acpSessions[session.id] = sid
         session.agyId = sid

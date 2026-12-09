@@ -112,6 +112,16 @@ class SessionStore(private val file: File) {
         t.changedFiles.forEach { changed.put(it) }
         val imgs = JSONArray()
         t.imagePaths.forEach { imgs.put(it) }
+        val filesArr = JSONArray()
+        t.files.forEach { f ->
+            filesArr.put(
+                JSONObject()
+                    .put("name", f.name)
+                    .put("sizeBytes", f.sizeBytes)
+                    .put("mime", f.mime)
+                    .put("path", f.path),
+            )
+        }
         val arts = JSONArray()
         t.artifacts.forEach { arts.put(it) }
         return JSONObject()
@@ -120,6 +130,7 @@ class SessionStore(private val file: File) {
             .put("meta", t.meta)
             .put("imagePath", t.imagePath ?: "")
             .put("imagePaths", imgs)
+            .put("files", filesArr)
             .put("thought", t.thought)
             .put("thoughtText", t.thoughtText)
             .put("runId", t.runId)
@@ -164,6 +175,23 @@ class SessionStore(private val file: File) {
                 if (p.isNotEmpty()) imagePaths.add(p)
             }
         }
+        val files = mutableListOf<TurnFileAttachment>()
+        o.optJSONArray("files")?.let { fa ->
+            for (j in 0 until fa.length()) {
+                val fo = fa.optJSONObject(j) ?: continue
+                val path = fo.optString("path")
+                if (path.isNotEmpty()) {
+                    files.add(
+                        TurnFileAttachment(
+                            name = fo.optString("name", "文件"),
+                            sizeBytes = fo.optLong("sizeBytes", 0L),
+                            mime = fo.optString("mime", "application/octet-stream"),
+                            path = path,
+                        ),
+                    )
+                }
+            }
+        }
         val artifacts = mutableListOf<String>()
         o.optJSONArray("artifacts")?.let { aa ->
             for (j in 0 until aa.length()) {
@@ -180,6 +208,7 @@ class SessionStore(private val file: File) {
             thoughtText = o.optString("thoughtText"),
             imagePath = o.optString("imagePath").ifEmpty { null },
             imagePaths = imagePaths,
+            files = files,
             runId = o.optString("runId"),
             status = runCatching { RunStatus.valueOf(o.optString("status", "FINISHED")) }
                 .getOrDefault(RunStatus.FINISHED),

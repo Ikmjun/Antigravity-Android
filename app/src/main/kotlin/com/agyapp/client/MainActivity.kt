@@ -10,6 +10,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.os.Bundle
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,13 +60,31 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = showSettings) {
                 showSettings = false
             }
-            when {
-                !onboardingDone -> OnboardingScreen(session) {
+            if (!onboardingDone) {
+                OnboardingScreen(session) {
                     prefs.edit().putBoolean("onboarding_done", true).apply()
                     onboardingDone = true
                 }
-                showSettings -> SettingsScreen(session) { showSettings = false }
-                else -> AgyScreen(session, onOpenSettings = { showSettings = true })
+            } else {
+                AnimatedContent(
+                    targetState = showSettings,
+                    transitionSpec = {
+                        if (targetState) {
+                            (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(tween(220)) { -it / 5 } + fadeOut(tween(180)))
+                        } else {
+                            (slideInHorizontally(tween(240)) { -it / 5 } + fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(180)))
+                        }
+                    },
+                    label = "mainSettingsNav",
+                ) { inSettings ->
+                    if (inSettings) {
+                        SettingsScreen(session) { showSettings = false }
+                    } else {
+                        AgyScreen(session, onOpenSettings = { showSettings = true })
+                    }
+                }
             }
         }
     }
@@ -70,6 +95,16 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra("sessionId")?.takeIf { it.isNotEmpty() }?.let {
             (application as AgyApp).session.select(it)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        (application as AgyApp).setForeground(true)
+    }
+
+    override fun onStop() {
+        (application as AgyApp).setForeground(false)
+        super.onStop()
     }
 
     override fun onResume() {

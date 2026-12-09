@@ -56,7 +56,7 @@
 | Divider | 高 0.33dp |
 | Switch | 44×24dp 胶囊 |
 
-**P3-1 顶栏标题**：`ChatScreen` 传的是 `CouiTextKind.TopBar`（18sp/550），截图视觉重量接近 700 且更大。核对是否被覆盖 `fontWeight`，或 `TopAppBar` 的 largeTitle 折叠态未收起。二级页固定 `TopBar`；要大标题就用 `HomeTitle` 并滚动折叠，不要停在中间字号。
+**P3-1 顶栏标题（已作废）**：用户确认「固定大标题、不随滚动折叠」是正确的设计，不要改回 18sp。统一按 P13 的 `ScreenTitleStyle`（30sp / SemiBold）执行，其他页面标题也引用同一 token，避免各处字号不一致。
 
 **P3-2 图标**：「⧉ 复制」「✎ 编辑」「↻ 重新生成」是 Unicode 字符，换 `CouiIcons.Outlined.ContentCopy` / `Edit` / `Refresh`；输入栏 `+` 若是 Material 粗线图标换 `CouiIcons.Outlined.Add`。全局禁止字符图标。
 
@@ -311,7 +311,7 @@ dm.createVirtualDisplay(DISPLAY_NAME, WIDTH, HEIGHT, densityDpi, targetSurface, 
 - 消息流里没有「连接中」这类状态行，状态只在顶栏或底栏出现一次；
 - 深色主题下气泡文字仍可读。
 
-## P5 包名彻底更换（com.agyapp.client → com.agyapp.client）
+## P5 包名彻底更换（com.eta.agy → com.agyapp.client）
 
 已定：`applicationId`、`namespace`、代码目录、`package` 行全部换成 `com.agyapp.client`，不留 eta 痕迹。
 
@@ -368,6 +368,197 @@ mipmap-{...}/ic_launcher_monochrome.png  (主题化单色)
 
 验收：桌面图标为蓝底白 A（不是默认机器人），圆形遮罩下完整；长按显示应用名 `agy`；
 Android 12+ 开主题图标后显示为单色 A 而不是白方块。
+
+## P14 顶栏额度按钮 + 最近使用快捷行
+
+### P14-1 快捷指令行改为「最近使用」
+
+- 删除「压缩上下文」入口（设置里已有 `/compact`，重复）；
+- 不再显示写死的功能建议（总结当前屏幕 / 查今日耗电等）；
+- 改为从当前会话历史取最近 3 条用户消息，截前 20 字（去换行与多余空格），按时间倒序做成胶囊；
+- 点击只把文本填进输入框，不自动发送；
+- 历史为空时不显示这一行；
+- 胶囊沿用现有样式：ItemSummary 13sp、cs.card 底、CouiShape(14, 3f)、无描边。
+
+### P14-2 顶栏第二行右侧加额度小按钮
+
+- 位置：顶栏第二行（自动 / 角色 / 虚拟屏 那一行）最右侧；
+- 内容：`G 69% · C 78%`，数据来自现有 `s.quota` 解析；字号 ItemSummary 12sp、onSurfaceVariant；
+- 样式：cs.card 底、圆角 12、padding 6/3，点击区高度 ≥ 32dp；
+- 数据为空时显示 `额度 --`；
+- 点击弹 COUI BottomSheet：标题「账号额度」（SheetTitle 18sp），两行进度条（高 6dp、圆角 3dp）+ 百分比，
+  底部「刷新」调现有 usage 查询；
+- 不要挤进 30sp 大标题那一行，也不要挤掉右上齿轮与三点。
+
+### P14-3 第二行防挤压
+
+顶栏第二行改为 `FlowRow`（`horizontalArrangement = Arrangement.spacedBy(8.dp)`、
+`verticalArrangement = Arrangement.spacedBy(6.dp)`），保证「自动 / 角色 / 虚拟屏 / 额度」四个胶囊
+在窄屏下自动换行，不被压缩或竖排；每个胶囊内 `Text` 加 `maxLines = 1`、`softWrap = false`。
+
+验收：393dp 宽设备上四个胶囊最多两行、每个都完整可读；额度点击能弹出带进度条的面板并刷新。
+
+## P15 权限与系统状态显示不刷新（悬浮窗 / 相机 / 本地网络 / 电池优化）
+
+现象：系统侧已经授权，App 仍显示「未开启」或「去设置」。
+
+已实测：
+- 悬浮窗 `appops get com.agyapp.client SYSTEM_ALERT_WINDOW` → **allow**（2 分钟前授权），设置页仍显示「未开启（点此授权）」；
+- 电池优化 `dumpsys deviceidle whitelist` → **user,com.agyapp.client,10526**，设置页仍显示「去设置」。
+
+根因：
+1. `SettingsScreen.kt:916/917/1509` 直接在 Composable 里调用 `Settings.canDrawOverlays(ctx)`，没有放进 state、没有在 `ON_RESUME` 重读，授权后返回不重组；
+2. `SettingsScreen.kt:932` 的电池优化那行 **`value = "去设置"` 是写死的**，全工程没有 `isIgnoringBatteryOptimizations` 判断，所以永远显示「去设置」；
+3. 相机、`ACCESS_LOCAL_NETWORK` 同样没有状态刷新。
+
+做法：
+
+1. 新建 `PermissionState.kt`，提供三个统一的 Composable（都用 `LocalLifecycleOwner` + `ON_RESUME` 重读）：
+   ```kotlin
+   @Composable fun rememberOverlayGranted(): State<Boolean>
+   @Composable fun rememberBatteryWhitelisted(): State<Boolean>   // PowerManager.isIgnoringBatteryOptimizations(packageName)
+   @Composable fun rememberPermissionGranted(perm: String): State<Boolean>  // checkSelfPermission
+   ```
+2. 替换所有直接调用：
+   - 悬浮窗：`SettingsScreen.kt:916/917/1509`、`OnboardingScreen.kt:87/96/172/517`；
+   - 电池优化：`SettingsScreen.kt:932` 那行改为：
+     - 已加入 → `value = "已加入白名单"`、`valueColor = cs.onSurfaceVariant`、点击打开系统电池优化列表（`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`）；
+     - 未加入 → `value = "去设置"`、`valueColor = cs.accent`、点击发 `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`；
+   - 相机、本地网络：用 `rememberPermissionGranted` 显示已授权/未授权。
+3. 权限行点击后返回 App 时，靠 `ON_RESUME` 自动刷新，不要要求用户手动点刷新或重启。
+4. 健康体检卡（`PermissionHealthCard`）里的 checks 也改用这些 state，okCount 才会跟着变。
+
+验收：
+1. 系统里打开悬浮窗 → 返回 App → 设置页立刻「已开启」，健康体检 okCount +1；
+2. 已加入电池优化白名单时显示「已加入白名单」，不再是「去设置」；
+3. 移除白名单再返回，立刻变回「去设置」；
+4. 相机、本地网络授权后同样即时更新；
+5. 整个过程不需要重启 App。
+
+## P7 运行时下载与登录账号
+
+### P7-1 下载健壮性
+- 改 `HttpURLConnection`，支持 `Range` 断点续传（`.part` 文件），完成后改名；
+- 每 256 KB 或 500 ms 更新进度，暴露 progress 状态，别只写 initLog 文本；
+- 走 `s.proxyUrl`（`Proxy(Type.HTTP, InetSocketAddress(host, port))`），Java 侧现在完全绕开代理；
+- tar 不要硬编码 ksu busybox：`/system/bin/tar` → toybox tar → ksu/magisk busybox → apatch 依次探测；
+- 解包后校验文件存在、大小 > 100 MB、sha512 与清单一致；失败回滚旧二进制（`.bak`）；
+- 失败提示分阶段：清单 / 下载 / 校验 / 解包 / 安装。
+
+### P7-2 登录与账号
+- `importFoldAgyAuth()` 的 shell 有 `|| true` 吞错，即使拷贝失败也 echo OK → 改为分步判断，失败返回 `FAIL:cp` / `FAIL:json`；
+- 导入后做 JSON 校验，非法直接提示；
+- 明确提示「仅用于一次性迁移，之后不要与 FoldAgy 共用 token」（refresh token 旋转会互相踢下线）；
+- 登录成功后跑一次 `agy models`（20 s 超时）验证，失败清 token 提示重试；
+- 多账号切换时先备份当前 `.gemini`，再软链目标账号，保证各自独立 refresh；
+- 读 token 前做 JSON 解析，失败尝试去掉尾部多余 `}`（最多 3 个），仍失败改名 `.corrupt-时间戳` 并提示重新登录。
+
+## P8 文案统一
+
+术语表（全局替换）：
+
+| 位置 | 统一为 |
+|---|---|
+| 模型显示 | `Gemini 4 Neon` + 档位中文（低/中/高/极高） |
+| 设置里的值 | `Gemini 4 Neon · 高`，不要显示 `neon-high` |
+| 连接状态 | `已连接` / `未连接` |
+| 量词 | 会话/记忆「条」，技能「项」，MCP/定时任务「个」 |
+
+其他：
+- 「自动批准工具」标题是肯定句、副标题是否定行为 → 改「工具自动批准 / 开：不再逐次询问；关：每次调用前弹窗确认」；
+- 去掉 `VirtualDisplay`、`Bridge 127.0.0.1:42543`、`flow 脚本` 等实现名，端口移入诊断页；
+- 「未配置」重复两次 → `MCP 服务 0 个`、`定时任务 0 个`；
+- Skills 行去掉 `Skill · ` 前缀，默认状态不显示「已启用」，只在禁用时标「已禁用」；
+- 输入框占位用中文省略号 `…`；补语音按钮 contentDescription。
+
+## P9 CLI 子命令补齐
+
+- `plugin`：列表 + 安装 / 卸载 / 启用 / 禁用（`plugin install|uninstall|enable|disable <name>`），失败显示原始错误；
+- `agents`：列出子代理（名字 + 描述），可设为当前会话；
+- `changelog`：BottomSheet 展示，等宽、可滚动、可复制，最多 500 行；
+- `conversations`：`conversations list/clean`，替代现有自写清理；
+- `install`：设置里「初始化 CLI 环境」，执行 `agy install` 并展示输出；
+- `--mode`（auto / accept-edits / plan）加设置项，切换后写 settings.json 并提示「新会话生效」；
+- `--project` / `--remote-agent` 放「高级 CLI 参数」，先跑 `--help` 确认参数形态再实现；
+- `mic-serve` / `remote-control` 低优先，不做就不要留占位文字。
+
+## P10 CLI 进程治理
+
+实测曾残留 14 个 antigravity + 11 个孤儿壳（约 1.06 GB RSS + 800 MB Swap）。
+
+- 启动时登记 PID：`sh -c 'echo $$ > <filesDir>/cli.pid; exec …/antigravity acp'`；
+- `Application.onCreate` 与 `Activity.onResume` 调 `killStaleCli()`：读 pid 文件 kill -9，兜底 `pgrep -f` 清理非当前实例；
+- 重连 ACP 前：关流 → destroy → kill -9 → 清 pid，再启新进程；
+- `runCli` 短命令：waitFor(20s) 后 finally `destroyForcibly()`；
+- 覆盖安装自愈：记录安装路径 + versionCode，变化时清一次残留；
+- App 退出 / 前台服务停止时 kill 并删 pid。
+
+## P11 极其省电
+
+- **空闲 60 秒杀 CLI**：lastActiveAt + 30 秒一次的 `postDelayed` 检查，无会话/无审批且超时 → kill，下次 `warmupAcp()` 冷启动；
+- **WakeLock 精确化**：只在真正执行时 `acquire(PARTIAL_WAKE_LOCK, 5 分钟)`，任务结束立即 release；长时间任务改为每帧输出 renew 60 秒；
+- **胶囊动画静态化**：去掉 `repeatCount = INFINITE`，改静态点或 2 秒一次 alpha，息屏停；
+- **虚拟屏不用就关**：只有开关打开或任务需要时 start；卡片收起 30 秒无请求 → stop，并 `setOnImageAvailableListener(null)` 后 close；
+- **bridge 按需**：仅前台 / 任务中 / 虚拟屏开启时 bindServer，其余 close；
+- **OCR 限流**：仅 a11y 与 VH 都为空时触发，同包名最小间隔 5 秒，识别完 close 识别器；
+- **省电模式联动**：`isPowerSaveMode()` 时停动画、禁预览、OCR 间隔 15 秒、CLI 空闲退出缩到 20 秒；
+- 所有请求/流 finally close，禁止 while(true) 轮询。
+
+验收：待机 1 小时 batterystats 里 CPU < 2 秒；无任务 60 秒后 `pidof antigravity` 为空；任务结束 5 秒内通知/服务/WakeLock 全部消失。
+
+## P12 抽屉优化
+
+- 遮罩 `Color.Black.copy(alpha = 0.32f)`，面板 `CouiShape(24, 3f)`，右侧留 8dp；
+- 会话标题 20sp → 16sp（ItemTitle），副标题 15sp → 13sp（ItemSummary），0 条消息不显示；
+- 默认标题改 `今天 HH:mm 的对话`，首条消息后自动替换（用户手动改过的不动）；
+- 分隔线 0.33dp、`outlineVariant` alpha 0.5；
+- 「新对话」按钮高 44dp、圆角 24、文字 16sp、左右 16dp；
+- 「显示已归档（1）」改为列表底部次级行 `已归档 1 ›`；
+- 会话项 ⋮ 点击区 48dp，选中项 ⋮ 与标题同色；
+- 账号区头像 40dp、名字 16sp；点账号行开账号列表，点齿轮进设置。
+
+## P13 收尾
+
+- **人格污染**：`/data/local/tmp/eta/agyapp/AGENTS.md` 是 FoldAgy 人设，已被替换为工程说明（原文件备份为 `AGENTS.foldagy.md.bak`）；如仍自称 FoldAgy，检查 `GEMINI.md` 与 `SYSTEM_APPEND`；
+- 消息被底栏遮挡：`contentPadding` 底部 = bottomBar 实测高度 + 16dp（用 `onSizeChanged` 记录，不写死）；
+- 圆环数值：`${pct}%`，pct < 3 时不显示；字号 ≥ 12sp，轨道 alpha 0.35；
+- 大标题统一：`Theme.kt` 定义 `ScreenTitleStyle`（30sp / SemiBold / letterSpacing -0.2sp）+ `ScreenTitle()` 组件，聊天页 / 设置页 / Skills / 终端 / 浏览器统一引用，禁止散写字号。
+
+## P16 附件：图片与文件
+
+现状：`file` 选项复用图片选择器，选什么都当图片；原图不压缩直接拷，`.jpg` 后缀写死。
+
+- 选择器拆开：相册 `PickVisualMedia`、文件 `OpenDocument("*/*")`、拍照 `TakePicture`；
+- 按 mime 分流：`image/*` → 图片；其余 → 文件（记录名称/大小/mime/路径）；
+- 图片压缩：`inSampleSize` 采样到长边 ≤ 2048，JPEG 85%，超 1.5 MB 再降到 70，扩展名按真实 mime；
+- 文件：复制到 `cacheDir/attachments/`；文本类（text/*、json、md、txt、kt、py、sh、log）内联前 20 KB；
+  二进制只写路径 `[附件] 名称（路径：…），需要时用 read_file 读取`；
+- 单次最多 8 个，单文件 > 20 MB 提示过大；
+- 附件区：图片 60dp 缩略图 + ×；文件一行卡片（类型图标 + 名称 + 大小）+ ×；
+- 只发附件不发文字时，气泡显示「（图片）」/「（文件）」；
+- 可选：MainActivity 支持 `ACTION_SEND`（image/*、text/*）接收分享。
+
+## P17 审批卡片（需要批准）
+
+现状：卡片半透明叠在消息上，文字互相穿透，完全不可读。
+
+- 改用 COUI `BottomSheet`：标题「需要批准」（SheetTitle 18sp）、副标题工具名（13sp）、
+  内容为命令区、底部「拒绝 / 允许」两个动作；背景必须实色，禁止 alpha < 1；
+- 命令区：等宽 13sp、`cs.surfaceContainer` 底、`CouiShape(12, 3f)`、内边距 12dp、
+  最大高 320dp 内部滚动、横向可滚不换行、右上「复制」图标；
+- 按钮：高 40dp、圆角 20、间距 8dp，拒绝在左（次级）、允许在右（Primary）；
+  点击后进 loading 态并禁用，防重复提交；
+- 若坚持内嵌卡片：背景 `cs.card` alpha=1、24dp 圆角、1dp 描边 0.5 alpha、上下留 12dp。
+
+## P18 消息长按与选择
+
+- 正文用 `SelectionContainer` 包裹：长按可拖选任意片段并复制；
+- 气泡外层保留 `combinedClickable`：`onClick` 切换操作条（现在是空实现），`onLongClick` 同样切换，不要吞掉选择手势；
+- 用户消息操作条：复制 / 编辑 / 删除；助手消息：复制 / 重新生成 / 删除；
+- 删除：二次确认后调 `AgySession.deleteTurn(index)` 并持久化；删除后索引失效，不要缓存旧 index；
+- 编辑：用户消息打开现有 EditDialog；若是最后一条用户消息则重发，否则只更新文本并提示「已更新，未重发」；
+- 操作条样式：图标 16dp + 文字 13sp、cs.card 底、圆角 16、无描边、间距 8dp，删除项 `cs.error`；
+- 出现/消失 120ms fade + 8dp 上移。
 
 ## 自测清单
 

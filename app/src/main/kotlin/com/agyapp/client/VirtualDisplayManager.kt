@@ -32,8 +32,36 @@ object VirtualDisplayManager {
 
     private val lock = Any()
     private val captureLock = Object()
+    private val main = Handler(android.os.Looper.getMainLooper())
     private val surfaceExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "FoldAgyVdSurface").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var lastControlAt: Long = 0L
+
+    private val idleStopRunnable = Runnable {
+        val shouldStop = synchronized(lock) {
+            virtualDisplay != null &&
+                previewSurface == null &&
+                (System.currentTimeMillis() - lastControlAt) >= 30_000L
+        }
+        if (shouldStop) {
+            stop()
+        }
+    }
+
+    private fun markControlActivity() {
+        lastControlAt = System.currentTimeMillis()
+        main.removeCallbacks(idleStopRunnable)
+    }
+
+    private fun scheduleIdleStopAfterDetach() {
+        main.removeCallbacks(idleStopRunnable)
+        main.postDelayed(idleStopRunnable, 30_000L)
     }
 
     private var virtualDisplay: VirtualDisplay? = null
@@ -78,6 +106,12 @@ object VirtualDisplayManager {
     }
 
     fun attachPreviewSurface(surface: Surface) {
+        val ctx = appContext
+        if (ctx != null && isPowerSaveMode(ctx)) {
+            // 省电模式下禁用虚拟屏预览，仅保留后台控机能力
+            return
+        }
+        markControlActivity()
         val vd = synchronized(lock) {
             previewSurface = surface
             virtualDisplay
@@ -99,6 +133,7 @@ object VirtualDisplayManager {
             val readerSurface = imageReader?.surface ?: return
             vd to readerSurface
         }
+        scheduleIdleStopAfterDetach()
         surfaceExecutor.execute {
             val (vd, readerSurface) = pair
             runCatching {
@@ -110,6 +145,8 @@ object VirtualDisplayManager {
     }
 
     fun ensureStarted(ctx: Context): Int = synchronized(lock) {
+        appContext = ctx.applicationContext
+        markControlActivity()
         val existing = virtualDisplay
         if (existing != null && displayId >= 0) {
             return displayId
@@ -170,6 +207,7 @@ object VirtualDisplayManager {
                 imageReader = reader
                 virtualDisplay = vd
                 displayId = id
+                (appContext as? AgyApp)?.setVirtualDisplayActive(true)
                 id
             }
         }.getOrElse {
@@ -208,6 +246,7 @@ object VirtualDisplayManager {
     }
 
     fun captureToFile(outPath: String): Boolean {
+        markControlActivity()
         val outFile = File(outPath)
         outFile.parentFile?.mkdirs()
 
@@ -256,6 +295,7 @@ object VirtualDisplayManager {
     }
 
     fun injectTap(normX: Float, normY: Float, longPress: Boolean = false) {
+        markControlActivity()
         val id = currentDisplayId()
         if (id < 0) return
         val w = width
@@ -286,6 +326,7 @@ object VirtualDisplayManager {
         endY: Float,
         durationMs: Int = 320,
     ) {
+        markControlActivity()
         val id = currentDisplayId()
         if (id < 0) return
         val w = width
@@ -395,9 +436,11 @@ object VirtualDisplayManager {
     }
 
     private fun releaseLocked() {
-        runCatching { virtualDisplay?.release() }
+        main.removeCallbacks(idleStopRunnable)
         runCatching { imageReader?.setOnImageAvailableListener(null, null) }
         runCatching { imageReader?.close() }
+        runCatching { virtualDisplay?.release() }
+        (appContext as? AgyApp)?.setVirtualDisplayActive(false)
         runCatching { readerThread?.quitSafely() }
         synchronized(captureLock) {
             cachedBitmap?.let { if (!it.isRecycled) it.recycle() }

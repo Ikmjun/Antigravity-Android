@@ -1,4 +1,5 @@
 package com.agyapp.client
+import com.itos.coui.shape.CouiShape
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
@@ -94,7 +95,7 @@ fun BrowserScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(text = "浏览器", kind = CouiTextKind.TopBar) },
+                title = { ScreenTitle(text = "浏览器") },
                 navigationIcon = {
                     if (Build.VERSION.SDK_INT >= 34) {
                         TopAppBarButton(onClick = handleBack) {
@@ -165,9 +166,9 @@ fun BrowserScreen(onBack: () -> Unit) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CouiShape(12.dp, 3f))
                         .background(cs.surface)
-                        .border(1.dp, cs.onSurfaceVariant.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                        .border(1.dp, cs.onSurfaceVariant.copy(alpha = 0.25f), CouiShape(12.dp, 3f))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     if (address.isEmpty()) {

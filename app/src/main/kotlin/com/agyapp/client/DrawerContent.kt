@@ -1,8 +1,5 @@
 package com.agyapp.client
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,8 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,10 +32,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
-import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiSingleChoiceItem
+import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
@@ -83,6 +79,7 @@ fun DrawerContent(
     val searchBarState = rememberCouiSearchBarState(searchExpanded)
     val searchBackdrop = rememberCouiBackdrop()
     var showArchived by remember { mutableStateOf(false) }
+    var showAccountPicker by remember { mutableStateOf(false) }
     var menuSessionId by remember { mutableStateOf<String?>(null) }
     val shown = s.sessions
         .filter { showArchived || !it.archived }
@@ -97,12 +94,11 @@ fun DrawerContent(
     Box(
         Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)),
+            .clip(CouiShape(24.dp, 3f)),
     ) {
         Box(
             Modifier
                 .matchParentSize()
-                .couiBackdrop(searchBackdrop)
                 .background(cs.surface),
         )
         Column(
@@ -117,8 +113,8 @@ fun DrawerContent(
                 onClick = onNew,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .heightIn(min = 44.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+                    .height(44.dp),
             )
 
             SearchBar(
@@ -137,21 +133,6 @@ fun DrawerContent(
 
             Spacer(Modifier.height(6.dp))
             val archivedCount = s.sessions.count { it.archived }
-            if (archivedCount > 0) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (showArchived) "隐藏已归档 ($archivedCount)" else "显示已归档 ($archivedCount)",
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.accent,
-                        modifier = Modifier.clickable { showArchived = !showArchived },
-                    )
-                }
-            }
 
             if (shown.isEmpty()) {
                 Text(
@@ -167,18 +148,27 @@ fun DrawerContent(
                         item(key = "group_$groupTitle") {
                             Group(title = groupTitle) {
                                 groupItems.forEachIndexed { idx, item ->
-                                    if (idx > 0) Divider(color = cs.outlineVariant.copy(alpha = 0.45f))
+                                    if (idx > 0) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp)
+                                                .height(0.33.dp)
+                                                .background(cs.outlineVariant.copy(alpha = 0.5f)),
+                                        )
+                                    }
                                     val active = item.id == s.currentId
                                     val busy = s.runningSessions.contains(item.id)
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
                                             .background(if (active) cs.accent.copy(alpha = 0.12f) else Color.Transparent)
                                             .combinedClickable(
                                                 onClick = { onPick(item) },
                                                 onLongClick = { menuSessionId = item.id },
                                             )
-                                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                                            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         val prefix = buildString {
@@ -193,25 +183,32 @@ fun DrawerContent(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = if (busy) "运行中" else turnCount(item),
-                                            kind = CouiTextKind.GroupFooter,
-                                            color = if (busy) cs.accent else cs.onSurfaceVariant,
-                                        )
-                                        Spacer(Modifier.width(4.dp))
+                                        val subText = if (busy) {
+                                            "运行中"
+                                        } else {
+                                            val n = item.turns.size
+                                            if (n > 0) "$n 条消息" else ""
+                                        }
+                                        if (subText.isNotEmpty()) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = subText,
+                                                kind = CouiTextKind.ItemSummary,
+                                                color = if (busy) cs.accent else cs.onSurfaceVariant,
+                                            )
+                                        }
                                         Box(
                                             modifier = Modifier
-                                                .size(32.dp)
-                                                .clip(CouiShape(10.dp, 3f))
+                                                .size(48.dp)
+                                                .clip(CouiShape(12.dp, 3f))
                                                 .clickable { menuSessionId = item.id },
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
                                                 imageVector = CouiIcons.Outlined.More,
                                                 contentDescription = "更多操作",
-                                                tint = cs.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp),
+                                                tint = if (active) cs.accent else cs.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp),
                                             )
                                             if (menuSessionId == item.id) {
                                                 val menuItems = remember(item.id, item.pinned, item.archived, busy) {
@@ -270,54 +267,127 @@ fun DrawerContent(
                             Spacer(Modifier.height(8.dp))
                         }
                     }
+                    if (archivedCount > 0) {
+                        item(key = "archived_entry") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showArchived = !showArchived }
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (showArchived) "收起已归档 $archivedCount" else "已归档 $archivedCount",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = CouiIcons.Outlined.Next,
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            Divider()
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(0.33.dp)
+                    .background(cs.outlineVariant.copy(alpha = 0.5f)),
+            )
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable { onSettings() }
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (activeAccount != null) {
-                    AccountAvatar(account = activeAccount, size = 34.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = activeAccount.displayName.ifBlank { activeAccount.email.substringBefore("@").ifBlank { "已登录账号" } },
-                            kind = CouiTextKind.ItemTitle,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (activeAccount.email.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CouiShape(14.dp, 3f))
+                            .clickable { showAccountPicker = true }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AccountAvatar(account = activeAccount, size = 40.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                text = activeAccount.email,
-                                kind = CouiTextKind.GroupFooter,
-                                color = cs.onSurfaceVariant,
+                                text = activeAccount.displayName.ifBlank { activeAccount.email.substringBefore("@").ifBlank { "已登录账号" } },
+                                kind = CouiTextKind.ItemTitle,
+                                color = cs.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (activeAccount.email.isNotBlank()) {
+                                Text(
+                                    text = activeAccount.email,
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
-                    Icon(
-                        imageVector = CouiIcons.Outlined.Setting,
-                        contentDescription = "设置",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CouiShape(12.dp, 3f))
+                            .clickable { onSettings() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = CouiIcons.Outlined.Setting,
+                            contentDescription = "设置",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 } else {
-                    Icon(
-                        imageVector = CouiIcons.Outlined.Setting,
-                        contentDescription = "设置",
-                        tint = cs.onSurface,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(text = "设置", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CouiShape(14.dp, 3f))
+                            .clickable { onSettings() }
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = CouiIcons.Outlined.Setting,
+                            contentDescription = "设置",
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(text = "设置", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                    }
                 }
+            }
+            if (showAccountPicker && savedAccounts.isNotEmpty()) {
+                SingleChoiceDialog(
+                    visible = true,
+                    title = "切换账号",
+                    items = savedAccounts.map { acc ->
+                        CouiSingleChoiceItem(
+                            value = acc.id,
+                            text = acc.displayName.ifBlank { acc.email.ifBlank { acc.id } },
+                        )
+                    },
+                    selectedValue = activeAccount?.id ?: "",
+                    onItemSelected = { id ->
+                        showAccountPicker = false
+                        s.switchAccount(id)
+                    },
+                    onDismissRequest = { showAccountPicker = false },
+                )
             }
         }
     }
