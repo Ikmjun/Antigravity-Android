@@ -425,7 +425,6 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             TopAppBarSurface(
                                 modifier = Modifier.fillMaxSize(),
                                 gradientColor = cs.background,
-                                backgroundAlpha = 0.9f,
                                 fadeHeight = 96.dp,
                                 useCouiBlur = true,
                                 dark = dark,
@@ -1091,6 +1090,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 QuotaBottomSheet(
                     visible = showQuotaSheet,
                     quotaText = s.quota,
+                    detail = s.quotaDetail,
                     onRefresh = { done -> s.refreshQuotaAsync(done) },
                 )
             }

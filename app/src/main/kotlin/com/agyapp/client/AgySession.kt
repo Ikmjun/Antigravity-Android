@@ -143,6 +143,7 @@ class AgySession(internal val context: Context) {
     var autoApprove by mutableStateOf(true)
     var workIndex by mutableStateOf(0)
     var quota by mutableStateOf("")
+    var quotaDetail by mutableStateOf(QuotaDetail())
     var version by mutableStateOf("")
     var runtimeReady by mutableStateOf(File(NATIVE).exists())
         internal set

@@ -75,17 +75,84 @@ fun AgySession.refreshQuotaAsync(onDone: () -> Unit = {}) {
         }
     }
 
+data class QuotaDetail(
+    val claude5hPct: Int? = null,
+    val claude5hReset: String = "",
+    val claudeWeeklyPct: Int? = null,
+    val claudeWeeklyReset: String = "",
+    val gemini5hPct: Int? = null,
+    val gemini5hReset: String = "",
+    val geminiWeeklyPct: Int? = null,
+    val geminiWeeklyReset: String = "",
+)
+
+private fun parseIsoUtcMillis(iso: String): Long? {
+    val clean = iso.trim()
+    if (clean.isEmpty()) return null
+    return runCatching {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        fmt.parse(clean)?.time
+    }.getOrNull()
+}
+
+private fun formatResetRelative(iso: String): String {
+    val target = parseIsoUtcMillis(iso) ?: return ""
+    val diffMs = target - System.currentTimeMillis()
+    if (diffMs <= 60_000L) return "即将重置"
+    val totalMin = (diffMs / 60_000L).toInt()
+    val h = totalMin / 60
+    val m = totalMin % 60
+    return when {
+        h > 0 && m > 0 -> "${h}小时${m}分后重置"
+        h > 0 -> "${h}小时后重置"
+        else -> "${m}分钟后重置"
+    }
+}
+
+private fun formatResetAbsolute(iso: String): String {
+    val target = parseIsoUtcMillis(iso) ?: return ""
+    val fmt = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+    return "${fmt.format(java.util.Date(target))} 重置"
+}
+
 internal fun AgySession.refreshQuota() {
         val out = runCatching {
             val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE usage")
             p.inputStream.bufferedReader().readText().also { p.waitFor() }
         }.getOrNull() ?: return
-        val g = Regex("Gemini Models\\s+Weekly Limit Remaining\\s+(\\d+)%").find(out)?.groupValues?.get(1)
-        val c = Regex("Claude and GPT models\\s+Weekly Limit Remaining\\s+(\\d+)%").find(out)?.groupValues?.get(1)
-        if (g != null) main.post {
+
+        fun matchLine(group: String, kind: String): Pair<Int?, String> {
+            val m = Regex("$group\\s+$kind\\s+(\\d+)%(?:\\s+([0-9T:\\-]+Z))?").find(out) ?: return null to ""
+            val pct = m.groupValues[1].toIntOrNull()?.coerceIn(0, 100)
+            val iso = m.groupValues.getOrNull(2).orEmpty().trim()
+            return pct to iso
+        }
+
+        val (gWeekly, gWeeklyIso) = matchLine("Gemini Models", "Weekly Limit Remaining")
+        val (g5h, g5hIso) = matchLine("Gemini Models", "Five Hour Limit Remaining")
+        val (cWeekly, cWeeklyIso) = matchLine("Claude and GPT models", "Weekly Limit Remaining")
+        val (c5h, c5hIso) = matchLine("Claude and GPT models", "Five Hour Limit Remaining")
+
+        val detail = QuotaDetail(
+            claude5hPct = c5h,
+            claude5hReset = formatResetRelative(c5hIso),
+            claudeWeeklyPct = cWeekly,
+            claudeWeeklyReset = formatResetAbsolute(cWeeklyIso),
+            gemini5hPct = g5h,
+            gemini5hReset = formatResetRelative(g5hIso),
+            geminiWeeklyPct = gWeekly,
+            geminiWeeklyReset = formatResetAbsolute(gWeeklyIso),
+        )
+        if (gWeekly != null || cWeekly != null || g5h != null || c5h != null) main.post {
+            quotaDetail = detail
             quota = buildString {
-                append("G ").append(g).append('%')
-                if (c != null) append(" · C ").append(c).append('%')
+                if (gWeekly != null) append("G ").append(gWeekly).append('%')
+                if (cWeekly != null) {
+                    if (isNotEmpty()) append(" · ")
+                    append("C ").append(cWeekly).append('%')
+                }
             }
         }
     }
