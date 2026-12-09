@@ -125,6 +125,11 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
         LaunchedEffect(Unit) { s.refreshServerSessionCount() }
         var newAccount by remember { mutableStateOf(false) }
         var deleteAccountTarget by remember { mutableStateOf<SavedAccount?>(null) }
+        // 破坏性操作统一走二次确认（原来是点一下就删）
+        var pendingDeleteFlow by remember { mutableStateOf<Int?>(null) }
+        var pendingDeleteWorkspace by remember { mutableStateOf<String?>(null) }
+        var pendingDeleteMcp by remember { mutableStateOf<String?>(null) }
+        var pendingCleanServer by remember { mutableStateOf(false) }
         var showLoginDialog by remember { mutableStateOf(false) }
         var newMcp by remember { mutableStateOf(false) }
         var newWorkspace by remember { mutableStateOf(false) }
@@ -422,7 +427,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         title = "脚本 · $title",
                                         value = "删除",
                                         valueColor = cs.accent,
-                                        onClick = { s.deleteSavedFlow(idx) },
+                                        onClick = { pendingDeleteFlow = idx },
                                     )
                                 }
                                 Divider()
@@ -670,7 +675,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         summary = w.host,
                                         value = "删除",
                                         valueColor = cs.accent,
-                                        onClick = { s.removeWorkspace(w.host) },
+                                        onClick = { pendingDeleteWorkspace = w.host },
                                     )
                                 }
                             }
@@ -808,7 +813,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         title = "MCP · $mcp",
                                         value = "移除",
                                         valueColor = MaterialTheme.colorScheme.error,
-                                        onClick = { s.mcpRemove(mcp); s.refreshExtras() },
+                                        onClick = { pendingDeleteMcp = mcp },
                                     )
                                 }
                                 Divider()
@@ -1194,7 +1199,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     title = "清理服务端会话",
                                     value = s.serverSessionCount?.let { "服务端 $it 条 · 清理" } ?: "清理",
                                     valueColor = cs.onSurfaceVariant,
-                                    onClick = { s.cleanServerSessions() },
+                                    onClick = { pendingCleanServer = true },
                                 )
                                 Divider()
                                 SettingItem(
@@ -1245,12 +1250,30 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         Button(
                                             modifier = Modifier.weight(1f),
                                             text = "导出会话",
-                                            onClick = { s.exportSessions() },
+                                            onClick = {
+                                                s.exportSessions()
+                                                android.widget.Toast.makeText(
+                                                    ctx,
+                                                    "正在导出到 Download…",
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
+                                            },
                                         )
                                         Button(
                                             modifier = Modifier.weight(1f),
                                             text = "导入会话",
                                             onClick = { importLauncher.launch("application/json") },
+                                        )
+                                    }
+                                    // 上一版把整段 CLI stderr 当 footer 删掉后，这里就没反馈了：
+                                    // 只回显短句结果（导出/更新/清理的状态），长日志不往设置页塞。
+                                    val status = s.initLog.takeIf { it.isNotBlank() && it.length <= 120 }
+                                    if (status != null) {
+                                        Text(
+                                            text = status,
+                                            kind = CouiTextKind.GroupFooter,
+                                            color = cs.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 2.dp),
                                         )
                                     }
                                 }
@@ -1397,9 +1420,18 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
             }
 
             logPreview?.let { text ->
+                val clipLogs = androidx.compose.ui.platform.LocalClipboardManager.current
                 Dialog(
                     onDismissRequest = { logPreview = null },
                     title = "诊断日志（最近 80 行）",
+                    // 只能看不能带走，加一颗复制全部（贴给别人排查时用得上）
+                    neutralAction = CouiDialogAction(
+                        text = "复制全部",
+                        onClick = {
+                            clipLogs.setText(androidx.compose.ui.text.AnnotatedString(text))
+                            android.widget.Toast.makeText(ctx, "日志已复制", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                    ),
                     confirmAction = CouiDialogAction("关闭", style = CouiButtonStyle.Primary, onClick = { logPreview = null }),
                 ) {
                     Column(
@@ -1563,6 +1595,100 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             )
                         }
                     }
+                }
+            }
+
+            pendingDeleteFlow?.let { idx ->
+                val name = s.savedFlows.getOrNull(idx)?.first ?: "该脚本"
+                Dialog(
+                    onDismissRequest = { pendingDeleteFlow = null },
+                    title = "删除录制脚本",
+                    dismissAction = CouiDialogAction("取消", onClick = { pendingDeleteFlow = null }),
+                    confirmAction = CouiDialogAction(
+                        text = "删除",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            s.deleteSavedFlow(idx)
+                            pendingDeleteFlow = null
+                        },
+                    ),
+                ) {
+                    Text(
+                        text = "确定删除「$name」吗？删除后无法恢复。",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            pendingDeleteWorkspace?.let { host ->
+                Dialog(
+                    onDismissRequest = { pendingDeleteWorkspace = null },
+                    title = "删除自定义工作区",
+                    dismissAction = CouiDialogAction("取消", onClick = { pendingDeleteWorkspace = null }),
+                    confirmAction = CouiDialogAction(
+                        text = "删除",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            s.removeWorkspace(host)
+                            pendingDeleteWorkspace = null
+                        },
+                    ),
+                ) {
+                    Text(
+                        text = "只从列表移除该工作区，磁盘上的文件不会删除。\n\n$host",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            pendingDeleteMcp?.let { mcp ->
+                Dialog(
+                    onDismissRequest = { pendingDeleteMcp = null },
+                    title = "移除 MCP 服务",
+                    dismissAction = CouiDialogAction("取消", onClick = { pendingDeleteMcp = null }),
+                    confirmAction = CouiDialogAction(
+                        text = "移除",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            s.mcpRemove(mcp)
+                            s.refreshExtras()
+                            pendingDeleteMcp = null
+                        },
+                    ),
+                ) {
+                    Text(
+                        text = "确定移除「$mcp」吗？",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            if (pendingCleanServer) {
+                Dialog(
+                    onDismissRequest = { pendingCleanServer = false },
+                    title = "清理服务端会话",
+                    dismissAction = CouiDialogAction("取消", onClick = { pendingCleanServer = false }),
+                    confirmAction = CouiDialogAction(
+                        text = "清理",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            s.cleanServerSessions()
+                            pendingCleanServer = false
+                        },
+                    ),
+                ) {
+                    Text(
+                        text = "将删除服务端保存的会话记录（本机历史保留），确定继续？",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
                 }
             }
 
