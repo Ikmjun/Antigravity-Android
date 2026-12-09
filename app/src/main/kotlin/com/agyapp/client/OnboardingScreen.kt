@@ -56,6 +56,7 @@ import com.itos.coui.layout.Scaffold
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 
@@ -83,7 +84,7 @@ fun OnboardingScreen(
     CouiTheme(darkTheme = dark) {
         val cs = CouiTheme.colorScheme
         val ctx = LocalContext.current
-        val errColor = MaterialTheme.colorScheme.error
+        val errColor = CouiDestructive
         val overlayOk by rememberOverlayGranted()
         var linuxOk by remember { mutableStateOf(isAgyLinuxInstalled()) }
         val overscroll = rememberCouiOverscrollEffect()
@@ -439,22 +440,10 @@ fun OnboardingScreen(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        androidx.compose.foundation.text.BasicTextField(
+                        UnderlinedTextField(
+                            modifier = Modifier.fillMaxWidth(),
                             state = codeState,
-                            textStyle = androidx.compose.ui.text.TextStyle(
-                                color = cs.onSurface,
-                                fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp),
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(cs.card, com.itos.coui.shape.CouiShape(12.dp, 3f))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            decorator = { inner ->
-                                if (codeState.text.isEmpty()) {
-                                    Text(text = "授权码输入框（可选）", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-                                }
-                                inner()
-                            },
+                            placeholder = "授权码输入框（可选）",
                         )
                         if (s.initLog.isNotEmpty()) {
                             Text(

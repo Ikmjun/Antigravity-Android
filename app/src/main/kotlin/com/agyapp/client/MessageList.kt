@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -67,8 +66,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
@@ -99,10 +96,9 @@ internal fun TurnRow(
     }
     val cs = CouiTheme.colorScheme
     var thoughtExpanded by remember(turnIndex) { mutableStateOf(false) }
-    var thoughtFullscreen by remember(turnIndex) { mutableStateOf(false) }
     var toolsGroupExpanded by remember(turnIndex) { mutableStateOf(false) }
     val hapticCtx = LocalContext.current
-    val errColor = MaterialTheme.colorScheme.error
+    val errColor = CouiDestructive
     val density = LocalDensity.current
     var showActions by remember(turnIndex, turn.text) { mutableStateOf(false) }
     val metaColor = when {
@@ -373,18 +369,6 @@ internal fun TurnRow(
                                 onCopyBlock(turn.thoughtText)
                             },
                     )
-                    Icon(
-                        imageVector = CouiIcons.Outlined.Scan,
-                        contentDescription = "全屏查看思考过程",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(start = 10.dp)
-                            .size(16.dp)
-                            .clickable {
-                                AgentHaptics.tap(hapticCtx)
-                                thoughtFullscreen = true
-                            },
-                    )
                     Text(
                         text = if (thoughtExpanded) "⌃" else "⌄",
                         kind = CouiTextKind.GroupFooter,
@@ -435,60 +419,6 @@ internal fun TurnRow(
                 }
             }
 
-            if (thoughtFullscreen) {
-                // 全屏查看长思考：内容复用 chunkThoughtText 分段渲染，绝不把几万字塞进单个 Text
-                Dialog(
-                    onDismissRequest = { thoughtFullscreen = false },
-                    properties = DialogProperties(usePlatformDefaultWidth = false),
-                ) {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .background(cs.background)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "思考过程",
-                                kind = CouiTextKind.ItemSummary,
-                                color = cs.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = CouiIcons.Outlined.Close,
-                                contentDescription = "关闭",
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable {
-                                        AgentHaptics.tap(hapticCtx)
-                                        thoughtFullscreen = false
-                                    },
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        val fullChunks = remember(turn.thoughtText) { chunkThoughtText(turn.thoughtText) }
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            fullChunks.forEach { seg ->
-                                Text(
-                                    text = seg,
-                                    kind = CouiTextKind.GroupFooter,
-                                    color = cs.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
 
         val shouldCollapseTools = turn.tools.size >= 3 && !turn.running
@@ -508,7 +438,7 @@ internal fun TurnRow(
                     Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (turn.tools.any { it.failed }) MaterialTheme.colorScheme.error else cs.accent),
+                        .background(if (turn.tools.any { it.failed }) CouiDestructive else cs.accent),
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(

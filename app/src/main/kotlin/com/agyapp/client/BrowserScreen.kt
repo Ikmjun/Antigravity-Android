@@ -47,6 +47,7 @@ import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
@@ -164,35 +165,15 @@ fun BrowserScreen(onBack: () -> Unit) {
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(CouiShape(12.dp, 3f))
-                        .background(cs.surface)
-                        .border(1.dp, cs.onSurfaceVariant.copy(alpha = 0.25f), CouiShape(12.dp, 3f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    if (address.isEmpty()) {
-                        androidx.compose.material3.Text(
-                            text = "输入网址，例如 https://www.bing.com",
-                            color = cs.onSurfaceVariant,
-                            fontSize = 13.sp,
-                        )
-                    }
-                    BasicTextField(
-                        value = address,
-                        onValueChange = { address = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = cs.onSurface,
-                            fontSize = 13.sp,
-                        ),
-                        cursorBrush = SolidColor(cs.accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { navigateToInput() }),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                UnderlinedTextField(
+                    modifier = Modifier.weight(1f),
+                    value = address,
+                    onValueChange = { address = it },
+                    placeholder = "输入网址，例如 https://www.bing.com",
+                    clearable = address.isNotEmpty(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { navigateToInput() }),
+                )
                 Spacer(Modifier.width(8.dp))
                 Button(
                     text = "刷新",

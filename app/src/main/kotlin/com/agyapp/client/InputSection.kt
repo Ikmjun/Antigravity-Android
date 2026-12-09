@@ -88,9 +88,9 @@ import com.itos.coui.theme.CouiTheme
 
 @Composable
 internal fun AgentChatQueueStrip(onStop: () -> Unit) {
-    val errContainer = MaterialTheme.colorScheme.errorContainer
-    val onErrContainer = MaterialTheme.colorScheme.onErrorContainer
-    val errColor = MaterialTheme.colorScheme.error
+    val errContainer = CouiDestructive.copy(alpha = 0.14f)
+    val onErrContainer = CouiDestructive
+    val errColor = CouiDestructive
     val pulseAlpha by rememberInfiniteTransition(label = "queuePulse").animateFloat(
         initialValue = 0.3f,
         targetValue = 1f,

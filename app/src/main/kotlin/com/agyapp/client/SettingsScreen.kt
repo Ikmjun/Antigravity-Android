@@ -725,7 +725,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                                 Text(
                                                     text = "删除",
                                                     kind = CouiTextKind.ItemValue,
-                                                    color = MaterialTheme.colorScheme.error,
+                                                    color = CouiDestructive,
                                                     modifier = Modifier.clickable { deleteAccountTarget = acc },
                                                 )
                                             }
@@ -763,7 +763,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         SettingItem(
                                             title = name,
                                             value = if (enabled) "已启用" else "已禁用",
-                                            valueColor = if (enabled) cs.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                                            valueColor = if (enabled) cs.onSurfaceVariant else CouiDestructive,
                                             onClick = { s.toggleSkill(name) },
                                         )
                                     }
@@ -788,7 +788,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     SettingItem(
                                         title = "MCP · $mcp",
                                         value = "移除",
-                                        valueColor = MaterialTheme.colorScheme.error,
+                                        valueColor = CouiDestructive,
                                         onClick = { pendingDeleteMcp = mcp },
                                     )
                                 }
@@ -844,7 +844,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                         title = task.prompt,
                                         summary = "${task.schedule} · $nextText",
                                         value = "删除",
-                                        valueColor = MaterialTheme.colorScheme.error,
+                                        valueColor = CouiDestructive,
                                         onClick = { s.removeCronTask(task.id) },
                                     )
                                 }
@@ -872,7 +872,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                     SettingItem(
                                         title = mem.content,
                                         value = "删除",
-                                        valueColor = MaterialTheme.colorScheme.error,
+                                        valueColor = CouiDestructive,
                                         onClick = { s.removeMemory(mem.id) },
                                     )
                                 }
@@ -922,7 +922,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                                     Text(
                                                         text = "删除",
                                                         kind = CouiTextKind.ItemValue,
-                                                        color = MaterialTheme.colorScheme.error,
+                                                        color = CouiDestructive,
                                                         modifier = Modifier.clickable { s.removePersona(persona.id) },
                                                     )
                                                 }
@@ -1566,29 +1566,13 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .clip(CouiShape(12.dp, 3f))
-                                    .background(cs.card)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                            ) {
-                                if (codeText.isEmpty()) {
-                                    Text(
-                                        text = "粘贴 Google 授权码",
-                                        kind = CouiTextKind.ItemSummary,
-                                        color = cs.onSurfaceVariant,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = codeText,
-                                    onValueChange = { codeText = it },
-                                    singleLine = true,
-                                    textStyle = androidx.compose.ui.text.TextStyle(color = cs.onSurface),
-                                    cursorBrush = SolidColor(cs.accent),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+                            UnderlinedTextField(
+                                modifier = Modifier.weight(1f),
+                                value = codeText,
+                                onValueChange = { codeText = it },
+                                placeholder = "粘贴 Google 授权码",
+                                clearable = codeText.isNotEmpty(),
+                            )
                             Button(
                                 text = "粘贴",
                                 onClick = {
@@ -1750,7 +1734,7 @@ private fun SettingsLazyList(
 @Composable
 private fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
     val cs = CouiTheme.colorScheme
-    val errColor = MaterialTheme.colorScheme.error
+    val errColor = CouiDestructive
     val overlayOk by rememberOverlayGranted()
     val batteryOk by rememberBatteryWhitelisted()
     val checks = listOf(

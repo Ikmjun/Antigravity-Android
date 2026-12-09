@@ -46,7 +46,7 @@ internal fun ContextStatsCard(s: AgySession, onDismiss: () -> Unit) {
     val ratio = (s.contextUsed.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
     val pct = (ratio * 100).toInt()
     val warn = pct >= 75
-    val barColor = if (warn) MaterialTheme.colorScheme.error else cs.accent
+    val barColor = if (warn) CouiDestructive else cs.accent
     val userRounds = s.turns.count { it.role == Role.User }
 
     Box(

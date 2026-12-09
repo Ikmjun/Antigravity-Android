@@ -403,7 +403,7 @@ internal fun VirtualDisplayOverlayCard(s: AgySession, onDismiss: () -> Unit) {
                             onDismiss()
                         }
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.85f)),
+                        .background(CouiDestructive.copy(alpha = 0.85f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(

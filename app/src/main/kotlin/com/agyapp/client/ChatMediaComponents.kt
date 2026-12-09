@@ -322,7 +322,7 @@ internal fun WelcomeEmptyState(s: AgySession, modifier: Modifier, onPickPrompt: 
             color = cs.onSurface,
         )
         Spacer(Modifier.height(6.dp))
-        val errorColor = MaterialTheme.colorScheme.error
+        val errorColor = CouiDestructive
         val subtitleAnnotated = remember(s.runtimeReady, s.work.label, s.acpState, s.model, cs.onSurfaceVariant, errorColor) {
             buildAnnotatedString {
                 if (!s.runtimeReady) {

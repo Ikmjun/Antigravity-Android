@@ -80,7 +80,7 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
             label = "alpha",
         ).value
     } else 1f
-    val errColor = MaterialTheme.colorScheme.error
+    val errColor = CouiDestructive
     val dotColor = when {
         call.failed -> errColor
         call.running -> cs.accent

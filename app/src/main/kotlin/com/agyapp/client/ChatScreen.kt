@@ -519,7 +519,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             }
                         }
                         val hasInput = input.text.isNotBlank() || attachments.isNotEmpty()
-                        val errColor = MaterialTheme.colorScheme.error
+                        val errColor = CouiDestructive
                         val slashQuery = input.text.toString()
                         val matchedTemplates = remember(slashQuery, promptTemplates) {
                             if (slashQuery.startsWith("/") && !slashQuery.contains("\n")) {
