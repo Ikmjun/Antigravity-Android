@@ -1,0 +1,156 @@
+package com.agyapp.client
+
+/**
+ * 会话执行错误的识别与本地化。
+ *
+ * 服务端/CLI 会把错误当成普通回复文本吐回来（英文、无格式），直接落到正文里既刺眼又看不懂。
+ * 这里做两件事：把文本归类，再给出中文标题、补充说明和可执行动作。
+ *
+ * 以后出现新错误时，只需要在 [rules] 里加一条正则、在 [present] 里补一段文案，
+ * 界面不用动；完全没命中的错误会落到 [ChatErrorKind.Unknown]，仍然按卡片展示并保留原文。
+ */
+internal enum class ChatErrorKind {
+    /** Claude / GPT 池额度用尽（第三方额度）。 */
+    ThirdPartyQuota,
+
+    /** 其他额度类（Gemini 池、单模型额度、限流）。 */
+    Quota,
+    Network,
+    ContentSafety,
+    RetriesExhausted,
+    Auth,
+    Timeout,
+    Unknown,
+}
+
+internal data class ChatErrorInfo(
+    val kind: ChatErrorKind,
+    val title: String,
+    val detail: String,
+    val raw: String,
+    val canRetry: Boolean,
+    val canSwitchModel: Boolean,
+)
+
+internal object ChatErrorPresenter {
+
+    private class Rule(val pattern: Regex, val kind: ChatErrorKind)
+
+    /** 规则按顺序匹配，越具体的放越前面。 */
+    private val rules = listOf(
+        Rule(Regex("(?i)third-party quota"), ChatErrorKind.ThirdPartyQuota),
+        Rule(Regex("(?i)individual quota|quota reached|quota exceeded|insufficient_quota|rate limit"), ChatErrorKind.Quota),
+        Rule(Regex("(?i)content safety|blocked by (content|safety)"), ChatErrorKind.ContentSafety),
+        Rule(Regex("(?i)retries exhausted"), ChatErrorKind.RetriesExhausted),
+        Rule(Regex("(?i)network issue|unable to connect|connection (reset|refused|closed)|no internet|offline"), ChatErrorKind.Network),
+        Rule(Regex("(?i)unauthori[sz]ed|401|not signed in|credential|token (expired|invalid)|re-?login"), ChatErrorKind.Auth),
+        Rule(Regex("(?i)timed? ?out|timeout"), ChatErrorKind.Timeout),
+    )
+
+    /** 行首的告警前缀：`⚠`、`⚠️`、`Error:`、`Failed:`。 */
+    private val prefix = Regex("^\\s*(?:⚠️|⚠|error[:：]|failed[:：])\\s*", RegexOption.IGNORE_CASE)
+
+    private val resetsPattern = Regex("(?i)resets?\\s+in\\s+((?:\\d+\\s*[hms]\\s*)+)")
+
+    /**
+     * 整块文本是否都是错误提示。
+     * 判据：每行都以告警符号开头，或整体命中已知规则且不算长（超长正文里的偶发命中不算）。
+     */
+    fun looksLikeError(text: String): Boolean {
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return false
+        if (lines.all { prefix.containsMatchIn(it) }) return true
+        if (text.length > 600) return false
+        return rules.any { it.pattern.containsMatchIn(text) }
+    }
+
+    fun present(text: String): ChatErrorInfo {
+        val raw = text.lines()
+            .joinToString("\n") { prefix.replace(it, "").trim() }
+            .trim()
+            .ifEmpty { text.trim() }
+        val kind = rules.firstOrNull { it.pattern.containsMatchIn(text) }?.kind ?: ChatErrorKind.Unknown
+        val restore = restoreHint(text)
+
+        return when (kind) {
+            ChatErrorKind.ThirdPartyQuota -> ChatErrorInfo(
+                kind = kind,
+                title = "Claude / GPT 额度已用尽",
+                detail = listOfNotNull(restore, "可以换 Gemini 模型继续，或等额度恢复后再试。").joinToString("，"),
+                raw = raw,
+                canRetry = true,
+                canSwitchModel = true,
+            )
+            ChatErrorKind.Quota -> ChatErrorInfo(
+                kind = kind,
+                title = "模型额度已用尽",
+                detail = listOfNotNull(restore, "可以换其他模型继续，或等额度恢复后再试。").joinToString("，"),
+                raw = raw,
+                canRetry = true,
+                canSwitchModel = true,
+            )
+            ChatErrorKind.Network -> ChatErrorInfo(
+                kind = kind,
+                title = "网络连接失败",
+                detail = "连不上服务端。检查网络后重试。",
+                raw = raw,
+                canRetry = true,
+                canSwitchModel = false,
+            )
+            ChatErrorKind.ContentSafety -> ChatErrorInfo(
+                kind = kind,
+                title = "这轮输出被内容安全策略拦截",
+                detail = "平台把生成的整段内容拦下了，常见原因是输出过长或触发过滤。可以把需求拆小再试，或换个模型。",
+                raw = raw,
+                canRetry = true,
+                canSwitchModel = true,
+            )
+            ChatErrorKind.RetriesExhausted -> ChatErrorInfo(
+                kind = kind,
+                title = "服务端多次重试都失败了",
+                detail = "同一请求重试 4 次仍未成功，通常是输出过长或内容触发过滤。建议把需求拆小，或换个模型再试。",
+                raw = raw,
+                canRetry = true,
+                canSwitchModel = true,
+            )
+            ChatErrorKind.Auth -> ChatErrorInfo(
+                kind = kind,
+                title = "登录状态失效",
+                detail = "需要重新登录账号后再试。",
+                raw = raw,
+                canRetry = false,
+                canSwitchModel = false,
+            )
+            ChatErrorKind.Timeout -> ChatErrorInfo(
+                kind = kind,
+                title = "请求超时",
+                detail = "服务端响应太慢，稍后重试。",
+                raw = raw,
+                canRetry = true,
+                canSwitchModel = false,
+            )
+            ChatErrorKind.Unknown -> ChatErrorInfo(
+                kind = kind,
+                title = "本轮执行失败",
+                detail = "未能识别的错误。展开详情可以看到原始信息，方便排查。",
+                raw = raw,
+                canRetry = true,
+                canSwitchModel = false,
+            )
+        }
+    }
+
+    /** 把 `Resets in 3h45m47s` 变成「3 小时 45 分后恢复」。 */
+    private fun restoreHint(text: String): String? {
+        val matched = resetsPattern.find(text) ?: return null
+        val chunk = matched.groupValues[1]
+        val hours = Regex("(\\d+)\\s*h", RegexOption.IGNORE_CASE).find(chunk)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val minutes = Regex("(\\d+)\\s*m", RegexOption.IGNORE_CASE).find(chunk)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        return when {
+            hours > 0 && minutes > 0 -> "${hours} 小时 ${minutes} 分后额度恢复"
+            hours > 0 -> "${hours} 小时后额度恢复"
+            minutes > 0 -> "${minutes} 分后额度恢复"
+            else -> null
+        }
+    }
+}

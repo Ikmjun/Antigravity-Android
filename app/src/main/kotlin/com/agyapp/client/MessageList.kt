@@ -89,6 +89,7 @@ internal fun TurnRow(
     onViewDiff: () -> Unit,
     showRegenerate: Boolean,
     onRegenerate: () -> Unit,
+    onOpenModelPicker: () -> Unit,
 ) {
     if (turn.role != Role.User && turn.tools.isEmpty() && turn.imagePaths.isEmpty() && turn.imagePath == null) {
         val trimmed = turn.text.trim()
@@ -481,7 +482,18 @@ internal fun TurnRow(
         if (turn.text.isNotEmpty()) {
             if (turn.role == Role.Agent) {
                 val cleanText = remember(turn.text) { stripNextTag(turn.text) }
-                if (turn.running) {
+                val errorInfo = remember(cleanText) {
+                    if (ChatErrorPresenter.looksLikeError(cleanText)) ChatErrorPresenter.present(cleanText) else null
+                }
+                if (errorInfo != null) {
+                    // 失败轮次不当正文渲染：收成附注级错误卡片，带重试 / 换模型入口
+                    ChatErrorCard(
+                        info = errorInfo,
+                        onRetry = if (errorInfo.canRetry && showRegenerate) onRegenerate else null,
+                        onSwitchModel = if (errorInfo.canSwitchModel) onOpenModelPicker else null,
+                        onCopy = { onCopyBlock(errorInfo.raw) },
+                    )
+                } else if (turn.running) {
                     MarkdownBody(
                         text = cleanText,
                         color = cs.onSurface,

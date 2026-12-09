@@ -855,6 +855,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                             showRegenerate = i == s.turns.lastIndex &&
                                                 turn.role == Role.Agent && !s.running && turn.text.isNotBlank(),
                                             onRegenerate = { s.regenerate() },
+                                            onOpenModelPicker = { modelPicker = true },
                                         )
                                     }
                                 }

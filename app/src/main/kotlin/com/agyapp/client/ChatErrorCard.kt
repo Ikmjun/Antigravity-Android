@@ -1,0 +1,109 @@
+package com.agyapp.client
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import com.itos.coui.button.Button
+import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.icons.CouiIcons
+import com.itos.coui.shape.CouiShape
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
+import com.itos.coui.theme.CouiTheme
+
+/**
+ * 会话执行失败时的错误卡片。
+ *
+ * 服务端错误原本是一段英文正文，直接用正文字号渲染会喧宾夺主；这里收成一张附注级卡片：
+ * 图标 + 中文标题 + 一句建议 + 「重试 / 换模型」动作，原始英文折叠在详情里可复制。
+ */
+@Composable
+internal fun ChatErrorCard(
+    info: ChatErrorInfo,
+    onRetry: (() -> Unit)?,
+    onSwitchModel: (() -> Unit)?,
+    onCopy: () -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val shape = CouiShape(12.dp, 3f)
+    var showRaw by remember(info.raw) { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .clip(shape)
+            .background(cs.card)
+            .border(0.7.dp, CouiDestructive.copy(alpha = 0.35f), shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // 卡片内联图标：语义色（错误红）覆盖图标自带的日/夜中性色
+            Icon(
+                imageVector = CouiIcons.Outlined.Info,
+                contentDescription = null,
+                tint = CouiDestructive,
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = info.title,
+                kind = CouiTextKind.ItemSummary,
+                color = CouiDestructive,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(text = info.detail, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (info.canRetry && onRetry != null) {
+                Button(text = "重试", style = CouiButtonStyle.Primary, onClick = onRetry)
+            }
+            if (info.canSwitchModel && onSwitchModel != null) {
+                Button(text = "换模型", onClick = onSwitchModel)
+            }
+            Button(
+                text = if (showRaw) "收起详情" else "查看详情",
+                onClick = { showRaw = !showRaw },
+            )
+        }
+        if (showRaw) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = info.raw.take(2000),
+                kind = CouiTextKind.GroupFooter,
+                color = cs.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "复制原始错误",
+                kind = CouiTextKind.GroupFooter,
+                color = cs.accent,
+                modifier = Modifier.clickable(onClick = onCopy),
+            )
+        }
+    }
+}
