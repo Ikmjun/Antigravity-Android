@@ -513,9 +513,6 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 }
                             }
                         }
-                        val (modelFamilyLabel, _) = remember(s.model) {
-                            splitModelFamilyAndTier(s.model)
-                        }
                         val hasInput = input.text.isNotBlank() || attachments.isNotEmpty()
                         val errColor = MaterialTheme.colorScheme.error
                         val slashQuery = input.text.toString()
@@ -658,31 +655,6 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                                 }
                                             }
                                         },
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier
-                                        .height(36.dp)
-                                        .pressBounce { modelPicker = true }
-                                        .clip(CouiShape(18.dp, 3f))
-                                        .background(cs.surface.copy(alpha = 0.85f))
-                                        .padding(horizontal = 12.dp),
-                                ) {
-                                    Text(
-                                        text = modelFamilyLabel,
-                                        kind = CouiTextKind.ItemValue,
-                                        color = cs.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 156.dp),
-                                    )
-                                    Icon(
-                                        imageVector = CouiIcons.Outlined.Next,
-                                        contentDescription = "选择模型",
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(13.dp),
                                     )
                                 }
                                 Spacer(Modifier.weight(1f))
