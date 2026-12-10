@@ -30,16 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import com.itos.coui.swipereveal.CouiSwipeRevealDefaults
-import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -92,10 +82,6 @@ fun DrawerContent(
     var showArchived by remember { mutableStateOf(false) }
     var showAccountPicker by remember { mutableStateOf(false) }
     var menuSessionId by remember { mutableStateOf<String?>(null) }
-    // 侧滑露出快捷操作：同一时间只允许一项打开
-    var revealedId by remember { mutableStateOf<String?>(null) }
-    val revealScope = rememberCoroutineScope()
-    val revealPx = with(LocalDensity.current) { 168.dp.toPx() }
     val shown = s.sessions
         .filter { showArchived || !it.archived }
         .filter {
@@ -178,64 +164,13 @@ fun DrawerContent(
                                     }
                                     val active = item.id == s.currentId
                                     val busy = s.runningSessions.contains(item.id)
-                                    val revealed = revealedId == item.id
-                                    val swipeOffset = remember(item.id) { Animatable(0f) }
-                                    LaunchedEffect(revealed) {
-                                        swipeOffset.animateTo(
-                                            targetValue = if (revealed) -revealPx else 0f,
-                                            animationSpec = CouiSwipeRevealDefaults.itemSettleSpec,
-                                        )
-                                    }
-                                    Box(Modifier.fillMaxWidth()) {
-                                        if (revealed) {
-                                            Row(
-                                                Modifier
-                                                    .matchParentSize()
-                                                    .padding(end = 6.dp),
-                                                horizontalArrangement = Arrangement.End,
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                SwipeAction(if (item.pinned) "取消置顶" else "置顶") {
-                                                    s.togglePinSession(item.id)
-                                                    revealedId = null
-                                                }
-                                                SwipeAction(if (item.archived) "取消归档" else "归档") {
-                                                    s.toggleArchiveSession(item.id)
-                                                    revealedId = null
-                                                }
-                                                SwipeAction("删除", destructive = true) {
-                                                    revealedId = null
-                                                    onDelete(item)
-                                                }
-                                            }
-                                        }
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 56.dp)
-                                            .graphicsLayer { translationX = swipeOffset.value }
                                             .background(if (active) cs.accent.copy(alpha = 0.12f) else Color.Transparent)
-                                            .pointerInput(item.id) {
-                                                detectHorizontalDragGestures(
-                                                    onHorizontalDrag = { change, drag ->
-                                                        change.consume()
-                                                        revealScope.launch {
-                                                            swipeOffset.snapTo(
-                                                                (swipeOffset.value + drag).coerceIn(-revealPx, 0f),
-                                                            )
-                                                        }
-                                                    },
-                                                    onDragEnd = {
-                                                        revealedId =
-                                                            if (swipeOffset.value < -revealPx * 0.45f) item.id else null
-                                                    },
-                                                    onDragCancel = { revealedId = null },
-                                                )
-                                            }
                                             .combinedClickable(
-                                                onClick = {
-                                                    if (revealedId != null) revealedId = null else onPick(item)
-                                                },
+                                                onClick = { onPick(item) },
                                                 onLongClick = { menuSessionId = item.id },
                                             )
                                             .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -337,7 +272,6 @@ fun DrawerContent(
                                             )
                                             }
                                         }
-                                    }
                                     }
                                 }
                             }
@@ -506,26 +440,3 @@ private fun groupSessionsByTime(sessions: List<Session>): List<Pair<String, List
 }
 
 private fun turnCount(session: Session): String = session.turns.size.toString() + " 条消息"
-
-/** 会话项侧滑露出的快捷按钮。 */
-@Composable
-private fun SwipeAction(
-    label: String,
-    destructive: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val cs = CouiTheme.colorScheme
-    val bg = if (destructive) CouiDestructive.copy(alpha = 0.16f) else cs.onSurface.copy(alpha = 0.06f)
-    val fg = if (destructive) CouiDestructive else cs.onSurfaceVariant
-    Box(
-        modifier = Modifier
-            .padding(start = 6.dp)
-            .size(width = 52.dp, height = 44.dp)
-            .clip(CouiShape(12.dp, 3f))
-            .background(bg)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text = label, kind = CouiTextKind.GroupFooter, color = fg, maxLines = 1)
-    }
-}
