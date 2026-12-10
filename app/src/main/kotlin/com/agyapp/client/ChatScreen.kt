@@ -392,8 +392,12 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                     }
                 },
         ) {
+            // 页面整体的采样源：给「回到最新」按钮和顶部 toast 胶囊采背景
+            val pageBackdrop = rememberCouiBackdrop()
             Scaffold(
-                modifier = Modifier.imePadding(),
+                modifier = Modifier
+                    .imePadding()
+                    .couiBackdrop(pageBackdrop),
                 topBar = {
                     val currentTitle = s.sessions
                         .firstOrNull { it.id == s.currentId }
@@ -1222,6 +1226,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
             TopToastCapsule(
                 message = toastMsg,
                 modifier = Modifier.align(Alignment.TopCenter),
+                backdrop = pageBackdrop,
+                dark = dark,
             )
 
             AnimatedContent(

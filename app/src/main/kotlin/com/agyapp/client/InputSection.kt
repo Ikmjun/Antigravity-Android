@@ -60,6 +60,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import android.os.Build
+import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.floatingactionbutton.CouiFabDefaults
+import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
+import com.itos.coui.topappbar.TopAppBarButton
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -80,6 +85,7 @@ import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -203,7 +209,12 @@ internal fun PendingThumb(uri: Uri, onRemove: () -> Unit) {
 }
 
 @Composable
-internal fun TopToastCapsule(message: String?, modifier: Modifier = Modifier) {
+internal fun TopToastCapsule(
+    message: String?,
+    modifier: Modifier = Modifier,
+    backdrop: CouiBackdrop? = null,
+    dark: Boolean = CouiTheme.isDark,
+) {
     val cs = CouiTheme.colorScheme
     var lastMessage by remember { mutableStateOf("") }
     if (message != null) lastMessage = message
@@ -224,28 +235,48 @@ internal fun TopToastCapsule(message: String?, modifier: Modifier = Modifier) {
             .statusBarsPadding()
             .padding(top = 60.dp, start = 24.dp, end = 24.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .clip(CouiShape(20.dp, 3f))
-                .background(cs.surface)
-                .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.45f), CouiShape(20.dp, 3f))
-                .padding(horizontal = 16.dp, vertical = 9.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(cs.accent),
-            )
-            Text(
-                text = lastMessage,
-                kind = CouiTextKind.ItemSummary,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        if (backdrop != null && Build.VERSION.SDK_INT >= 34) {
+            // COUI 文字胶囊：形状/阴影/按压由库渲染；材质用 Fab 白色实底那一套，
+            // 顶栏按钮那套材质会采样正文，落在彩色气泡上会变半透明糊掉
+            val baseStyle = CouiTopAppBarButtonDefaults.style(dark = dark)
+            val toastStyle = remember(baseStyle, dark, cs.card) {
+                baseStyle.copy(
+                    material = { CouiFabDefaults.material(cs.card, dark) },
+                    contentColor = cs.onSurface,
+                )
+            }
+            TopAppBarButton(
+                onClick = {},
+                text = true,
+                backdrop = backdrop,
+                style = toastStyle,
+            ) {
+                Text(
+                    text = lastMessage,
+                    kind = CouiTextKind.ItemValue,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+        } else {
+            // 低版本退到同一套胶囊几何 + 实底（无描边、无手绘状态点）
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(CouiCapsuleShape)
+                    .background(cs.surface)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text = lastMessage,
+                    kind = CouiTextKind.ItemValue,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
