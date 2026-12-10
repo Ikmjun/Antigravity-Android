@@ -287,7 +287,12 @@ fun AgySession.pluginList(): List<String> = runCli("plugin list")
         .lines().map { it.trim() }
         .filter { it.isNotEmpty() && !it.startsWith("No plugins") && !it.startsWith("ERROR") }
 
-/** 把已选中的插件 zip 复制进运行时目录并安装。 */
+/**
+ * 从本地 zip 装插件。
+ *
+ * 运行时**不接受 zip 路径**（会报 install target must be a directory），
+ * 所以这里先解压到 cache 目录，再对它里面的 plugin.json 所在层执行 install。
+ */
 fun AgySession.installPluginZip(
         displayName: String,
         readBytes: () -> ByteArray,
@@ -295,15 +300,44 @@ fun AgySession.installPluginZip(
     ) {
         Thread {
             val msg = runCatching {
-                val dir = java.io.File(context.filesDir, "plugins/inbox").apply { mkdirs() }
-                val safe = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "plugin.zip" }
-                val target = java.io.File(dir, safe)
-                target.writeBytes(readBytes())
-                val (code, out) = runCliWithCode("plugin install ${shq(target.absolutePath)}")
+                val work = java.io.File(context.cacheDir, "plugin-local").apply {
+                    deleteRecursively(); mkdirs()
+                }
+                val bytes = readBytes()
+                val unpacked = java.io.File(work, "unpacked").apply { mkdirs() }
+                java.util.zip.ZipInputStream(bytes.inputStream()).use { zis ->
+                    var e = zis.nextEntry
+                    while (e != null) {
+                        val name = e.name.replace('\\', '/')
+                        if (!name.startsWith("/") && !name.contains("..")) {
+                            val out = java.io.File(unpacked, name)
+                            if (e.isDirectory) out.mkdirs() else {
+                                out.parentFile?.mkdirs()
+                                out.outputStream().use { zis.copyTo(it) }
+                            }
+                        }
+                        zis.closeEntry()
+                        e = zis.nextEntry
+                    }
+                }
+                fun findRoot(d: java.io.File, depth: Int = 0): java.io.File? {
+                    if (depth > 3) return null
+                    if (java.io.File(d, "plugin.json").isFile) return d
+                    d.listFiles()?.filter { it.isDirectory }?.forEach { c ->
+                        findRoot(c, depth + 1)?.let { return it }
+                    }
+                    return null
+                }
+                val root = findRoot(unpacked)
+                    ?: return@runCatching "安装失败：压缩包里没有 plugin.json"
+                val (code, out) = runCliWithCode("plugin install ${shq(root.absolutePath)}")
                 val text = out.lines()
                     .filterNot { it.startsWith("ERROR: logging before google.Init") }
+                    .filter { it.isNotBlank() }
                     .joinToString("\n").trim()
-                if (code == 0) "已提交安装：${text.ifBlank { target.name }}" else "安装失败：${text.ifBlank { "退出码 $code" }}"
+                work.deleteRecursively()
+                if (code == 0) "安装成功：${displayName}" + if (text.isNotEmpty()) "\n$text" else ""
+                else "安装失败：${text.ifBlank { "退出码 $code" }}"
             }.getOrElse { "安装失败：${it.message}" }
             runCatching { main.post { onResult(msg) } }
         }.apply { isDaemon = true }.start()

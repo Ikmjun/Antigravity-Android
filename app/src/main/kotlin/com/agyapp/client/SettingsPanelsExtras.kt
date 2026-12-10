@@ -139,6 +139,17 @@ internal fun ExtensionsPanel(
                         }
 
                         item { PluginManagerPanel(s) }
+
+                        item {
+                            Spacer(Modifier.height(8.dp))
+                            Group(
+                                title = "插件市场",
+                                footer = "点「安装」即下载并装到运行时；列表来自本地市场缓存",
+                            ) {
+                                Spacer(Modifier.height(4.dp))
+                            }
+                        }
+                        item { PluginMarketPanel(s) }
                     }
 }
 

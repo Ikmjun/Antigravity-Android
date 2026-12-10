@@ -1,0 +1,168 @@
+package com.agyapp.client
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
+
+/**
+ * 插件市场：直接读运行时缓存在本机的 `marketplace.json`，把里面的条目变成可安装的列表。
+ *
+ * 之所以走「下载 zip → 校验 sha256 → 解压 → install 目录」这条路：
+ * 实测 `plugin install name@marketplace` 会报 `unknown marketplace`（市场没注册），
+ * 而 `plugin install x.zip` 又要求目标必须是目录。所以本地解压后按目录安装是唯一能通的路。
+ */
+internal data class MarketplacePlugin(
+    val name: String,
+    val displayName: String,
+    val version: String,
+    val description: String,
+    val author: String,
+    val logo: String,
+    val marketplace: String,
+    val downloadUrl: String,
+    val sha256: String,
+) {
+    val id: String get() = "$marketplace/$name"
+}
+
+internal object PluginMarket {
+
+    private const val HOME = "/data/local/tmp/agy/home"
+    private val marketDir = File("$HOME/.gemini/antigravity-cli/cache/marketplaces")
+
+    /** 市场名字 → 中文显示名 */
+    private fun labelOf(dir: String) = when {
+        dir.contains("official") -> "官方"
+        dir.contains("partners") -> "合作方"
+        else -> dir
+    }
+
+    /** 读本地缓存的市场清单。纯文件读取，不联网。 */
+    fun load(): List<MarketplacePlugin> {
+        if (!marketDir.isDirectory) return emptyList()
+        val out = ArrayList<MarketplacePlugin>()
+        marketDir.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+            val json = File(dir, "marketplace.json")
+            if (!json.isFile) return@forEach
+            runCatching {
+                val root = JSONObject(json.readText())
+                val arr = root.optJSONArray("plugins") ?: return@runCatching
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val src = o.optJSONObject("source") ?: continue
+                    val url = src.optString("url")
+                    if (url.isEmpty()) continue
+                    out.add(
+                        MarketplacePlugin(
+                            name = o.optString("name"),
+                            displayName = o.optString("displayName").ifBlank { o.optString("name") },
+                            version = o.optString("version"),
+                            description = o.optString("description"),
+                            author = o.optString("author"),
+                            logo = o.optString("logo"),
+                            marketplace = labelOf(dir.name),
+                            downloadUrl = url,
+                            sha256 = src.optString("sha256"),
+                        ),
+                    )
+                }
+            }
+        }
+        return out.sortedWith(compareBy({ it.marketplace != "官方" }, { it.displayName }))
+    }
+
+    /**
+     * 安装：下载 → 校 sha256 → 解压到临时目录 → `plugin install <目录>`。
+     * 返回人话结果，直接显示在 UI 上。
+     */
+    suspend fun install(
+        s: AgySession,
+        plugin: MarketplacePlugin,
+        onStage: (String) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        val work = File(s.context.cacheDir, "plugin-install/${plugin.name}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            onStage("下载中…")
+            val zip = File(work, "plugin.zip")
+            val bytes = download(plugin.downloadUrl)
+                ?: return@withContext "下载失败：拿不到文件（网络或地址失效）"
+
+            if (plugin.sha256.isNotBlank()) {
+                val actual = sha256(bytes)
+                if (!actual.equals(plugin.sha256, ignoreCase = true)) {
+                    return@withContext "校验失败：文件与市场记录不一致，已中止安装"
+                }
+            }
+
+            onStage("解压中…")
+            val unpacked = File(work, "unpacked").apply { mkdirs() }
+            unzip(bytes, unpacked)
+            // 有些包会多套一层同名目录，找真正带 plugin.json 的那层
+            val root = findPluginRoot(unpacked)
+                ?: return@withContext "安装失败：压缩包里没有 plugin.json"
+
+            onStage("安装中…")
+            val (code, out) = s.runCliWithCode("plugin install ${shq(root.absolutePath)}")
+            val text = out.lines()
+                .filterNot { it.startsWith("ERROR: logging before google.Init") }
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+                .trim()
+            if (code == 0) "安装成功：${plugin.displayName}" + if (text.isNotEmpty()) "\n$text" else ""
+            else "安装失败：${text.ifBlank { "退出码 $code" }}"
+        } catch (e: Exception) {
+            "安装出错：${e.message}"
+        } finally {
+            runCatching { work.deleteRecursively() }
+        }
+    }
+
+    private fun findPluginRoot(dir: File, depth: Int = 0): File? {
+        if (depth > 3) return null
+        if (File(dir, "plugin.json").isFile) return dir
+        dir.listFiles()?.filter { it.isDirectory }?.forEach { child ->
+            findPluginRoot(child, depth + 1)?.let { return it }
+        }
+        return null
+    }
+
+    private fun download(url: String): ByteArray? = runCatching {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 20_000
+        conn.readTimeout = 60_000
+        conn.instanceFollowRedirects = true
+        conn.setRequestProperty("User-Agent", "agyapp/0.2")
+        conn.inputStream.use { it.readBytes() }.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    private fun unzip(bytes: ByteArray, target: File) {
+        ZipInputStream(bytes.inputStream()).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val name = entry.name.replace('\\', '/')
+                // 防穿越：不允许绝对路径或 ..
+                if (!name.startsWith("/") && !name.contains("..")) {
+                    val out = File(target, name)
+                    if (entry.isDirectory) out.mkdirs() else {
+                        out.parentFile?.mkdirs()
+                        out.outputStream().use { zis.copyTo(it) }
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+    }
+}
