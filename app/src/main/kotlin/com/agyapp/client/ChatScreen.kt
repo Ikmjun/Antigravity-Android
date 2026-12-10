@@ -968,11 +968,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
 
             ChatSearchSheet(
                 visible = searchVisible,
-                sessions = s.sessions,
-                onJump = { sess, idx ->
-                    if (sess.id != s.currentId) s.select(sess.id)
-                    jumpTurn = idx
-                },
+                session = s.sessions.firstOrNull { it.id == s.currentId },
+                onJump = { idx -> jumpTurn = idx },
             )
 
             if (showAllFilesHint) {

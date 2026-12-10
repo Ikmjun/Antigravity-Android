@@ -33,12 +33,8 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private data class SearchHit(
-    val session: Session,
     val turnIndex: Int,
     val snippet: String,
     val matchStart: Int,
@@ -48,32 +44,31 @@ private data class SearchHit(
 )
 
 /**
- * 全文搜索面板（从右上角「更多」进入）。
+ * 当前对话内搜索（从右上角「更多」进入）。
  *
- * 和抽屉里那个「搜索会话」分开：抽屉只按标题过滤会话，这里搜的是每条消息的正文
- * （含思考正文），命中后可以直接跳到那一条。
+ * 只搜当前这个会话的消息正文（含思考正文），命中后直接在当前会话里滚到那一条；
+ * 跨会话的检索仍然交给抽屉里的「搜索会话」（按标题过滤）。
  */
 @Composable
 internal fun ChatSearchSheet(
     visible: MutableState<Boolean>,
-    sessions: List<Session>,
-    onJump: (Session, Int) -> Unit,
+    session: Session?,
+    onJump: (Int) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
     var query by remember { mutableStateOf("") }
-    val hits = remember(sessions, query) {
+    val hits = remember(session, query) {
         val q = query.trim()
+        val turns = session?.turns.orEmpty()
         if (q.isEmpty()) emptyList() else buildList {
-            sessions.forEach { sess ->
-                sess.turns.forEachIndexed { idx, turn ->
-                    val src = when {
-                        turn.text.contains(q, ignoreCase = true) -> turn.text
-                        turn.thoughtText.contains(q, ignoreCase = true) -> turn.thoughtText
-                        else -> null
-                    } ?: return@forEachIndexed
-                    if (size >= 80) return@forEach
-                    add(buildSearchHit(sess, idx, turn, src, q))
-                }
+            turns.forEachIndexed { idx, turn ->
+                val src = when {
+                    turn.text.contains(q, ignoreCase = true) -> turn.text
+                    turn.thoughtText.contains(q, ignoreCase = true) -> turn.thoughtText
+                    else -> null
+                } ?: return@forEachIndexed
+                if (size >= 100) return@forEachIndexed
+                add(buildSearchHit(idx, turn, src, q))
             }
         }
     }
@@ -84,7 +79,7 @@ internal fun ChatSearchSheet(
         showDragHandle = true,
         material = null,
         leadingButton = CouiSheetButton(label = "关闭", onClick = { visible.value = false }),
-        titleContent = { Text(text = "全文搜索", kind = CouiTextKind.SheetTitle) },
+        titleContent = { Text(text = "搜索当前对话", kind = CouiTextKind.SheetTitle) },
     ) {
         Column(
             Modifier
@@ -96,13 +91,13 @@ internal fun ChatSearchSheet(
                 modifier = Modifier.fillMaxWidth(),
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "搜索所有会话的消息内容…",
+                placeholder = "搜索这个对话里的消息…",
                 clearable = query.isNotEmpty(),
             )
             Spacer(Modifier.height(8.dp))
             when {
                 query.isBlank() -> Text(
-                    text = "输入关键词，会在每条消息正文和思考内容里找。",
+                    text = "只搜当前对话；输入关键词，会在每条消息正文和思考内容里找。",
                     kind = CouiTextKind.GroupFooter,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp),
@@ -130,9 +125,9 @@ internal fun ChatSearchSheet(
                         overscrollEffect = overscroll,
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        items(hits, key = { "${it.session.id}_${it.turnIndex}" }) { hit ->
+                        items(hits, key = { it.turnIndex }) { hit ->
                             SearchHitRow(hit) {
-                                onJump(hit.session, hit.turnIndex)
+                                onJump(hit.turnIndex)
                                 visible.value = false
                             }
                         }
@@ -144,7 +139,7 @@ internal fun ChatSearchSheet(
 }
 
 /** 取关键词前后的片段，压掉换行和 markdown 标记，并记住命中位置用于高亮。 */
-private fun buildSearchHit(sess: Session, idx: Int, turn: Turn, src: String, q: String): SearchHit {
+private fun buildSearchHit(idx: Int, turn: Turn, src: String, q: String): SearchHit {
     val clean = src
         .replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "$1")
         .replace("**", "")
@@ -157,15 +152,12 @@ private fun buildSearchHit(sess: Session, idx: Int, turn: Turn, src: String, q: 
     val lead = if (start > 0) "…" else ""
     val tail = if (end < clean.length) "…" else ""
     return SearchHit(
-        session = sess,
         turnIndex = idx,
         snippet = lead + body + tail,
         matchStart = lead.length + (at - start),
         matchLen = q.length,
         roleLabel = if (turn.role == Role.User) "你" else "agy",
-        timeLabel = turn.meta.removePrefix("你 · ").removePrefix("agy · ")
-            .takeIf { it.matches(Regex("\\d{1,2}:\\d{2}")) }
-            ?: SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(sess.updatedAt)),
+        timeLabel = turn.meta.removePrefix("你 · ").removePrefix("agy · ").ifBlank { "—" },
     )
 }
 
@@ -180,7 +172,7 @@ private fun SearchHitRow(hit: SearchHit, onClick: () -> Unit) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "${hit.roleLabel} · ${hit.session.title.ifBlank { "（无标题）" }}",
+                text = hit.roleLabel,
                 kind = CouiTextKind.GroupFooter,
                 color = cs.accent,
                 maxLines = 1,
