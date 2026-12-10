@@ -161,6 +161,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         val listState = rememberLazyListState()
         // 全文搜索命中某条消息后，切会话并滚到那一条
         var jumpTurn by remember { mutableStateOf<Int?>(null) }
+        val searchVisible = remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
 
         var drawerOpen by remember { mutableStateOf(false) }
@@ -459,6 +460,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         onOpenTerminal = { subPage = "terminal" },
                         onOpenBrowser = { subPage = "browser" },
                         onOpenQuotaSheet = { showQuotaSheet.value = true },
+                        onOpenSearch = { searchVisible.value = true },
                     )
                 },
                 bottomBar = {
@@ -964,6 +966,15 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 }
             }
 
+            ChatSearchSheet(
+                visible = searchVisible,
+                sessions = s.sessions,
+                onJump = { sess, idx ->
+                    if (sess.id != s.currentId) s.select(sess.id)
+                    jumpTurn = idx
+                },
+            )
+
             if (showAllFilesHint) {
                 Dialog(
                     onDismissRequest = { showAllFilesHint = false; pendingOpenFile = null },
@@ -1001,11 +1012,6 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 panelWidthPx = drawerPanelWidthPx,
                 s = s,
                 onPick = { s.select(it.id); drawerOpen = false },
-                onPickTurn = { sess, idx ->
-                    if (sess.id != s.currentId) s.select(sess.id)
-                    jumpTurn = idx
-                    drawerOpen = false
-                },
                 onDelete = { deleteTarget = it },
                 onRename = { renameTarget = it },
                 onFork = { target ->

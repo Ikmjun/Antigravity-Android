@@ -378,7 +378,6 @@ internal fun DrawerOverlay(
     panelWidthPx: Float,
     s: AgySession,
     onPick: (Session) -> Unit,
-    onPickTurn: (Session, Int) -> Unit,
     onDelete: (Session) -> Unit,
     onRename: (Session) -> Unit,
     onFork: (Session) -> Unit,
@@ -411,7 +410,6 @@ internal fun DrawerOverlay(
             DrawerContent(
                 s = s,
                 onPick = onPick,
-            onPickTurn = onPickTurn,
                 onDelete = onDelete,
                 onRename = onRename,
                 onFork = onFork,

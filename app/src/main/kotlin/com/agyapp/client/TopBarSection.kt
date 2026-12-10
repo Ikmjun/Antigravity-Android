@@ -62,6 +62,7 @@ internal fun ChatTopBarSection(
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
     onOpenQuotaSheet: () -> Unit,
+    onOpenSearch: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
     val titleStyle = CouiTopAppBarDefaults.titleTextStyle()
@@ -107,6 +108,7 @@ internal fun ChatTopBarSection(
                     expanded = showTopMenu,
                     onDismissRequest = { onShowTopMenuChange(false) },
                     items = listOf(
+                        CouiMenuItem(onOpenSearch, "全文搜索"),
                         CouiMenuItem(onNewSession, "新建对话"),
                         CouiMenuItem(onOpenTerminal, "打开终端"),
                         CouiMenuItem(onOpenBrowser, "打开浏览器"),
