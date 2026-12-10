@@ -82,6 +82,8 @@ data class Turn(
     val snapshotRef: String = "",
     val snapshotHost: String = "",
     val reverted: Boolean = false,
+    /** 稳定 id：列表 key 和「跳到某条消息」都靠它，删除中间消息后其它项不会一起重建。 */
+    val id: String = "",
 ) {
     val running: Boolean get() = status == RunStatus.RUNNING
     val failed: Boolean get() = status == RunStatus.FAILED

@@ -7,7 +7,18 @@ import java.util.UUID
 
 /**
  * 会话表：一个会话持有历史与配置，一个 run 持有一次执行。
- * 落盘为 sessions.json（所有会话 + 当前会话 id）。
+ *
+ * 落盘结构（从 v0.3 起）：
+ * ```
+ * filesDir/sessions/index.json      {"ids":[…],"current":"…"}
+ * filesDir/sessions/<会话id>.json    单个会话（含全部消息）
+ * ```
+ * 老版本的单文件 `filesDir/sessions.json` 会在第一次加载时自动迁移成上面的结构，
+ * 并改名为 `sessions.json.bak`（不删，留作兜底）。
+ *
+ * 这么改的原因：以前每次保存都要把所有会话拼成一个十几 MB 的 JSON 再整份覆盖，
+ * 既慢又危险（写一半被杀就全没了）。现在只重写真正变动的那一个会话文件，
+ * 并且全部走「写 tmp → rename」的原子替换。
  */
 data class Session(
     val id: String,
@@ -25,74 +36,145 @@ data class Session(
     val archived: Boolean = false,
 )
 
-class SessionStore(private val file: File) {
+class SessionStore(private val legacyFile: File) {
+
+    private val dir = File(legacyFile.parentFile, "sessions")
+    private val indexFile = File(dir, "index.json")
+
+    /** 上次写盘时每个会话的指纹：内容没变就跳过重写。 */
+    private val fingerprints = HashMap<String, Int>()
 
     fun load(): Pair<List<Session>, String?> {
-        if (!file.exists()) return emptyList<Session>() to null
-        return parse(file.readText())
-    }
-
-    /** 解析一份 sessions.json 文本（导入用）。 */
-    fun loadFromText(text: String): List<Session> = parse(text).first
-
-    private fun parse(text: String): Pair<List<Session>, String?> {
+        migrateLegacyIfNeeded()
+        if (!indexFile.exists()) return emptyList<Session>() to null
         return runCatching {
-            val root = JSONObject(text)
-            val arr = root.optJSONArray("sessions") ?: JSONArray()
-            val list = ArrayList<Session>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val turns = ArrayList<Turn>()
-                o.optJSONArray("turns")?.let { ta ->
-                    for (j in 0 until ta.length()) turns.add(turnFrom(ta.getJSONObject(j)))
-                }
-                list.add(
-                    Session(
-                        id = o.optString("id", UUID.randomUUID().toString()),
-                        title = o.optString("title", "新对话"),
-                        createdAt = o.optLong("createdAt", 0L),
-                        updatedAt = o.optLong("updatedAt", 0L),
-                        agyId = o.optString("agyId").ifEmpty { null },
-                        workspace = o.optInt("workspace"),
-                        auto = o.optBoolean("auto"),
-                        model = o.optString("model").ifEmpty { null },
-                        turns = turns,
-                        contextUsed = o.optInt("contextUsed", 0),
-                        contextLimit = o.optInt("contextLimit", 1_000_000).coerceAtLeast(1),
-                        pinned = o.optBoolean("pinned", false),
-                        archived = o.optBoolean("archived", false),
-                    ),
-                )
+            val idx = JSONObject(indexFile.readText())
+            val ids = idx.optJSONArray("ids") ?: JSONArray()
+            val list = ArrayList<Session>(ids.length())
+            for (i in 0 until ids.length()) {
+                val id = ids.optString(i)
+                if (id.isEmpty()) continue
+                val f = File(dir, "$id.json")
+                if (!f.exists()) continue
+                val sess = runCatching { parseSession(JSONObject(f.readText())) }.getOrNull() ?: continue
+                fingerprints[sess.id] = fingerprint(sess)
+                list.add(sess)
             }
-            list to root.optString("current").ifEmpty { null }
+            list to idx.optString("current").ifEmpty { null }
         }.getOrDefault(emptyList<Session>() to null)
     }
 
+    /** 解析一份旧的 sessions.json 文本（导入用）。 */
+    fun loadFromText(text: String): List<Session> = parseLegacy(text).first
+
     fun save(sessions: List<Session>, currentId: String?) {
         runCatching {
-            val arr = JSONArray()
+            dir.mkdirs()
+            val keep = HashSet<String>(sessions.size)
             sessions.forEach { s ->
-                val turns = JSONArray()
-                s.turns.forEach { turns.put(turnTo(it)) }
-                arr.put(
-                    JSONObject()
-                        .put("id", s.id)
-                        .put("title", s.title)
-                        .put("createdAt", s.createdAt)
-                        .put("updatedAt", s.updatedAt)
-                        .put("agyId", s.agyId ?: "")
-                        .put("workspace", s.workspace)
-                        .put("auto", s.auto)
-                        .put("model", s.model ?: "")
-                        .put("contextUsed", s.contextUsed)
-                        .put("contextLimit", s.contextLimit)
-                        .put("pinned", s.pinned)
-                        .put("archived", s.archived)
-                        .put("turns", turns),
-                )
+                keep.add(s.id)
+                val target = File(dir, "${s.id}.json")
+                val fp = fingerprint(s)
+                if (fingerprints[s.id] == fp && target.exists()) return@forEach
+                writeAtomic(target, sessionTo(s).toString())
+                fingerprints[s.id] = fp
             }
-            JSONObject().put("sessions", arr).put("current", currentId ?: "").toString().let { file.writeText(it) }
+            // 清掉已被删除的会话文件
+            dir.listFiles { f -> f.isFile && f.name.endsWith(".json") && f.name != "index.json" }
+                ?.forEach { f ->
+                    val id = f.name.removeSuffix(".json")
+                    if (id !in keep) {
+                        f.delete()
+                        fingerprints.remove(id)
+                    }
+                }
+            val ids = JSONArray()
+            sessions.forEach { ids.put(it.id) }
+            writeAtomic(indexFile, JSONObject().put("ids", ids).put("current", currentId ?: "").toString())
         }
+    }
+
+    // ---------- 内部 ----------
+
+    /** 写 tmp 再 rename：避免进程被杀 / 断电时留下半截文件。 */
+    private fun writeAtomic(target: File, text: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            tmp.renameTo(target)
+        }
+    }
+
+    /** 会话的变更指纹：更新时间 + 消息数 + 末条消息长度，够用来判断「要不要重写」。 */
+    private fun fingerprint(s: Session): Int {
+        val last = s.turns.lastOrNull()
+        val size = (last?.text?.length ?: 0) + (last?.thoughtText?.length ?: 0) +
+            (last?.tools?.sumOf { it.output.length } ?: 0)
+        return "${s.updatedAt}|${s.turns.size}|$size|${s.title}".hashCode()
+    }
+
+    private fun migrateLegacyIfNeeded() {
+        if (!legacyFile.exists() || indexFile.exists()) return
+        runCatching {
+            val (sessions, current) = parseLegacy(legacyFile.readText())
+            save(sessions, current)
+            legacyFile.renameTo(File(legacyFile.parentFile, legacyFile.name + ".bak"))
+        }
+    }
+
+    private fun parseLegacy(text: String): Pair<List<Session>, String?> = runCatching {
+        val root = JSONObject(text)
+        val arr = root.optJSONArray("sessions") ?: JSONArray()
+        val list = ArrayList<Session>(arr.length())
+        for (i in 0 until arr.length()) {
+            parseSession(arr.optJSONObject(i) ?: continue)?.let { list.add(it) }
+        }
+        list to root.optString("current").ifEmpty { null }
+    }.getOrDefault(emptyList<Session>() to null)
+
+    private fun sessionTo(s: Session): JSONObject {
+        val turns = JSONArray()
+        s.turns.forEach { turns.put(turnTo(it)) }
+        return JSONObject()
+            .put("id", s.id)
+            .put("title", s.title)
+            .put("createdAt", s.createdAt)
+            .put("updatedAt", s.updatedAt)
+            .put("agyId", s.agyId ?: "")
+            .put("workspace", s.workspace)
+            .put("auto", s.auto)
+            .put("model", s.model ?: "")
+            .put("contextUsed", s.contextUsed)
+            .put("contextLimit", s.contextLimit)
+            .put("pinned", s.pinned)
+            .put("archived", s.archived)
+            .put("turns", turns)
+    }
+
+    private fun parseSession(o: JSONObject): Session {
+        val turns = ArrayList<Turn>()
+        o.optJSONArray("turns")?.let { ta ->
+            for (j in 0 until ta.length()) {
+                ta.optJSONObject(j)?.let { turns.add(turnFrom(it)) }
+            }
+        }
+        return Session(
+            id = o.optString("id").ifEmpty { UUID.randomUUID().toString() },
+            title = o.optString("title", "新对话"),
+            createdAt = o.optLong("createdAt", 0L),
+            updatedAt = o.optLong("updatedAt", 0L),
+            agyId = o.optString("agyId").ifEmpty { null },
+            workspace = o.optInt("workspace"),
+            auto = o.optBoolean("auto"),
+            model = o.optString("model").ifEmpty { null },
+            turns = turns,
+            contextUsed = o.optInt("contextUsed", 0),
+            contextLimit = o.optInt("contextLimit", 1_000_000).coerceAtLeast(1),
+            pinned = o.optBoolean("pinned", false),
+            archived = o.optBoolean("archived", false),
+        )
     }
 
     private fun turnTo(t: Turn): JSONObject {
@@ -102,7 +184,8 @@ class SessionStore(private val file: File) {
                 JSONObject()
                     .put("name", c.name)
                     .put("detail", c.detail)
-                    .put("output", c.output)
+                    // 工具输出动辄几十 KB（20 步就是几百 KB），落盘截断，避免会话文件无限膨胀
+                    .put("output", clampText(c.output, TOOL_OUTPUT_LIMIT))
                     .put("failed", c.failed)
                     .put("expanded", c.expanded)
                     .put("imagePath", c.imagePath ?: ""),
@@ -125,8 +208,9 @@ class SessionStore(private val file: File) {
         val arts = JSONArray()
         t.artifacts.forEach { arts.put(it) }
         return JSONObject()
+            .put("id", t.id)
             .put("role", t.role.name)
-            // 落盘前再兜一次截断：防止旧数据 / 其他写入路径把超长流式文本写进 sessions.json
+            // 落盘前再兜一次截断：防止旧数据 / 其他写入路径把超长流式文本写进会话文件
             .put("text", clampStreamText(t.text))
             .put("meta", t.meta)
             .put("imagePath", t.imagePath ?: "")
@@ -218,6 +302,15 @@ class SessionStore(private val file: File) {
             snapshotRef = o.optString("snapshotRef"),
             snapshotHost = o.optString("snapshotHost"),
             reverted = o.optBoolean("reverted"),
+            // 老数据没有 id，这里补一个并随下次保存落盘；稳定 id 是列表 key 的前提
+            id = o.optString("id").ifEmpty { UUID.randomUUID().toString() },
         )
+    }
+
+    private fun clampText(text: String, limit: Int): String =
+        if (text.length <= limit) text else text.take(limit) + "\n…（已截断）"
+
+    private companion object {
+        const val TOOL_OUTPUT_LIMIT = 6000
     }
 }

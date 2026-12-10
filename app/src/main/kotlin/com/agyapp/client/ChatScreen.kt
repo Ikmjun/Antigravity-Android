@@ -892,7 +892,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         ) {
                             itemsIndexed(
                                 items = s.turns,
-                                key = { i, turn -> "${i}_${turn.role}" },
+                                // 用消息自己的稳定 id 做 key：删掉/撤销中间一条时，其它项不会全部重建
+                                key = { i, turn -> turn.id.ifBlank { "${i}_${turn.role}" } },
                                 contentType = { _, turn -> turn.role },
                             ) { i, turn ->
                                 Box(

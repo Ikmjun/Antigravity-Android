@@ -104,11 +104,18 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
         Role.User,
         bubbleText,
         clock.format(Date()),
+        id = java.util.UUID.randomUUID().toString(),
         imagePath = paths.firstOrNull(),
         imagePaths = paths,
         files = copiedFiles,
     )
-    val agentTurn = Turn(Role.Agent, "", "agy · 连接中", status = RunStatus.RUNNING)
+    val agentTurn = Turn(
+        Role.Agent,
+        "",
+        "agy · 连接中",
+        status = RunStatus.RUNNING,
+        id = java.util.UUID.randomUUID().toString(),
+    )
     if (session.id == currentId) {
         turns.add(userTurn); turns.add(agentTurn)
     } else {
