@@ -140,6 +140,7 @@ import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.shape.CouiCapsuleShape
+import com.itos.coui.floatingactionbutton.CouiFabDefaults
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 
 @Composable
@@ -1261,16 +1262,25 @@ private fun ScrollToBottomButton(
     onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
+    // 蓝色底 + 白色箭头：底色交给 COUI 的浮动材质（CouiFabDefaults.material），
+    // 材质、边光、投影、按压回弹仍由库渲染，不是手绘圆盘
+    val baseStyle = CouiTopAppBarButtonDefaults.style(dark = dark)
+    val fabStyle = remember(baseStyle, dark, cs.accent) {
+        baseStyle.copy(
+            material = { CouiFabDefaults.material(cs.accent.copy(alpha = 0.92f), dark) },
+            contentColor = Color.White,
+        )
+    }
     if (Build.VERSION.SDK_INT >= 34) {
         TopAppBarButton(
             onClick = onClick,
             backdrop = backdrop,
-            style = CouiTopAppBarButtonDefaults.style(dark = dark),
+            style = fabStyle,
         ) {
             Icon(
                 imageVector = CouiIcons.Outlined.Next,
                 contentDescription = "回到最新",
-                tint = cs.accent,
+                tint = Color.White,
                 modifier = Modifier
                     .size(24.dp)
                     .graphicsLayer { rotationZ = 90f },
@@ -1281,14 +1291,14 @@ private fun ScrollToBottomButton(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CouiCapsuleShape)
-                .background(cs.surface.copy(alpha = 0.92f))
+                .background(cs.accent)
                 .clickable { onClick() },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = CouiIcons.Outlined.Next,
                 contentDescription = "回到最新",
-                tint = cs.accent,
+                tint = Color.White,
                 modifier = Modifier
                     .size(24.dp)
                     .graphicsLayer { rotationZ = 90f },
