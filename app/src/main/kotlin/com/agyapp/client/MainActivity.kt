@@ -6,6 +6,11 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import com.itos.coui.navigation3.CouiBackPreset
+import com.itos.coui.navigation3.PredictiveBackNavDisplay
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import android.content.Intent
@@ -58,43 +63,33 @@ class MainActivity : ComponentActivity() {
         setContent {
             var onboardingDone by remember { mutableStateOf(prefs.getBoolean("onboarding_done", false)) }
             var showSettings by remember { mutableStateOf(false) }
-            BackHandler(enabled = showSettings) {
-                showSettings = false
-            }
             if (!onboardingDone) {
                 OnboardingScreen(session) {
                     prefs.edit().putBoolean("onboarding_done", true).apply()
                     onboardingDone = true
                 }
             } else {
-                AnimatedContent(
-                    targetState = showSettings,
-                    // 按 COUI 导航规范：前进 300ms FastOutSlowIn、返回 300ms easeOutCubic，整屏位移
-                    transitionSpec = {
-                        if (targetState) {
-                            val spec = tween<androidx.compose.ui.unit.IntOffset>(
-                                CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing,
-                            )
-                            val fade = tween<Float>(CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing)
-                            (slideInHorizontally(spec) { it } + fadeIn(fade)) togetherWith
-                                slideOutHorizontally(spec) { -it }
+                // COUI 预测返回：Nav3 条目 + PredictiveBackNavDisplay（AOSP 预设跟手缩卡片）
+                val backStack = remember(showSettings) {
+                    if (showSettings) listOf("chat", "settings") else listOf("chat")
+                }
+                val entries = rememberDecoratedNavEntries(
+                    backStack = backStack,
+                    entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator<String>()),
+                ) { route ->
+                    NavEntry(route) {
+                        if (route == "chat") {
+                            AgyScreen(session, onOpenSettings = { showSettings = true })
                         } else {
-                            val spec = tween<androidx.compose.ui.unit.IntOffset>(
-                                CouiMotion.BACK_MS, easing = CouiMotion.BackEasing,
-                            )
-                            val fade = tween<Float>(CouiMotion.BACK_MS, easing = CouiMotion.BackEasing)
-                            slideInHorizontally(spec) { -it } togetherWith
-                                (slideOutHorizontally(spec) { it } + fadeOut(fade))
+                            SettingsScreen(session) { showSettings = false }
                         }
-                    },
-                    label = "mainSettingsNav",
-                ) { inSettings ->
-                    if (inSettings) {
-                        SettingsScreen(session) { showSettings = false }
-                    } else {
-                        AgyScreen(session, onOpenSettings = { showSettings = true })
                     }
                 }
+                PredictiveBackNavDisplay(
+                    entries = entries,
+                    preset = CouiBackPreset.AOSP,
+                    onBack = { showSettings = false },
+                )
             }
         }
     }

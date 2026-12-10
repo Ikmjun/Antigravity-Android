@@ -127,8 +127,9 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
         val dlg = remember { SettingsDialogState() }
         LaunchedEffect(Unit) { s.refreshServerSessionCount() }
 
-        BackHandler(enabled = true) {
-            if (page != SettingsPage.Home) page = SettingsPage.Home else onClose()
+        // 子页返回上一级；首页的返回交给外层 Nav3 处理，这样预测返回手势也能生效
+        BackHandler(enabled = page != SettingsPage.Home) {
+            page = SettingsPage.Home
         }
 
         LaunchedEffect(Unit) {
