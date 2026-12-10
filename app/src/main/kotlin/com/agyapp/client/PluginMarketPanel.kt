@@ -18,10 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import com.itos.coui.backdrop.couiBackdrop
-import com.itos.coui.backdrop.rememberCouiBackdrop
-import com.itos.coui.chip.ChipTabRow
-import com.itos.coui.chip.CouiChipTabItem
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -75,7 +71,6 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }          // 0 = 市场，1 = 已安装
     var selectedCategory by remember { mutableStateOf("全部") }
-    val backdrop = rememberCouiBackdrop()
     var loading by remember { mutableStateOf(true) }
     var installing by remember { mutableStateOf<String?>(null) }
     var stage by remember { mutableStateOf("") }
@@ -194,50 +189,36 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             }
         }
 
-        // ── 分类横向滑块（COUI ChipTabRow）──
+        // ── 分类横向滑块 ──
+        // 不能在这里用 COUI ChipTabRow：它需要 backdrop 采样，而 LazyColumn item 内
+        // 自采样会触发 RenderThread 栈溢出（已实测 SIGSEGV）。这里用同风格的横滚胶囊。
         if (tab == 0 && categories.size > 1) {
             item {
-                Box(
+                Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
-                        .couiBackdrop(backdrop),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (android.os.Build.VERSION.SDK_INT >= 34) {
-                        ChipTabRow(
-                            modifier = Modifier.fillMaxWidth().align(Alignment.Center),
-                            items = categories.map { CouiChipTabItem(it, it) },
-                            selectedKey = selectedCategory,
-                            onSelectedKeyChange = { selectedCategory = it as String },
-                            backdrop = backdrop,
-                            itemSpacing = 8.dp,
-                        )
-                    } else {
-                        // API 34 以下退回可横滚的自绘胶囊
-                        Row(
+                    categories.forEach { cat ->
+                        val on = cat == selectedCategory
+                        Box(
                             Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (on) cs.accent else cs.onSurface.copy(alpha = 0.06f),
+                                )
+                                .clickable { selectedCategory = cat }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
-                            categories.forEach { cat ->
-                                val on = cat == selectedCategory
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (on) cs.accent else cs.onSurface.copy(alpha = 0.07f))
-                                        .clickable { selectedCategory = cat }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                                ) {
-                                    Text(
-                                        text = cat,
-                                        kind = CouiTextKind.GroupFooter,
-                                        color = if (on) Color.White else cs.onSurfaceVariant,
-                                    )
-                                }
-                            }
+                            Text(
+                                text = cat,
+                                kind = CouiTextKind.GroupFooter,
+                                color = if (on) Color.White else cs.onSurfaceVariant,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
