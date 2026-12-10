@@ -802,30 +802,36 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                     attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
                                     else -> "输入指令或问题..."
                                 },
-                                leadingAction = CouiMessageInputAction(
+                                // 操作行：附件由库画在左，发送/停止由库画在右，
+                                // 中间留给装饰内容（上下文用量环）
+                                footerLeadingAction = CouiMessageInputAction(
                                     icon = rememberVectorPainter(CouiIcons.Outlined.Add),
                                     contentDescription = "添加附件",
                                     onClick = { showAttachMenu = true },
                                 ),
-                                primaryAction = if (s.running) null else CouiMessageInputAction(
-                                    icon = rememberVectorPainter(CouiIcons.Filled.Send),
-                                    contentDescription = "发送",
-                                    onClick = { submit(s, input, attachments.toList()) { attachments.clear() } },
-                                    enabled = hasInput,
-                                ),
+                                footerPrimaryAction = if (s.running) {
+                                    CouiMessageInputAction(
+                                        icon = rememberVectorPainter(CouiIcons.Outlined.Close),
+                                        contentDescription = "停止",
+                                        onClick = { s.stop() },
+                                    )
+                                } else {
+                                    CouiMessageInputAction(
+                                        icon = rememberVectorPainter(CouiIcons.Filled.Send),
+                                        contentDescription = "发送",
+                                        onClick = { submit(s, input, attachments.toList()) { attachments.clear() } },
+                                        enabled = hasInput,
+                                    )
+                                },
                                 footer = {
-                                    // 文本行自带 10dp 下内边距，这里只补左右 + 底部
-                                    Box(Modifier.padding(start = 14.dp, end = 4.dp, bottom = 10.dp)) {
+                                    // 固定 36dp 行高：上下文环不足 3% 不显示时，操作行高度也不跳
+                                    Box(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)) {
                                         Row(
-                                            Modifier.fillMaxWidth(),
+                                            Modifier.fillMaxWidth().heightIn(min = 36.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Spacer(Modifier.weight(1f))
                                             composerContextRing()
-                                            if (s.running) {
-                                                Spacer(Modifier.width(4.dp))
-                                                composerStopButton()
-                                            }
                                         }
                                     }
                                 },

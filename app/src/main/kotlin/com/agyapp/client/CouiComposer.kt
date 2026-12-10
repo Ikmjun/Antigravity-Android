@@ -27,8 +27,8 @@ internal fun CouiChatComposer(
     state: TextFieldState,
     placeholder: String,
     onSubmit: () -> Unit,
-    leadingAction: CouiMessageInputAction? = null,
-    primaryAction: CouiMessageInputAction? = null,
+    footerLeadingAction: CouiMessageInputAction? = null,
+    footerPrimaryAction: CouiMessageInputAction? = null,
     footer: (@Composable () -> Unit)? = null,
 ) {
     MessageInputBar(
@@ -43,8 +43,8 @@ internal fun CouiChatComposer(
         minHeight = 43.dp,
         textPadding = 10.dp,
         surfacePadding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 10.dp),
-        leadingAction = leadingAction,
-        primaryAction = primaryAction,
+        footerLeadingAction = footerLeadingAction,
+        footerPrimaryAction = footerPrimaryAction,
         footer = footer,
     )
 }
