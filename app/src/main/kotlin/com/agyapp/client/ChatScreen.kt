@@ -135,6 +135,11 @@ import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBarButton
+import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
+import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.shape.CouiCapsuleShape
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 
 @Composable
@@ -892,6 +897,9 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                     val overscroll = rememberCouiOverscrollEffect()
                     val measuredBottomDp = with(density) { bottomBarHeightPx.toDp() }
                     val measuredTopDp = with(density) { topBarHeightPx.toDp() }
+                    // 「回到最新」按钮要按 COUI 浮动按钮（TopAppBarButton）绘制，它必须从正文采样背景，
+                    // 这里给正文单独录一份 backdrop，按钮作为兄弟节点采样（按钮自身不在采样范围内）。
+                    val listBackdrop = rememberCouiBackdrop()
                     // 要让顶栏/底栏的模糊有内容可糊，正文必须能从两条栏位下面滚过，
                     // 所以这里回到 contentPadding（真实内缩会让栏位底下永远只有纯色）。
                     Box(
@@ -901,7 +909,9 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         LazyColumn(
                             state = listState,
                             overscrollEffect = overscroll,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .couiBackdrop(listBackdrop),
                             contentPadding = PaddingValues(
                                 // 顶栏胶囊是实心白卡，正文贴太近会像被"切一刀"，
                                 // 这里多留 8dp 呼吸位（内容仍可从栏下滚过，模糊照常生效）
@@ -961,28 +971,17 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                     bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 14.dp,
                                 ),
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .pressBounce {
-                                        scope.launch {
-                                            if (s.turns.isNotEmpty()) {
-                                                listState.animateScrollToItem(s.turns.lastIndex)
-                                            }
+                            ScrollToBottomButton(
+                                dark = dark,
+                                backdrop = listBackdrop,
+                                onClick = {
+                                    scope.launch {
+                                        if (s.turns.isNotEmpty()) {
+                                            listState.animateScrollToItem(s.turns.lastIndex)
                                         }
                                     }
-                                    .clip(CircleShape)
-                                    .background(cs.surface.copy(alpha = 0.92f))
-                                    .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.5f), CircleShape),
-                            ) {
-                                androidx.compose.material3.Text(
-                                    text = "↓",
-                                    color = cs.accent,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
+                                },
+                            )
                         }
                     }
                 }
@@ -1244,6 +1243,56 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 }
             }
         }
+        }
+    }
+}
+/**
+ * 「回到最新」浮动按钮：按 COUI 浮动按钮规范走 `TopAppBarButton`
+ * （两层混色材质 + 边光 + 物理按压反馈 + 按下拖拽接管），
+ * 不再是自绘的「白圆 + 灰描边 + 蓝色 ↓ 字符」。
+ *
+ * API 34 以下退到同形状的胶囊圆钮，避免 `@RequiresApi(34)` 崩溃
+ * （与顶栏 ChatBarButton 用的是同一套降级策略）。
+ */
+@Composable
+private fun ScrollToBottomButton(
+    dark: Boolean,
+    backdrop: CouiBackdrop,
+    onClick: () -> Unit,
+) {
+    if (Build.VERSION.SDK_INT >= 34) {
+        TopAppBarButton(
+            onClick = onClick,
+            backdrop = backdrop,
+            style = CouiTopAppBarButtonDefaults.style(dark = dark),
+        ) {
+            Icon(
+                imageVector = CouiIcons.Outlined.Next,
+                contentDescription = "回到最新",
+                tint = Color.Unspecified,
+                modifier = Modifier
+                    .size(24.dp)
+                    .graphicsLayer { rotationZ = 90f },
+            )
+        }
+    } else {
+        val cs = CouiTheme.colorScheme
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CouiCapsuleShape)
+                .background(cs.surface.copy(alpha = 0.92f))
+                .clickable { onClick() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = CouiIcons.Outlined.Next,
+                contentDescription = "回到最新",
+                tint = Color.Unspecified,
+                modifier = Modifier
+                    .size(24.dp)
+                    .graphicsLayer { rotationZ = 90f },
+            )
         }
     }
 }
