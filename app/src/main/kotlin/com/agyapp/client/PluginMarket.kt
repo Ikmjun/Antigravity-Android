@@ -138,6 +138,10 @@ internal object PluginMarket {
 
             onStage("安装中…")
             val (code, out) = s.runCliWithCode("plugin install ${shq(root.absolutePath)}")
+            // 运行时装完默认是 disabled，不 enable 等于装了个摆设
+            if (code == 0) {
+                runCatching { s.runCliWithCode("plugin enable ${shq(plugin.name)}") }
+            }
             val text = out.lines()
                 .filterNot { it.startsWith("ERROR: logging before google.Init") }
                 .filter { it.isNotBlank() }
