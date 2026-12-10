@@ -532,7 +532,7 @@ private val RingSpringSpec = spring<Float>(dampingRatio = 1f, stiffness = 322.27
 /**
  * 上下文用量环。
  *
- * 只画进度弧、不塞百分比文字：40dp 外框与发送键同一基线；轨道 onSurface 12%，进度弧
+ * 只画进度弧、永远不显示百分比文字：26dp 环、36dp 热区，比发送键略小不抢位；轨道 onSurface 12%，进度弧
  * <70% 用强调色、70–90% 用警示色、>90% 用错误红；用量低于 3% 直接不显示。
  * 按下时叠 6% 圆形底，让「可点」看得出来；读屏走 contentDescription。
  */
@@ -563,14 +563,14 @@ internal fun ContextUsageRing(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(44.dp)
+            .size(36.dp)
             .clip(CircleShape)
             .background(if (pressed) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .semantics { contentDescription = "上下文已用 $pct%，点击查看详情" },
     ) {
-        Canvas(Modifier.size(34.dp)) {
-            val stroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+        Canvas(Modifier.size(26.dp)) {
+            val stroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
             drawArc(
                 color = cs.onSurface.copy(alpha = 0.12f),
                 startAngle = 0f,
