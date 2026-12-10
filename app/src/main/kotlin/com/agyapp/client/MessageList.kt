@@ -8,7 +8,11 @@ import android.net.Uri
 import android.view.Surface
 import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -64,6 +68,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.icons.CouiIcons
@@ -73,6 +78,11 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 
+/** COUI 手风琴弹簧：与 CouiMenuSubMenu 展开同一组参数（无回弹、约 0.35s 响应）。 */
+private val CouiExpandSpec = spring<Float>(dampingRatio = 1f, stiffness = 322.2728f)
+
+/** 高度动画要 IntSize 版本的同一组弹簧参数。 */
+private val CouiExpandSpecSize = spring<IntSize>(dampingRatio = 1f, stiffness = 322.2728f)
 
 @Composable
 internal fun TurnRow(
@@ -313,45 +323,58 @@ internal fun TurnRow(
                             }
                             .padding(horizontal = 8.dp, vertical = 10.dp),
                     )
-                    // 单箭头语义：收起时朝下、展开后朝上（原来用 Popup 图标，看着像上下排序）
+                    // 单箭头语义：收起时朝下、展开后朝上；跟手风琴共用同一条 COUI 弹簧
+                    val thoughtChevron by animateFloatAsState(
+                        targetValue = if (thoughtExpanded) 270f else 90f,
+                        animationSpec = CouiExpandSpec,
+                        label = "thoughtChevron",
+                    )
                     Icon(
                         imageVector = CouiIcons.Outlined.Next,
                         contentDescription = if (thoughtExpanded) "收起思考过程" else "展开思考过程",
                         tint = Color.Unspecified,
                         modifier = Modifier
                             .size(20.dp)
-                            .graphicsLayer { rotationZ = if (thoughtExpanded) 270f else 90f },
+                            .graphicsLayer { rotationZ = thoughtChevron },
                     )
                 }
-                if (thoughtExpanded) {
-                    Spacer(Modifier.height(5.dp))
-                    val thoughtChunks = remember(turn.thoughtText) { chunkThoughtText(turn.thoughtText) }
-                    if (thoughtChunks.size > 1) {
-                        // 分段渲染 + 限高滚动：单个 Paragraph 扛几万字符排版会卡主线程
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 360.dp)
-                                .verticalScroll(thoughtScroll),
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                thoughtChunks.forEach { seg ->
-                                    Text(
-                                        text = seg,
-                                        kind = CouiTextKind.GroupFooter,
-                                        color = cs.onSurfaceVariant,
-                                    )
+                // COUI 手风琴：高度弹簧 + 淡入淡出，不再是瞬间跳开
+                AnimatedVisibility(
+                    visible = thoughtExpanded,
+                    enter = expandVertically(CouiExpandSpecSize) + fadeIn(CouiExpandSpec),
+                    exit = shrinkVertically(CouiExpandSpecSize) + fadeOut(CouiExpandSpec),
+                ) {
+                    Column {
+                        Spacer(Modifier.height(5.dp))
+                        val thoughtChunks = remember(turn.thoughtText) { chunkThoughtText(turn.thoughtText) }
+                        if (thoughtChunks.size > 1) {
+                            // 分段渲染 + 限高滚动：单个 Paragraph 扛几万字符排版会卡主线程
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 360.dp)
+                                    .verticalScroll(thoughtScroll),
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    thoughtChunks.forEach { seg ->
+                                        Text(
+                                            text = seg,
+                                            kind = CouiTextKind.GroupFooter,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
+                        } else {
+                            Text(
+                                text = turn.thoughtText,
+                                kind = CouiTextKind.GroupFooter,
+                                color = cs.onSurfaceVariant,
+                            )
                         }
-                    } else {
-                        Text(
-                            text = turn.thoughtText,
-                            kind = CouiTextKind.GroupFooter,
-                            color = cs.onSurfaceVariant,
-                        )
                     }
-                } else if (turn.running) {
+                }
+                if (!thoughtExpanded && turn.running) {
                     // 只从尾部反向扫描取最后两个非空行，running 时文本每帧都可能变但重算只有 O(尾部)
                     val thoughtPreview = remember(turn.thoughtText) { tailNonBlankLines(turn.thoughtText) }
                     if (thoughtPreview.isNotEmpty()) {
@@ -370,18 +393,23 @@ internal fun TurnRow(
         }
 
         val shouldCollapseTools = turn.tools.size >= 3 && !turn.running
-        if (shouldCollapseTools && !toolsGroupExpanded) {
+        if (shouldCollapseTools) {
+            // 展开态/收起态共用同一张头卡，箭头跟着手风琴走同一条 COUI 弹簧
+            val toolsChevron by animateFloatAsState(
+                targetValue = if (toolsGroupExpanded) 270f else 90f,
+                animationSpec = CouiExpandSpec,
+                label = "toolsChevron",
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .pressBounce { toolsGroupExpanded = true }
+                    .pressBounce { toolsGroupExpanded = !toolsGroupExpanded }
                     .clip(CouiPageDefaults.shape)
                     .background(cs.card)
                     .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
             ) {
-                // 状态用 24dp 矢量图标，与其它卡片一致（不再手搓 7dp 圆点）
                 Icon(
                     imageVector = CouiIcons.Outlined.Info,
                     contentDescription = null,
@@ -390,55 +418,36 @@ internal fun TurnRow(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "已执行 ${turn.tools.size} 步 · 点击展开轨迹",
+                    text = if (toolsGroupExpanded) {
+                        "已执行 ${turn.tools.size} 步 · 点击收起轨迹"
+                    } else {
+                        "已执行 ${turn.tools.size} 步 · 点击展开轨迹"
+                    },
                     kind = CouiTextKind.ItemSummary,
                     color = cs.onSurface,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
                     imageVector = CouiIcons.Outlined.Next,
-                    contentDescription = "展开执行轨迹",
+                    contentDescription = if (toolsGroupExpanded) "收起执行轨迹" else "展开执行轨迹",
                     tint = Color.Unspecified,
                     modifier = Modifier
                         .size(20.dp)
-                        .graphicsLayer { rotationZ = 90f },
+                        .graphicsLayer { rotationZ = toolsChevron },
                 )
             }
-        } else {
-            if (shouldCollapseTools) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .pressBounce { toolsGroupExpanded = false }
-                        .clip(CouiPageDefaults.shape)
-                        .background(cs.card)
-                        .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = CouiIcons.Outlined.Info,
-                        contentDescription = null,
-                        tint = if (turn.tools.any { it.failed }) CouiDestructive else cs.accent,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "已执行 ${turn.tools.size} 步 · 点击收起轨迹",
-                        kind = CouiTextKind.ItemSummary,
-                        color = cs.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = CouiIcons.Outlined.Next,
-                        contentDescription = "收起执行轨迹",
-                        tint = Color.Unspecified,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .graphicsLayer { rotationZ = 270f },
-                    )
+            AnimatedVisibility(
+                visible = toolsGroupExpanded,
+                enter = expandVertically(CouiExpandSpecSize) + fadeIn(CouiExpandSpec),
+                exit = shrinkVertically(CouiExpandSpecSize) + fadeOut(CouiExpandSpec),
+            ) {
+                Column {
+                    turn.tools.forEachIndexed { ti, call ->
+                        ToolCard(call, onImageClick, onCopyBlock) { onToggleTool(ti) }
+                    }
                 }
             }
+        } else {
             turn.tools.forEachIndexed { ti, call -> ToolCard(call, onImageClick, onCopyBlock) { onToggleTool(ti) } }
         }
 
