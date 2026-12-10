@@ -203,81 +203,6 @@ internal fun PendingThumb(uri: Uri, onRemove: () -> Unit) {
 }
 
 @Composable
-internal fun QuickCommandBar(s: AgySession, onRun: (String) -> Unit) {
-    val cs = CouiTheme.colorScheme
-    val lastTurn = s.turns.lastOrNull()
-    val suggestions = remember(s.turns.size, lastTurn?.text, lastTurn?.status, s.currentId) {
-        if (lastTurn == null) {
-            emptyList()
-        } else {
-            val aiNext = extractNextSuggestions(lastTurn.text)
-            if (aiNext.isNotEmpty()) {
-                aiNext.map { it to it }
-            } else {
-            val txt = lastTurn.text
-            when {
-                lastTurn.failed || lastTurn.status == RunStatus.CANCELLED -> listOf(
-                    "继续" to "继续完成刚才未完成的任务",
-                    "重试一次" to "重试刚才失败的步骤并排查原因",
-                    "换个方案" to "换一种更稳妥的方案实现",
-                )
-                txt.contains("BUILD FAILED", true) || txt.contains("错误") || txt.contains("失败") || txt.contains("崩溃") -> listOf(
-                    "继续修复" to "根据刚才的报错继续定位并修复",
-                    "查看日志" to "查看详细错误日志并给出根因",
-                    "换个方案" to "换一种方案绕过这个问题",
-                )
-                txt.contains("已修改") || txt.contains("已改好") || txt.contains(".kt") || txt.contains("代码") -> listOf(
-                    "编译并安装" to "编译并安装到本机验证",
-                    "继续下一步" to "继续执行下一步",
-                    "检查一下改动" to "检查刚才的改动有没有遗漏或隐患",
-                )
-                txt.contains("方案") || txt.contains("建议") || txt.contains("步骤") || txt.contains("计划") -> listOf(
-                    "按这个执行" to "按这个方案直接开始执行",
-                    "继续" to "继续",
-                    "简化一下" to "把方案再简化一下，只保留核心改动",
-                )
-                else -> listOf(
-                    "继续" to "继续",
-                    "帮我验证一下" to "帮我实测验证一下结果",
-                    "再精简一点" to "把上面的内容再精简总结一下",
-                )
-            }
-            }
-        }
-    }
-    if (suggestions.isEmpty()) return
-    Box(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 28.dp, top = 4.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            suggestions.forEach { (label, prompt) ->
-                Text(
-                    text = label,
-                    kind = CouiTextKind.ItemSummary,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier
-                        .pressBounce { onRun(prompt) }
-                        .clip(CouiShape(14.dp, 3f))
-                        .background(cs.surface)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
-        }
-        Box(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .width(24.dp)
-                .height(32.dp)
-                .background(Brush.horizontalGradient(listOf(Color.Transparent, cs.background.copy(alpha = 0.92f)))),
-        )
-    }
-}
-
-@Composable
 internal fun TopToastCapsule(message: String?, modifier: Modifier = Modifier) {
     val cs = CouiTheme.colorScheme
     var lastMessage by remember { mutableStateOf("") }
@@ -464,17 +389,6 @@ internal fun DrawerOverlay(
 
 internal val nextTagClosedRe = Regex("""<!--\s*NEXT\s*:\s*(.*?)\s*-->""", RegexOption.DOT_MATCHES_ALL)
 internal val nextTagPartialRe = Regex("""<!--\s*NEXT\b.*$""", RegexOption.DOT_MATCHES_ALL)
-
-internal fun extractNextSuggestions(text: String): List<String> {
-    if (text.isEmpty()) return emptyList()
-    val match = nextTagClosedRe.findAll(text).lastOrNull() ?: return emptyList()
-    return match.groupValues[1]
-        .split("|", "｜")
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .distinct()
-        .take(3)
-}
 
 internal fun stripNextTag(text: String): String {
     if (!text.contains("<!--")) return text

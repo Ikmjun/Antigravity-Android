@@ -485,17 +485,6 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             }
                         }
                         AnimatedVisibility(
-                            visible = !s.running && !s.isPaused && input.text.isEmpty() && attachments.isEmpty(),
-                            enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 2 },
-                            exit = fadeOut(tween(120)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            QuickCommandBar(
-                                s = s,
-                                onRun = { prompt -> s.send(prompt, emptyList()) },
-                            )
-                        }
-                        AnimatedVisibility(
                             visible = attachments.isNotEmpty(),
                             enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 2 },
                             exit = fadeOut(tween(120)),
