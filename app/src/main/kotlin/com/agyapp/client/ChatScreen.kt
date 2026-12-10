@@ -1260,6 +1260,7 @@ private fun ScrollToBottomButton(
     backdrop: CouiBackdrop,
     onClick: () -> Unit,
 ) {
+    val cs = CouiTheme.colorScheme
     if (Build.VERSION.SDK_INT >= 34) {
         TopAppBarButton(
             onClick = onClick,
@@ -1269,14 +1270,13 @@ private fun ScrollToBottomButton(
             Icon(
                 imageVector = CouiIcons.Outlined.Next,
                 contentDescription = "回到最新",
-                tint = Color.Unspecified,
+                tint = cs.accent,
                 modifier = Modifier
                     .size(24.dp)
                     .graphicsLayer { rotationZ = 90f },
             )
         }
     } else {
-        val cs = CouiTheme.colorScheme
         Box(
             modifier = Modifier
                 .size(40.dp)
@@ -1288,7 +1288,7 @@ private fun ScrollToBottomButton(
             Icon(
                 imageVector = CouiIcons.Outlined.Next,
                 contentDescription = "回到最新",
-                tint = Color.Unspecified,
+                tint = cs.accent,
                 modifier = Modifier
                     .size(24.dp)
                     .graphicsLayer { rotationZ = 90f },
