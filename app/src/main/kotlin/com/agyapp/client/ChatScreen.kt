@@ -216,6 +216,42 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
             toastMsg = msg
         }
 
+        // 点消息里的文件：没有存储权限时先按系统流程申请，拿到后自动重试，不用 root
+        var pendingOpenFile by remember { mutableStateOf<String?>(null) }
+        var showAllFilesHint by remember { mutableStateOf(false) }
+        val storagePermLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions(),
+        ) { result ->
+            val target = pendingOpenFile
+            pendingOpenFile = null
+            if (target == null) return@rememberLauncherForActivityResult
+            if (result.values.any { it }) {
+                if (!openLocalFile(ctx, target) && !hasAllFilesAccess()) showAllFilesHint = true
+            } else {
+                showToast("没有存储权限，打不开这个文件")
+            }
+        }
+
+        fun tryOpenFile(raw: String) {
+            val trimmed = raw.trim()
+            val missing = missingStoragePermissions(ctx)
+            if (missing.isNotEmpty()) {
+                // 首次点文件：走系统权限框；授权结果在 storagePermLauncher 里接着打开
+                pendingOpenFile = trimmed
+                storagePermLauncher.launch(missing.toTypedArray())
+                return
+            }
+            if (openLocalFile(ctx, trimmed)) return
+            if (!hasAllFilesAccess()) {
+                // Android 11+ 读下载目录里的文档要用户在设置里给「所有文件访问」
+                pendingOpenFile = trimmed
+                showAllFilesHint = true
+                return
+            }
+            val display = trimmed.removePrefix("file://")
+            clipboard.setText(AnnotatedString(display))
+            showToast("打不开该文件，已复制路径: ${display.substringAfterLast('/')}")
+        }
         val safeUriHandler = remember(ctx) {
             object : UriHandler {
                 override fun openUri(uri: String) {
@@ -235,11 +271,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         }
                     } else {
                         // 本地文件：交给系统用对应 App 打开（mp4 → 播放器，docx → WPS…）
-                        if (!openLocalFile(ctx, trimmed)) {
-                            val display = trimmed.removePrefix("file://")
-                            clipboard.setText(AnnotatedString(display))
-                            showToast("打不开该文件，已复制路径: ${display.substringAfterLast('/')}")
-                        }
+                        tryOpenFile(trimmed)
                     }
                 }
             }
@@ -993,6 +1025,26 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         }
                     }
                 }
+            }
+
+            if (showAllFilesHint) {
+                Dialog(
+                    onDismissRequest = { showAllFilesHint = false; pendingOpenFile = null },
+                    title = "需要存储权限",
+                    message = "要打开「下载」目录里的文件，需要在系统设置里允许本应用访问所有文件。",
+                    dismissAction = CouiDialogAction(
+                        "取消",
+                        onClick = { showAllFilesHint = false; pendingOpenFile = null },
+                    ),
+                    confirmAction = CouiDialogAction(
+                        text = "去设置",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            showAllFilesHint = false
+                            openAllFilesSetting(ctx)
+                        },
+                    ),
+                )
             }
 
             ModelPickerSheet(
