@@ -37,6 +37,14 @@ android {
             )
             signingConfig = signingConfigs.getByName("shared")
         }
+        // 性能包：和 debug 同一套签名与混淆配置，唯一区别是 debuggable = false。
+        // Compose 在 debuggable 下会额外做大量调试记录，这是「装完很卡」的主要来源。
+        create("fast") {
+            initWith(getByName("debug"))
+            isDebuggable = false
+            matchingFallbacks += listOf("debug")
+            signingConfig = signingConfigs.getByName("shared")
+        }
     }
 
     compileOptions {

@@ -810,7 +810,17 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                     }
                 },
             ) { padding ->
-                if (s.turns.isEmpty()) {
+                if (!s.sessionsLoaded) {
+                    // 冷启动还在恢复会话：先占位，避免闪一下欢迎页再跳进会话
+                    RestoringSessionsPlaceholder(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(
+                                top = maxOf(padding.calculateTopPadding(), with(density) { topBarHeightPx.toDp() }),
+                                bottom = maxOf(padding.calculateBottomPadding(), with(density) { bottomBarHeightPx.toDp() }),
+                            ),
+                    )
+                } else if (s.turns.isEmpty()) {
                     WelcomeEmptyState(
                         s = s,
                         modifier = Modifier

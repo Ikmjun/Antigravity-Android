@@ -307,6 +307,33 @@ internal fun GridThumb(path: String, modifier: Modifier = Modifier, onClick: () 
     }
 }
 
+/**
+ * 冷启动首帧占位。
+ * 会话数据是异步从磁盘恢复的，这期间如果先渲染 [WelcomeEmptyState]，
+ * 用户会看到「下午好」那一屏闪一下再跳进会话，很像卡住了。这里只画一个安静的小标记。
+ */
+@Composable
+internal fun RestoringSessionsPlaceholder(modifier: Modifier = Modifier) {
+    val cs = CouiTheme.colorScheme
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Canvas(Modifier.size(26.dp)) {
+            val sw = 2.4.dp.toPx()
+            val top = Offset(size.width * 0.5f, size.height * 0.16f)
+            val left = Offset(size.width * 0.18f, size.height * 0.84f)
+            val right = Offset(size.width * 0.82f, size.height * 0.84f)
+            val tone = cs.accent.copy(alpha = 0.45f)
+            drawLine(tone, top, left, strokeWidth = sw, cap = StrokeCap.Round)
+            drawLine(tone, top, right, strokeWidth = sw, cap = StrokeCap.Round)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(text = "正在恢复会话…", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+    }
+}
+
 @Composable
 internal fun WelcomeEmptyState(s: AgySession, modifier: Modifier, onPickPrompt: (String) -> Unit) {
     val cs = CouiTheme.colorScheme

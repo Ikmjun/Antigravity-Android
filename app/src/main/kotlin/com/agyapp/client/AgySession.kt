@@ -143,6 +143,10 @@ class AgySession(internal val context: Context) {
     var currentId by mutableStateOf<String?>(null)
         internal set
 
+    /** 会话是否已从磁盘恢复完成：首帧靠它区分「还在加载」和「真的没有会话」。 */
+    var sessionsLoaded by mutableStateOf(false)
+        internal set
+
     val turns = mutableStateListOf<Turn>()
 
     var autoApprove by mutableStateOf(true)
@@ -344,19 +348,30 @@ class AgySession(internal val context: Context) {
         splitMode = prefs.getBoolean("split_mode", true)
         superIslandEnabled = prefs.getBoolean("super_island_enabled", true)
         virtualDisplayMode = prefs.getBoolean("virtual_display_mode", false)
-        if (virtualDisplayMode) {
-            virtualDisplayId = VirtualDisplayManager.ensureStarted(context)
-        }
         themeMode = prefs.getInt("theme_mode", 0)
         fontScale = prefs.getFloat("font_scale", 1.0f)
         loadCustomWorkspaces(prefs.getString("custom_workspaces", null))
         loadSavedFlows(prefs.getString("saved_flows", null))
         loadCliSettingsFromPrefs(prefs)
-        loadCronTasks()
-        memories = MemoryStore.load(context)
-        personas = PersonaStore.load(context)
-        val savedPersonaId = prefs.getString("active_persona_id", "default") ?: "default"
-        activePersonaId = if (personas.any { it.id == savedPersonaId }) savedPersonaId else "default"
+        // 下面这些要开虚拟屏 / 读磁盘：全部挪到 IO 线程，主线程只负责启动首帧
+        ioPool.execute {
+            if (virtualDisplayMode) {
+                val id = runCatching { VirtualDisplayManager.ensureStarted(context) }.getOrDefault(-1)
+                if (id >= 0) main.post { virtualDisplayId = id }
+            }
+        }
+        ioPool.execute {
+            val cronLoaded = runCatching { CronScheduler.loadTasksFromDisk(context) }.getOrDefault(emptyList())
+            val mem = runCatching { MemoryStore.load(context) }.getOrDefault(emptyList())
+            val per = runCatching { PersonaStore.load(context) }.getOrDefault(emptyList())
+            val savedPersonaId = prefs.getString("active_persona_id", "default") ?: "default"
+            main.post {
+                cronTasks = cronLoaded
+                memories = mem
+                personas = per
+                activePersonaId = if (per.any { it.id == savedPersonaId }) savedPersonaId else "default"
+            }
+        }
 
         // 异步首屏加载 sessions.json，彻底消除冷启动主线程磁盘阻塞
         ioPool.execute {
@@ -382,6 +397,7 @@ class AgySession(internal val context: Context) {
                 }
             }
             main.post {
+                sessionsLoaded = true
                 if (sessions.isEmpty()) {
                     sessions.addAll(loaded)
                     if (sessions.isEmpty()) {
@@ -465,8 +481,12 @@ class AgySession(internal val context: Context) {
         contextUsed = s.contextUsed
         contextLimit = s.contextLimit.coerceAtLeast(1)
         s.model?.let { model = it }
-        turns.clear()
-        turns.addAll(s.turns)
+        // 一次性换掉整条消息列表：不加事务的话 clear 和 addAll 会各触发一轮重组，
+        // 大会话切进来时会白掉两帧
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            turns.clear()
+            turns.addAll(s.turns)
+        }
         if (model.isNotEmpty()) acpSessions[id]?.let { sid ->
             client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", model))
         }
