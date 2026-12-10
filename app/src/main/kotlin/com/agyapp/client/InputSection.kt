@@ -643,13 +643,12 @@ internal fun SendActionButton(
             }
         } else {
             // Filled.Send 自带实心圆：圆径是图标框的 22/24。
-            // 40dp 图标框 → 圆径 ≈ 36.7dp：明显大于左边 24dp 的环和 26dp 的「+」，
-            // 实心圆在肉眼上比空心轮廓"显小"，只能靠直径拉开才看得出主次
+            // 取 28dp → 圆径 ≈ 25.7dp，和左边 26dp 的环、「+」同档，三者尺寸同步
             Icon(
                 imageVector = CouiIcons.Filled.Send,
                 contentDescription = null,
                 tint = if (canSend) cs.accent else cs.onSurface.copy(alpha = 0.22f),
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(28.dp),
             )
         }
     }
