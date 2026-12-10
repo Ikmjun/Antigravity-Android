@@ -169,22 +169,13 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         var showTopMenu by remember { mutableStateOf(false) }
         val modelPickerState = remember { mutableStateOf(false) }
         var modelPicker by modelPickerState
-        var renameTarget by remember { mutableStateOf<Session?>(null) }
-        var deleteTarget by remember { mutableStateOf<Session?>(null) }
+        // 浮层开关统一收进 ChatOverlayState，对话框的渲染也搬到 ChatOverlays.kt
+        val overlays = remember { ChatOverlayState() }
         val attachments = remember { mutableStateListOf<Uri>() }
-        var editTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
-        var deleteTurnTarget by remember { mutableStateOf<Int?>(null) }
-        var previewImage by remember { mutableStateOf<String?>(null) }
-        var diffPreview by remember { mutableStateOf<String?>(null) }
-        var showContextSheet by remember { mutableStateOf(false) }
-        val showQuotaSheet = remember { mutableStateOf(false) }
         var showAttachMenu by remember { mutableStateOf(false) }
-        var showVdispCard by remember { mutableStateOf(false) }
         LaunchedEffect(s.vdispShowEvent) {
-            if (s.vdispShowEvent > 0) showVdispCard = true
+            if (s.vdispShowEvent > 0) overlays.showVdispCard = true
         }
-        var showPersonaSheet by remember { mutableStateOf(false) }
-        var confirmCompact by remember { mutableStateOf(false) }
         var cameraOutputUri by remember { mutableStateOf<Uri?>(null) }
         var listening by remember { mutableStateOf(false) }
         var voiceTick by remember { mutableStateOf(0) }
@@ -386,7 +377,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         onNewSession = { s.newSession() },
                         onOpenTerminal = { subPage = "terminal" },
                         onOpenBrowser = { subPage = "browser" },
-                        onOpenQuotaSheet = { showQuotaSheet.value = true },
+                        onOpenQuotaSheet = { overlays.showQuotaSheet.value = true },
                         onOpenSearch = { searchVisible.value = true },
                     )
                 },
@@ -546,7 +537,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 Spacer(Modifier.weight(1f))
                                 val limit = s.contextLimit.coerceAtLeast(1)
                                 val ratio = (s.contextUsed.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
-                                ContextUsageRing(ratio = ratio, onClick = { showContextSheet = true })
+                                ContextUsageRing(ratio = ratio, onClick = { overlays.showContextSheet = true })
                                 val actionMode = when {
                                     s.running -> 2
                                     hasInput -> 1
@@ -612,7 +603,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             val composerContextRing: @Composable () -> Unit = {
                                 val limit = s.contextLimit.coerceAtLeast(1)
                                 val ratio = (s.contextUsed.toFloat() / limit).coerceIn(0f, 1f)
-                                ContextUsageRing(ratio = ratio, onClick = { showContextSheet = true })
+                                ContextUsageRing(ratio = ratio, onClick = { overlays.showContextSheet = true })
                             }
                             // 运行态：库里没有停止动作的语义色，这里保留自绘红色停止键，
                             // 触摸区做成 48dp 与库 action 对齐，避免两种状态位置跳动
@@ -835,9 +826,9 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                             onCopy = { copy(stripNextTag(turn.text)) },
                                             onCopyBlock = { copy(it) },
                                             onToggleTool = { ti -> s.toggleTool(i, ti) },
-                                            onEdit = { editTarget = i to turn.text },
-                                            onDelete = { deleteTurnTarget = i },
-                                            onImageClick = { previewImage = it },
+                                            onEdit = { overlays.editTarget = i to turn.text },
+                                            onDelete = { overlays.deleteTurnTarget = i },
+                                            onImageClick = { overlays.previewImage = it },
                                             onExportArtifact = { path ->
                                                 s.exportArtifact(path)
                                                 showToast("正在导出到 Download…")
@@ -847,8 +838,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                                 showToast("正在撤销本次改动…")
                                             },
                                             onViewDiff = {
-                                                diffPreview = "正在读取 Diff…"
-                                                s.loadTurnDiff(i) { diffPreview = it.ifBlank { "无 Diff 内容" } }
+                                                overlays.diffPreview = "正在读取 Diff…"
+                                                s.loadTurnDiff(i) { overlays.diffPreview = it.ifBlank { "无 Diff 内容" } }
                                             },
                                             showRegenerate = i == s.turns.lastIndex &&
                                                 turn.role == Role.Agent && !s.running && turn.text.isNotBlank(),
@@ -894,262 +885,20 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 }
             }
 
-            ChatSearchSheet(
-                visible = searchVisible,
-                session = s.sessions.firstOrNull { it.id == s.currentId },
-                onJump = { idx -> jumpTurn = idx },
-            )
-
-            if (actions.showAllFilesHint) {
-                Dialog(
-                    onDismissRequest = { actions.dismissAllFilesHint() },
-                    title = "需要存储权限",
-                    message = "要打开「下载」目录里的文件，需要在系统设置里允许本应用访问所有文件。",
-                    dismissAction = CouiDialogAction(
-                        "取消",
-                        onClick = { actions.dismissAllFilesHint() },
-                    ),
-                    confirmAction = CouiDialogAction(
-                        text = "去设置",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            actions.dismissAllFilesHint()
-                            openAllFilesSetting(ctx)
-                        },
-                    ),
-                )
-            }
-
-            ModelPickerSheet(
-                visible = modelPickerState,
-                models = (if (s.models.isNotEmpty()) s.models.toList() else listOf(s.model))
-                    .filter { it.isNotBlank() }
-                    .distinct(),
-                selectedModel = s.model,
-                onSelect = { id ->
-                    s.pickModel(id)
-                    modelPicker = false
-                },
-            )
-
-            DrawerOverlay(
-                drawerProgress = drawerProgress,
-                panelWidthPx = drawerPanelWidthPx,
+            ChatOverlayHost(
                 s = s,
-                onPick = { s.select(it.id); drawerOpen = false },
-                onDelete = { deleteTarget = it },
-                onRename = { renameTarget = it },
-                onFork = { target ->
-                    if (target.id != s.currentId) s.select(target.id)
-                    s.forkCurrent()
-                    drawerOpen = false
-                },
-                onNew = { s.newSession(); drawerOpen = false },
-                onSettings = { drawerOpen = false; onOpenSettings() },
-                onClose = { drawerOpen = false },
+                state = overlays,
+                actions = actions,
+                searchVisible = searchVisible,
+                modelPickerState = modelPickerState,
+                drawerProgress = drawerProgress,
+                drawerPanelWidthPx = drawerPanelWidthPx,
+                copy = copy,
+                onToast = { showToast(it) },
+                onDismissDrawer = { drawerOpen = false },
+                onOpenSettings = onOpenSettings,
+                onJumpToTurn = { idx -> jumpTurn = idx },
             )
-
-            editTarget?.let { (idx, text) ->
-                EditDialog(
-                    initial = text,
-                    onCancel = { editTarget = null },
-                    onConfirm = { newText ->
-                        val resent = s.editTurnText(idx, newText)
-                        if (!resent) showToast("已更新，未重发")
-                        editTarget = null
-                    },
-                )
-            }
-
-            deleteTurnTarget?.let { idx ->
-                Dialog(
-                    onDismissRequest = { deleteTurnTarget = null },
-                    title = "删除这条消息？",
-                    dismissAction = CouiDialogAction("取消", onClick = { deleteTurnTarget = null }),
-                    confirmAction = CouiDialogAction(
-                        text = "删除",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            s.deleteTurn(idx)
-                            deleteTurnTarget = null
-                        },
-                    ),
-                )
-            }
-
-            renameTarget?.let { target ->
-                val renameState = rememberTextFieldState(target.title)
-                InputDialog(
-                    state = renameState,
-                    onDismissRequest = { renameTarget = null },
-                    title = "重命名会话",
-                    placeholder = "输入新标题",
-                    dismissAction = CouiDialogAction("取消", onClick = { renameTarget = null }),
-                    confirmAction = CouiDialogAction(
-                        text = "确定",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            val title = renameState.text.toString().trim()
-                            if (title.isNotEmpty()) s.renameSession(target.id, title)
-                            renameTarget = null
-                        },
-                    ),
-                )
-            }
-
-            deleteTarget?.let { target ->
-                Dialog(
-                    onDismissRequest = { deleteTarget = null },
-                    title = "删除会话",
-                    message = "确定删除「${target.title.ifBlank { "无标题会话" }}」？删除后无法恢复。",
-                    dismissAction = CouiDialogAction("取消", onClick = { deleteTarget = null }),
-                    confirmAction = CouiDialogAction(
-                        text = "删除",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            s.deleteSession(target.id)
-                            deleteTarget = null
-                        },
-                    ),
-                )
-            }
-
-            if (showPersonaSheet) {
-                SingleChoiceDialog(
-                    visible = true,
-                    title = "切换角色预设",
-                    items = s.personas.map { CouiSingleChoiceItem(it.id, it.name) },
-                    selectedValue = s.activePersonaId,
-                    onItemSelected = { id ->
-                        s.selectPersona(id)
-                        val p = s.personas.firstOrNull { it.id == id }
-                        if (p != null) {
-                            showToast("已切换到 ${p.name}，新会话生效")
-                        }
-                        showPersonaSheet = false
-                    },
-                    onDismissRequest = { showPersonaSheet = false },
-                )
-            }
-
-            if (confirmCompact) {
-                Dialog(
-                    onDismissRequest = { confirmCompact = false },
-                    title = "压缩上下文",
-                    message = "确定压缩当前会话上下文？早期详细记录将被摘要折叠以释放空间。",
-                    dismissAction = CouiDialogAction("取消", onClick = { confirmCompact = false }),
-                    confirmAction = CouiDialogAction(
-                        text = "确定压缩",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            confirmCompact = false
-                            if (!s.running) s.compactCurrent()
-                        },
-                    ),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = showVdispCard && s.virtualDisplayMode && s.virtualDisplayId > 0,
-                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                    scaleIn(initialScale = 0.90f, animationSpec = spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMediumLow)),
-                exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                    scaleOut(targetScale = 0.92f, animationSpec = spring(stiffness = Spring.StiffnessMedium)),
-            ) {
-                VirtualDisplayOverlayCard(
-                    s = s,
-                    onDismiss = { showVdispCard = false },
-                )
-            }
-
-            if (showContextSheet) {
-                val limit = s.contextLimit.coerceAtLeast(1)
-                val usedK = s.contextUsed / 1000
-                val limitK = limit / 1000
-                val pct = ((s.contextUsed.toFloat() / limit.toFloat()).coerceIn(0f, 1f) * 100).toInt()
-                val (fam, tier) = splitModelFamilyAndTier(s.model)
-                Dialog(
-                    onDismissRequest = { showContextSheet = false },
-                    title = "上下文与会话统计",
-                    dismissAction = CouiDialogAction("关闭", onClick = { showContextSheet = false }),
-                    confirmAction = CouiDialogAction(
-                        text = "一键压缩上下文",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            showContextSheet = false
-                            s.send("/compact", emptyList())
-                        },
-                    ),
-                ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(text = "Token 用量", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                            Text(text = "${usedK}k / ${limitK}k（$pct%）", kind = CouiTextKind.ItemValue, color = cs.onSurface)
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(text = "当前模型", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                            Text(text = if (tier.isNotBlank()) "$fam · $tier" else fam, kind = CouiTextKind.ItemValue, color = cs.onSurface)
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(text = "工作区", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                            Text(text = s.work.label, kind = CouiTextKind.ItemValue, color = cs.onSurface)
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(text = "消息轮数", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                            Text(text = "${s.turns.size} 条（${s.turns.size / 2} 轮）", kind = CouiTextKind.ItemValue, color = cs.onSurface)
-                        }
-                    }
-                }
-            }
-
-            previewImage?.let { path ->
-                ImagePreviewOverlay(path) { previewImage = null }
-            }
-
-            diffPreview?.let { diffText ->
-                Dialog(
-                    onDismissRequest = { diffPreview = null },
-                    title = "文件改动 Diff",
-                    confirmAction = CouiDialogAction("关闭", style = CouiButtonStyle.Primary, onClick = { diffPreview = null }),
-                ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                    ) {
-                        androidx.compose.material3.Text(
-                            text = diffText.take(6000),
-                            color = cs.onSurface,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                        )
-                    }
-                }
-            }
-
-            if (showQuotaSheet.value) {
-                QuotaBottomSheet(
-                    visible = showQuotaSheet,
-                    quotaText = s.quota,
-                    detail = s.quotaDetail,
-                    onRefresh = { done -> s.refreshQuotaAsync(done) },
-                )
-            }
-
-            s.pendingPerm?.let { perm ->
-                PermissionBottomSheet(
-                    perm = perm,
-                    s = s,
-                    onCopy = { copy(it) },
-                )
-            }
 
             TopToastCapsule(
                 message = toastMsg,
