@@ -724,20 +724,9 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                     contentDescription = "添加附件",
                                     onClick = { showAttachMenu = true },
                                 ),
-                                footerPrimaryAction = if (s.running) {
-                                    CouiMessageInputAction(
-                                        icon = rememberVectorPainter(CouiIcons.Outlined.Close),
-                                        contentDescription = "停止",
-                                        onClick = { s.stop() },
-                                    )
-                                } else {
-                                    CouiMessageInputAction(
-                                        icon = rememberVectorPainter(CouiIcons.Filled.Send),
-                                        contentDescription = "发送",
-                                        onClick = { submit(s, input, attachments.toList()) { attachments.clear() } },
-                                        enabled = hasInput,
-                                    )
-                                },
+                                // 右侧发送/停止键改由 footer 内容自绘：库里的 primary action 带
+                                // 自己的材质底盘，直径压不到和上下文环一样的 24dp
+                                footerPrimaryAction = null,
                                 footer = {
                                     // 跟左右两个 48dp 动作同一个行高、同一条中线：
                                     // 之前用 36dp 的盒子和额外 padding，环会比按钮高 5dp、还被往左推 14dp
@@ -747,6 +736,15 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                     ) {
                                         Spacer(Modifier.weight(1f))
                                         composerContextRing()
+                                        Spacer(Modifier.width(4.dp))
+                                        SendActionButton(
+                                            canSend = hasInput,
+                                            running = s.running,
+                                            onClick = {
+                                                if (s.running) s.stop()
+                                                else submit(s, input, attachments.toList()) { attachments.clear() }
+                                            },
+                                        )
                                     }
                                 },
                                 onSubmit = { submit(s, input, attachments.toList()) { attachments.clear() } },

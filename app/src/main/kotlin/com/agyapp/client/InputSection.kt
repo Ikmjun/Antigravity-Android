@@ -591,3 +591,65 @@ internal fun ContextUsageRing(
         }
     }
 }
+
+
+/**
+ * 输入栏右侧的发送/停止键。
+ *
+ * 尺寸和左边的上下文环严格一致：都是 24dp 的圆、48dp 触摸区。
+ * 用 `CouiIcons.Filled.Send` 直接上色 —— 它本身就是「实心圆 + 镂空箭头」，
+ * 染成强调色就是蓝底白箭头，不用再自己套一层圆。
+ */
+@Composable
+internal fun SendActionButton(
+    canSend: Boolean,
+    running: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(if (pressed) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = canSend || running,
+                onClick = onClick,
+            )
+            .semantics {
+                contentDescription = if (running) "停止" else "发送"
+            },
+    ) {
+        if (running) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(CouiDestructive),
+            ) {
+                Box(
+                    Modifier
+                        .size(9.dp)
+                        .clip(CouiShape(2.5.dp, 3f))
+                        .background(Color.White),
+                )
+            }
+        } else {
+            // Filled.Send 自带实心圆：圆的直径是图标框的 22/24，
+            // 取 26dp 时圆径 ≈ 23.8dp，和左边 24dp 的上下文环正好一样大
+            Icon(
+                imageVector = CouiIcons.Filled.Send,
+                contentDescription = null,
+                tint = if (canSend) cs.accent else cs.onSurface.copy(alpha = 0.22f),
+                modifier = Modifier.size(26.dp),
+            )
+        }
+    }
+}
