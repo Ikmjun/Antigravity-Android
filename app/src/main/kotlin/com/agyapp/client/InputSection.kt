@@ -69,6 +69,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -523,3 +526,65 @@ internal fun PendingFileChip(
 }
 
 
+/** 上下文用量环的弹簧：与卡片展开同一组 COUI 参数。 */
+private val RingSpringSpec = spring<Float>(dampingRatio = 1f, stiffness = 322.2728f)
+
+/**
+ * 上下文用量环。
+ *
+ * 只画进度弧、不塞百分比文字：40dp 外框与发送键同一基线；轨道 onSurface 12%，进度弧
+ * <70% 用强调色、70–90% 用警示色、>90% 用错误红；用量低于 3% 直接不显示。
+ * 按下时叠 6% 圆形底，让「可点」看得出来；读屏走 contentDescription。
+ */
+@Composable
+internal fun ContextUsageRing(
+    ratio: Float,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val safeRatio = ratio.coerceIn(0f, 1f)
+    val pct = (safeRatio * 100).toInt()
+    // 低于 3% 视为没用量（小数弧没有信息量，反而像脏点）
+    if (pct < 3) return
+
+    val ringColor = when {
+        safeRatio >= 0.9f -> CouiDestructive
+        safeRatio >= 0.7f -> ThemeTokens.warning(CouiTheme.isDark)
+        else -> cs.accent
+    }
+    val sweep by animateFloatAsState(
+        targetValue = (safeRatio * 360f).coerceAtLeast(24f),
+        animationSpec = RingSpringSpec,
+        label = "contextRingSweep",
+    )
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(if (pressed) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .semantics { contentDescription = "上下文已用 $pct%，点击查看详情" },
+    ) {
+        Canvas(Modifier.size(34.dp)) {
+            val stroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+            drawArc(
+                color = cs.onSurface.copy(alpha = 0.12f),
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = stroke,
+            )
+            drawArc(
+                color = ringColor,
+                startAngle = -90f,
+                sweepAngle = sweep,
+                useCenter = false,
+                style = stroke,
+            )
+        }
+    }
+}

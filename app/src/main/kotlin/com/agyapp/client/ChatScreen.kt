@@ -615,41 +615,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 Spacer(Modifier.weight(1f))
                                 val limit = s.contextLimit.coerceAtLeast(1)
                                 val ratio = (s.contextUsed.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
-                                val pct = (ratio * 100).toInt()
-                                if (pct >= 3) {
-                                    val warn = ratio >= 0.78f
-                                    val ringColor = if (warn) errColor else cs.accent
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .pressBounce { showContextSheet = true },
-                                    ) {
-                                        Canvas(Modifier.size(34.dp)) {
-                                            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                                            drawArc(
-                                                color = cs.outlineVariant.copy(alpha = 0.35f),
-                                                startAngle = 0f,
-                                                sweepAngle = 360f,
-                                                useCenter = false,
-                                                style = stroke,
-                                            )
-                                            drawArc(
-                                                color = ringColor,
-                                                startAngle = -90f,
-                                                sweepAngle = (ratio * 360f).coerceAtLeast(10f),
-                                                useCenter = false,
-                                                style = stroke,
-                                            )
-                                        }
-                                        androidx.compose.material3.Text(
-                                            text = "${pct}%",
-                                            color = if (warn) errColor else cs.onSurfaceVariant,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
+                                ContextUsageRing(ratio = ratio, onClick = { showContextSheet = true })
                                 val actionMode = when {
                                     s.running -> 2
                                     hasInput -> 1
@@ -715,41 +681,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             val composerContextRing: @Composable () -> Unit = {
                                 val limit = s.contextLimit.coerceAtLeast(1)
                                 val ratio = (s.contextUsed.toFloat() / limit).coerceIn(0f, 1f)
-                                val pct = (ratio * 100).toInt()
-                                if (pct >= 3) {
-                                    val warn = ratio >= 0.78f
-                                    val ringColor = if (warn) errColor else cs.accent
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .pressBounce { showContextSheet = true },
-                                    ) {
-                                        Canvas(Modifier.size(34.dp)) {
-                                            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                                            drawArc(
-                                                color = cs.outlineVariant.copy(alpha = 0.35f),
-                                                startAngle = 0f,
-                                                sweepAngle = 360f,
-                                                useCenter = false,
-                                                style = stroke,
-                                            )
-                                            drawArc(
-                                                color = ringColor,
-                                                startAngle = -90f,
-                                                sweepAngle = (ratio * 360f).coerceAtLeast(10f),
-                                                useCenter = false,
-                                                style = stroke,
-                                            )
-                                        }
-                                        androidx.compose.material3.Text(
-                                            text = "${pct}%",
-                                            color = if (warn) errColor else cs.onSurfaceVariant,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
+                                ContextUsageRing(ratio = ratio, onClick = { showContextSheet = true })
                             }
                             // 运行态：库里没有停止动作的语义色，这里保留自绘红色停止键，
                             // 触摸区做成 48dp 与库 action 对齐，避免两种状态位置跳动
