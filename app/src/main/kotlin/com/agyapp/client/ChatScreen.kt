@@ -739,15 +739,14 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                     )
                                 },
                                 footer = {
-                                    // 固定 36dp 行高：上下文环不足 3% 不显示时，操作行高度也不跳
-                                    Box(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)) {
-                                        Row(
-                                            Modifier.fillMaxWidth().heightIn(min = 36.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Spacer(Modifier.weight(1f))
-                                            composerContextRing()
-                                        }
+                                    // 跟左右两个 48dp 动作同一个行高、同一条中线：
+                                    // 之前用 36dp 的盒子和额外 padding，环会比按钮高 5dp、还被往左推 14dp
+                                    Row(
+                                        Modifier.fillMaxWidth().height(48.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Spacer(Modifier.weight(1f))
+                                        composerContextRing()
                                     }
                                 },
                                 onSubmit = { submit(s, input, attachments.toList()) { attachments.clear() } },

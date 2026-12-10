@@ -563,14 +563,17 @@ internal fun ContextUsageRing(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(36.dp)
+            // 48dp 与左右按钮同高：靠 24dp 的环本体显得小，但占位和它们齐平，
+            // 否则 40dp 的盒子在居中的行里会被顶到上沿，视觉上比发送键高 5dp
+            .size(48.dp)
             .clip(CircleShape)
             .background(if (pressed) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .semantics { contentDescription = "上下文已用 $pct%，点击查看详情" },
     ) {
-        Canvas(Modifier.size(26.dp)) {
-            val stroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+        Canvas(Modifier.size(24.dp)) {
+            // 描边按参考图的观感来：直径的 ~15%，环才和旁边 24dp 图标一个重量
+            val stroke = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
             drawArc(
                 color = cs.onSurface.copy(alpha = 0.12f),
                 startAngle = 0f,
