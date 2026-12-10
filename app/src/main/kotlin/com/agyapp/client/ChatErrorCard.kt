@@ -1,17 +1,18 @@
 package com.agyapp.client
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,9 +22,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.shape.CouiShape
@@ -35,7 +40,10 @@ import com.itos.coui.theme.CouiTheme
  * 会话执行失败时的错误卡片。
  *
  * 服务端错误原本是一段英文正文，直接用正文字号渲染会喧宾夺主；这里收成一张附注级卡片：
- * 图标 + 中文标题 + 一句建议 + 「重试 / 换模型」动作，原始英文折叠在详情里可复制。
+ * 图标 + 中文标题 + 一句建议 + 「重试 / 换模型 / 详情」动作。
+ *
+ * 原始英文不再内联展开（会把这层次要信息撑成正文级），改成点「详情」在看板弹窗里看，
+ * 等宽小字 + 限高滚动，复制动作也放在弹窗里，卡片本身始终只有三行高。
  */
 @Composable
 internal fun ChatErrorCard(
@@ -45,7 +53,7 @@ internal fun ChatErrorCard(
     onCopy: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    var showRaw by remember(info.raw) { mutableStateOf(false) }
+    var showDetail by remember(info.raw) { mutableStateOf(false) }
 
     // 与 COUI 卡片规范一致：连续圆角 + card 底 + 无描边；
     // 错误的语义只体现在图标色和标题色上
@@ -87,28 +95,49 @@ internal fun ChatErrorCard(
                 Button(text = "换模型", style = CouiButtonStyle.Transparent, onClick = onSwitchModel)
             }
             Button(
-                text = if (showRaw) "收起" else "详情",
+                text = "详情",
                 style = CouiButtonStyle.Transparent,
-                onClick = { showRaw = !showRaw },
+                onClick = { showDetail = true },
             )
             if (info.canRetry && onRetry != null) {
                 Button(text = "重试", style = CouiButtonStyle.Primary, onClick = onRetry)
             }
         }
-        if (showRaw) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = info.raw.take(2000),
-                kind = CouiTextKind.GroupFooter,
-                color = cs.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "复制原始错误",
-                kind = CouiTextKind.GroupFooter,
-                color = cs.accent,
-                modifier = Modifier.clickable(onClick = onCopy),
-            )
+    }
+
+    if (showDetail) {
+        Dialog(
+            onDismissRequest = { showDetail = false },
+            title = "原始报错",
+            message = "以下为服务端返回的原始内容，仅用于排查问题。",
+            dismissAction = CouiDialogAction("关闭", onClick = { showDetail = false }),
+            confirmAction = CouiDialogAction(
+                text = "复制",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    onCopy()
+                    showDetail = false
+                },
+            ),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    // 内容槽不裁剪高度，必须自己限高 + 滚动，否则长报错会顶到按钮下面
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState())
+                    .clip(CouiShape(12.dp, 3f))
+                    .background(cs.surface)
+                    .padding(12.dp),
+            ) {
+                androidx.compose.material3.Text(
+                    text = info.raw.take(4000),
+                    color = cs.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
         }
     }
 }
