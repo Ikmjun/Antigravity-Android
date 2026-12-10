@@ -178,6 +178,16 @@ internal fun HomePanel(
 
                         item {
                             Group(title = "扩展与任务") {
+                                val toolCount = s.sessions.sumOf { sess -> sess.turns.sumOf { t -> t.tools.size } }
+                                SettingItem(
+                                    title = "工具与开关",
+                                    value = if (toolCount == 0) "暂无调用记录" else "已调用 $toolCount 次",
+                                    valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Filled.ShieldCheck,
+                                    showArrow = true,
+                                    onClick = { onNavigate(SettingsPage.Tools) },
+                                )
+                                Divider()
                                 SettingItem(
                                     title = "扩展",
                                     value = listOfNotNull(

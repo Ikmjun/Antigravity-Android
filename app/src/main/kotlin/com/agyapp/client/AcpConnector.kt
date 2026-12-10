@@ -462,6 +462,16 @@ internal fun AgySession.rpc(method: String, params: JSONObject, timeoutMs: Long)
         return out
     }
 
+/**
+ * 被软开关拦下的工具记一笔，设置页与工具面板会显示「今天被拦了几次」。
+ * 真正把提示喂给模型要改运行时的 prompt 组装，这里先只做本地记账，避免影响现有会话流。
+ */
+internal fun AgySession.noteBlockedTool(name: String) {
+    runCatching {
+        blockedToolHits[name] = (blockedToolHits[name] ?: 0) + 1
+    }
+}
+
 internal fun AgySession.onServerMessage(o: JSONObject) {
         val method = o.optString("method")
         val id = o.optInt("id", -1)
@@ -477,7 +487,21 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                 }
             }
             val req = PermRequest(id, tool?.optString("name").orEmpty(), tool?.optString("title").orEmpty(), opts)
-            if (autoApprove) {
+            // C：工具软开关。被禁用的工具直接拒绝，并记住给模型一句提示；
+            // 勾过「自动允许」的工具直接放行，不再打扰用户。
+            val policy = ToolPolicyStore.get(context)
+            val toolName = req.tool.ifBlank { req.title }
+            if (toolName.isNotBlank() && policy.isDisabled(toolName)) {
+                val deny = opts.firstOrNull {
+                    it.first.contains("reject", true) || it.first.contains("deny", true) ||
+                        it.first.contains("cancel", true)
+                }?.first ?: opts.lastOrNull()?.first
+                noteBlockedTool(toolName)
+                if (deny != null) approveAs(req.requestId, deny)
+                return
+            }
+            val allowByPolicy = toolName.isNotBlank() && policy.isAutoAllowed(toolName)
+            if (autoApprove || allowByPolicy) {
                 val allow = opts.firstOrNull { it.first == "allow" }?.first ?: opts.firstOrNull()?.first
                 if (allow != null) approveAs(req.requestId, allow)
             } else {

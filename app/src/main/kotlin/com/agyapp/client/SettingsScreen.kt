@@ -99,6 +99,7 @@ internal enum class SettingsPage(val title: String) {
     Appearance("外观与主题"),
     Workspace("工作区与账号"),
     Extensions("扩展"),
+    Tools("工具与开关"),
     Mcp("MCP 服务"),
     Cron("定时任务"),
     Memory("长期记忆库"),
@@ -252,6 +253,8 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                         onImportSessions = { importLauncher.launch("application/json") },
                         onNavigate = { page = it },
                     )
+
+                    SettingsPage.Tools -> ToolsPanel(s = s, pad = pad, onBack = { page = SettingsPage.Home })
 
                     SettingsPage.Extensions -> ExtensionsPanel(
                         s = s, ctx = ctx, pad = pad, dlg = dlg,

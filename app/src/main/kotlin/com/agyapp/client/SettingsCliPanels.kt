@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
@@ -143,7 +144,7 @@ fun PluginManagerPanel(s: AgySession) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
     val scope = rememberCoroutineScope()
-    var items by remember { mutableStateOf<List<String>>(emptyList()) }
+    var entries by remember { mutableStateOf<List<PluginEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var showInstallDialog by remember { mutableStateOf(false) }
@@ -152,12 +153,31 @@ fun PluginManagerPanel(s: AgySession) {
     fun reload() {
         loading = true
         scope.launch {
-            items = withContext(Dispatchers.IO) { s.pluginList() }
+            val parsed = withContext(Dispatchers.IO) { parsePluginLines(s.pluginList()) }
+            entries = parsed
             loading = false
         }
     }
 
     LaunchedEffect(Unit) { reload() }
+
+    // B：从本地 zip 装插件——选文件 → 复制进 files/plugins/inbox → 调 plugin install
+    val zipPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        statusMsg = "正在安装…"
+        val name = runCatching {
+            ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull() ?: "plugin.zip"
+        val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        if (bytes == null) {
+            statusMsg = "读取文件失败"
+        } else {
+            s.installPluginZip(name, { bytes }) { msg -> statusMsg = msg; reload() }
+        }
+    }
 
     Group(
         title = "插件操作",
@@ -165,8 +185,14 @@ fun PluginManagerPanel(s: AgySession) {
     ) {
         Item(
             title = { Text(text = "安装插件", kind = CouiTextKind.ItemTitle, color = cs.accent) },
-            summary = { Text(text = "输入插件名称执行 plugin install", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            summary = { Text(text = "输入插件名，或从本地 zip 包安装", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
             onClick = { showInstallDialog = true },
+        )
+        Divider()
+        Item(
+            title = { Text(text = "从文件安装（.zip）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+            summary = { Text(text = "选本地插件包，交给运行时校验并安装", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            onClick = { zipPicker.launch("application/zip") },
         )
         Divider()
         Item(
@@ -177,51 +203,58 @@ fun PluginManagerPanel(s: AgySession) {
 
     Spacer(Modifier.height(12.dp))
 
-    Group(title = "已安装插件（${items.size}）") {
+    Group(title = "已安装插件（${entries.size}）", footer = if (entries.isNotEmpty()) "开关直接映射运行时的 enable / disable" else null) {
         when {
             loading -> Item(title = { Text(text = "正在加载插件列表…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) })
-            items.isEmpty() -> Item(title = { Text(text = "暂无已安装插件", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) })
-            else -> items.forEachIndexed { idx, raw ->
+            entries.isEmpty() -> Item(title = { Text(text = "暂无已安装插件", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) })
+            else -> entries.forEachIndexed { idx, plugin ->
                 if (idx > 0) Divider()
-                val pluginName = raw.split(Regex("\\s+")).firstOrNull().orEmpty().ifBlank { raw }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = raw, kind = CouiTextKind.ItemTitle, color = cs.onSurface)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            text = "启用",
-                            style = CouiButtonStyle.Secondary,
-                            onClick = {
-                                scope.launch {
-                                    val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction("enable", pluginName) }
-                                    statusMsg = if (ok) "已启用 $pluginName" else "启用失败：$msg"
-                                    reload()
-                                }
-                            },
+                Item(
+                    title = {
+                        Text(
+                            text = plugin.displayName,
+                            kind = CouiTextKind.ItemTitle,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Button(
-                            text = "禁用",
-                            style = CouiButtonStyle.Secondary,
-                            onClick = {
-                                scope.launch {
-                                    val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction("disable", pluginName) }
-                                    statusMsg = if (ok) "已禁用 $pluginName" else "禁用失败：$msg"
-                                    reload()
-                                }
-                            },
+                    },
+                    summary = {
+                        val meta = listOfNotNull(
+                            plugin.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+                            plugin.source.takeIf { it.isNotBlank() },
+                            plugin.description.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                        Text(
+                            text = meta.ifBlank { "来源未知" },
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                    },
+                    trailing = {
                         Button(
                             text = "卸载",
                             style = CouiButtonStyle.Secondary,
-                            onClick = { uninstallTarget = pluginName },
+                            onClick = { uninstallTarget = plugin.name },
                         )
-                    }
-                }
+                    },
+                    onClick = {
+                        scope.launch {
+                            val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction("disable", plugin.name) }
+                            statusMsg = if (ok) "已停用 ${plugin.name}" else "停用失败：$msg"
+                            reload()
+                        }
+                    },
+                )
             }
         }
     }
 
     if (showInstallDialog) {
         val state = rememberTextFieldState("")
+        var isZip by remember { mutableStateOf(false) }
         InputDialog(
             onDismissRequest = { showInstallDialog = false },
             title = "安装插件",
@@ -259,7 +292,6 @@ fun PluginManagerPanel(s: AgySession) {
                     scope.launch {
                         val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction("uninstall", target) }
                         statusMsg = if (ok) "已卸载 $target" else "卸载失败：$msg"
-                        Toast.makeText(ctx, statusMsg, Toast.LENGTH_SHORT).show()
                         reload()
                     }
                 },

@@ -287,6 +287,28 @@ fun AgySession.pluginList(): List<String> = runCli("plugin list")
         .lines().map { it.trim() }
         .filter { it.isNotEmpty() && !it.startsWith("No plugins") && !it.startsWith("ERROR") }
 
+/** 把已选中的插件 zip 复制进运行时目录并安装。 */
+fun AgySession.installPluginZip(
+        displayName: String,
+        readBytes: () -> ByteArray,
+        onResult: (String) -> Unit,
+    ) {
+        Thread {
+            val msg = runCatching {
+                val dir = java.io.File(context.filesDir, "plugins/inbox").apply { mkdirs() }
+                val safe = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "plugin.zip" }
+                val target = java.io.File(dir, safe)
+                target.writeBytes(readBytes())
+                val (code, out) = runCliWithCode("plugin install ${shq(target.absolutePath)}")
+                val text = out.lines()
+                    .filterNot { it.startsWith("ERROR: logging before google.Init") }
+                    .joinToString("\n").trim()
+                if (code == 0) "已提交安装：${text.ifBlank { target.name }}" else "安装失败：${text.ifBlank { "退出码 $code" }}"
+            }.getOrElse { "安装失败：${it.message}" }
+            runCatching { main.post { onResult(msg) } }
+        }.apply { isDaemon = true }.start()
+    }
+
 fun AgySession.pluginAction(action: String, name: String): Pair<Boolean, String> {
         val clean = name.trim()
         if (clean.isEmpty()) return false to "插件名不能为空"
