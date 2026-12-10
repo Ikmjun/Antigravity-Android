@@ -132,6 +132,9 @@ internal object PluginMarket {
             onStage("解压中…")
             val unpacked = File(work, "unpacked").apply { mkdirs() }
             unzip(bytes, unpacked)
+            // ZipInputStream 不保留 Unix 权限位：脚本解出来是 0600，装上后
+            // 会「找不到命令 / Permission denied」。这里把 scripts/ 下的文件补回可执行。
+            restoreExecBits(unpacked)
             // 有些包会多套一层同名目录，找真正带 plugin.json 的那层
             val root = findPluginRoot(unpacked)
                 ?: return@withContext "安装失败：压缩包里没有 plugin.json"
@@ -153,6 +156,43 @@ internal object PluginMarket {
             "安装出错：${e.message}"
         } finally {
             runCatching { work.deleteRecursively() }
+        }
+    }
+
+    /**
+     * 补回可执行位。
+     *
+     * zip 中央目录里的 mode 用 java.util.zip 读不到，所以按约定推断：
+     * `scripts/` 目录下的文件、`*.sh`、以及首行带 `#!` 的文件一律 0755，其余 0644。
+     */
+    private fun restoreExecBits(root: File) {
+        val stack = ArrayDeque<File>()
+        stack.add(root)
+        while (stack.isNotEmpty()) {
+            val dir = stack.removeLast()
+            dir.listFiles()?.forEach { f ->
+                if (f.isDirectory) {
+                    stack.add(f)
+                } else {
+                    val path = f.path.replace('\\', '/')
+                    val inScripts = path.contains("/scripts/")
+                    val byExt = f.name.endsWith(".sh") || f.name.endsWith(".cmd") || f.name.endsWith(".bat")
+                    // 无扩展名且首行是 shebang 的也算脚本
+                    val byShebang = f.extension.isEmpty() && runCatching {
+                        f.inputStream().use { input ->
+                            val buf = ByteArray(2)
+                            input.read(buf) == 2 && buf[0] == '#'.code.toByte() && buf[1] == '!'.code.toByte()
+                        }
+                    }.getOrDefault(false)
+                    val exec = inScripts || byExt || byShebang
+                    runCatching {
+                        f.setReadable(true, false)
+                        f.setWritable(true, false)
+                        f.setExecutable(exec, false)
+                    }
+                }
+            }
+            runCatching { dir.setReadable(true, false); dir.setExecutable(true, false) }
         }
     }
 
