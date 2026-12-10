@@ -83,6 +83,10 @@ dependencies {
     implementation("io.github.itoseo:coui:17.0.0")
     implementation("io.github.itoseo:coui-icons:17.0.0")
 
+    // 插件市场的图标加载（PNG/JPEG 走 coil，SVG 有 77 个，用 coil-svg 一并支持）
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-svg:2.7.0")
+
     // 端侧中文 OCR 兜底（无障碍/VH 均不可用时）
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 

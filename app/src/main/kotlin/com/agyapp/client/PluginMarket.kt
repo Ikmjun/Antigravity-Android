@@ -2,6 +2,7 @@ package com.agyapp.client
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -26,8 +27,21 @@ internal data class MarketplacePlugin(
     val marketplace: String,
     val downloadUrl: String,
     val sha256: String,
+    val category: String = "",
+    val keywords: List<String> = emptyList(),
 ) {
     val id: String get() = "$marketplace/$name"
+
+    /** 电脑端的分组：Google Workspace 单独成组，其余按 category 或官方/合作方归类。 */
+    val group: String get() {
+        if (name in GOOGLE_WORKSPACE) return "Google Workspace"
+        if (category.isNotBlank()) return category
+        return if (marketplace == "官方") "Google 官方" else "合作方插件"
+    }
+
+    private companion object {
+        val GOOGLE_WORKSPACE = setOf("gmail", "gdocs", "gdrive", "gsheets", "gslides", "gcalendar")
+    }
 }
 
 internal object PluginMarket {
@@ -68,6 +82,19 @@ internal object PluginMarket {
                             marketplace = labelOf(dir.name),
                             downloadUrl = url,
                             sha256 = src.optString("sha256"),
+                            category = run {
+                                val c = o.opt("category")
+                                when (c) {
+                                    is JSONArray -> c.optString(0)
+                                    is String -> c
+                                    else -> ""
+                                }
+                            },
+                            keywords = run {
+                                val kw = o.optJSONArray("keywords")
+                                if (kw == null) emptyList()
+                                else (0 until kw.length()).mapNotNull { k -> kw.optString(k).takeIf { it.isNotBlank() } }
+                            },
                         ),
                     )
                 }
