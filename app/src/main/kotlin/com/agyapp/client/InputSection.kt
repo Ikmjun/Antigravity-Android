@@ -1,4 +1,6 @@
 package com.agyapp.client
+
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
@@ -388,6 +390,8 @@ internal fun DrawerOverlay(
     val visible by remember {
         derivedStateOf { drawerProgress.value > 0.005f }
     }
+    // 抽屉开着时按返回键应该先收起抽屉，而不是直接退出整个应用
+    BackHandler(enabled = visible) { onClose() }
     if (visible) {
         Box(
             Modifier
