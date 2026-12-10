@@ -21,10 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,30 +65,8 @@ internal fun ChatTopBarSection(
 ) {
     val cs = CouiTheme.colorScheme
     val titleStyle = CouiTopAppBarDefaults.titleTextStyle()
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            // COUI 的渐进模糊在本机只走了渐变、实际遮罩很弱，正文一滚过来就压在标题上变成叠字。
-            // 这里补一层页面同色实底，只在最后 10dp 渐隐：既不透字，也不会出现"被切一刀"的硬边。
-            .drawBehind {
-                val fade = 10.dp.toPx().coerceAtMost(size.height)
-                val solid = size.height - fade
-                drawRect(cs.background, size = Size(size.width, solid))
-                if (fade > 0f) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(cs.background, cs.background.copy(alpha = 0f)),
-                            startY = solid,
-                            endY = size.height,
-                        ),
-                        topLeft = Offset(0f, solid),
-                        size = Size(size.width, fade),
-                    )
-                }
-            },
-    ) {
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         gradientColor = cs.background,
         useCouiBlur = true,
         dark = dark,
@@ -113,7 +87,7 @@ internal fun ChatTopBarSection(
             )
             Box(
                 modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.CenterStart,
+                contentAlignment = Alignment.Center,
             ) {
                 SessionPill(
                     title = title,
@@ -149,7 +123,6 @@ internal fun ChatTopBarSection(
                 )
             }
         }
-    }
     }
 }
 
@@ -205,14 +178,15 @@ private fun SessionPill(
     onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    // COUI 顶栏标题是「左对齐标题 + 次行说明」，不用居中胶囊底：
-    // 胶囊又宽又高、半透明还会让正文滚过时透出字
     Column(
         modifier = Modifier
-            .fillMaxWidth()
+            // 上限 260dp：标题再长也当"胶囊"，不能把整条顶栏撑成一块白板。
+            .widthIn(max = 260.dp)
+            .clip(CouiCapsuleShape)
+            .background(cs.surface.copy(alpha = 0.86f))
             .clickable { onClick() }
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.Start,
+            .padding(horizontal = 18.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BasicText(
             text = title.ifBlank { "新对话" },
@@ -236,7 +210,7 @@ private fun SessionPill(
                 contentDescription = null,
                 tint = cs.onSurfaceVariant.copy(alpha = 0.85f),
                 modifier = Modifier
-                    .size(16.dp)
+                    .size(12.dp)
                     .graphicsLayer { rotationZ = 90f },
             )
         }
