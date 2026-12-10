@@ -16,6 +16,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.chip.ChipTabRow
+import com.itos.coui.chip.CouiChipTabItem
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -68,6 +74,8 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
     var installed by remember { mutableStateOf<Map<String, PluginEntry>>(emptyMap()) }
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }          // 0 = 市场，1 = 已安装
+    var selectedCategory by remember { mutableStateOf("全部") }
+    val backdrop = rememberCouiBackdrop()
     var loading by remember { mutableStateOf(true) }
     var installing by remember { mutableStateOf<String?>(null) }
     var stage by remember { mutableStateOf("") }
@@ -116,12 +124,31 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                 it.description.contains(q, true) || it.keywords.any { k -> k.contains(q, true) }
         }
     }
-    // 分组顺序：Google Workspace 优先，其余按组名字母序
-    val groups = remember(filtered) {
-        filtered.groupBy { it.group }.toList()
-            .sortedWith(compareBy({ if (it.first == "Google Workspace") 0 else 1 }, { it.first }))
+    // 分类：横向 chip 筛选（全部 + 各分组）
+    val categories = remember(filtered) {
+        listOf("全部") + filtered.map { it.group }.distinct().sorted()
     }
-    val featured = remember(catalog) { catalog.firstOrNull { it.name == "notion" } ?: catalog.firstOrNull() }
+    val byCategory = remember(filtered, selectedCategory) {
+        if (selectedCategory == "全部") filtered else filtered.filter { it.group == selectedCategory }
+    }
+    // 选中分类后仍然做两列排布
+    val groups = remember(byCategory, selectedCategory) {
+        if (selectedCategory == "全部") {
+            byCategory.groupBy { it.group }.toList()
+                .sortedWith(compareBy({ if (it.first == "Google Workspace") 0 else 1 }, { it.first }))
+        } else {
+            listOf(selectedCategory to byCategory)
+        }
+    }
+    // 精选：按「当天日期」做种子的随机，同一天稳定、隔天换一个，避免每次进页面都跳
+    val featured = remember(catalog) {
+        if (catalog.isEmpty()) null
+        else {
+            val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+                .format(java.util.Date()).toIntOrNull() ?: 0
+            catalog[java.util.Random(day.toLong()).nextInt(catalog.size)]
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
@@ -164,6 +191,56 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                     placeholder = "搜索插件…",
                     clearable = query.isNotEmpty(),
                 )
+            }
+        }
+
+        // ── 分类横向滑块（COUI ChipTabRow）──
+        if (tab == 0 && categories.size > 1) {
+            item {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .couiBackdrop(backdrop),
+                ) {
+                    if (android.os.Build.VERSION.SDK_INT >= 34) {
+                        ChipTabRow(
+                            modifier = Modifier.fillMaxWidth().align(Alignment.Center),
+                            items = categories.map { CouiChipTabItem(it, it) },
+                            selectedKey = selectedCategory,
+                            onSelectedKeyChange = { selectedCategory = it as String },
+                            backdrop = backdrop,
+                            itemSpacing = 8.dp,
+                        )
+                    } else {
+                        // API 34 以下退回可横滚的自绘胶囊
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            categories.forEach { cat ->
+                                val on = cat == selectedCategory
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (on) cs.accent else cs.onSurface.copy(alpha = 0.07f))
+                                        .clickable { selectedCategory = cat }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                ) {
+                                    Text(
+                                        text = cat,
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = if (on) Color.White else cs.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
