@@ -85,7 +85,6 @@ class RunService : Service() {
         } else {
             startForeground(RUN_NOTIFICATION_ID, notification)
         }
-        showOverlay()
         main.postDelayed(islandKeepAlive, 8_000L)
     }
 
@@ -132,149 +131,8 @@ class RunService : Service() {
         wakeLockExpiresAt = 0L
     }
 
-    private fun showOverlay() {
-        if (!Settings.canDrawOverlays(this) || overlay != null) return
-        runCatching {
-            val manager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            fun dp(v: Int): Int = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics,
-            ).toInt()
-
-            val pill = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(8), dp(10), dp(8))
-                visibility = if (overlayHidden) View.INVISIBLE else View.VISIBLE
-                background = GradientDrawable().apply {
-                    setColor(ThemeTokens.ViewColors.PILL_BG)
-                    cornerRadius = dp(24).toFloat()
-                    setStroke(dp(1), 0x33FFFFFF.toInt())
-                }
-            }
-            val statusDot = View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(ThemeTokens.ViewColors.BRASS)
-                }
-            }
-            val dotLp = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
-                marginEnd = dp(8)
-            }
-            val tv = TextView(this).apply {
-                text = currentStatus
-                textSize = 12f
-                maxLines = 1
-                setTextColor(ThemeTokens.ViewColors.TEXT_LIGHT)
-                setPadding(0, 0, dp(10), 0)
-            }
-            val stopBtn = TextView(this).apply {
-                text = "停止"
-                textSize = 12f
-                setTextColor(ThemeTokens.ViewColors.TEXT_LIGHT)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                background = GradientDrawable().apply {
-                    setColor(ThemeTokens.ViewColors.BTN_DARK_BG)
-                    cornerRadius = dp(12).toFloat()
-                    setStroke(dp(1), 0x44FFFFFF.toInt())
-                }
-                setOnClickListener {
-                    AgentHaptics.warn(this@RunService)
-                    (application as? AgyApp)?.session?.stop()
-                }
-            }
-            val allowBtn = TextView(this).apply {
-                text = "允许"
-                textSize = 12f
-                setTextColor(ThemeTokens.ViewColors.TEXT_INK)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                background = GradientDrawable().apply {
-                    setColor(ThemeTokens.ViewColors.ALLOW_GREEN)
-                    cornerRadius = dp(12).toFloat()
-                }
-                visibility = View.GONE
-            }
-            val denyBtn = TextView(this).apply {
-                text = "拒绝"
-                textSize = 12f
-                setTextColor(ThemeTokens.ViewColors.TEXT_LIGHT)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                background = GradientDrawable().apply {
-                    setColor(ThemeTokens.ViewColors.DENY_RED)
-                    cornerRadius = dp(12).toFloat()
-                }
-                visibility = View.GONE
-            }
-            val denyLp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginStart = dp(6) }
-            pill.addView(statusDot, dotLp)
-            pill.addView(tv)
-            pill.addView(stopBtn)
-            pill.addView(allowBtn)
-            pill.addView(denyBtn, denyLp)
-
-            val lp = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                android.graphics.PixelFormat.TRANSLUCENT,
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = dp(16)
-                y = dp(120)
-            }
-
-            var downX = 0f
-            var downY = 0f
-            var startX = 0
-            var startY = 0
-            var moved = false
-            tv.setOnTouchListener { _, ev ->
-                when (ev.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = ev.rawX; downY = ev.rawY
-                        startX = lp.x; startY = lp.y
-                        moved = false
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (ev.rawX - downX).toInt()
-                        val dy = (ev.rawY - downY).toInt()
-                        if (abs(dx) > 8 || abs(dy) > 8) moved = true
-                        if (moved) {
-                            lp.x = startX + dx
-                            lp.y = startY + dy
-                            runCatching { manager.updateViewLayout(pill, lp) }
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (!moved) {
-                            startActivity(
-                                Intent(this@RunService, MainActivity::class.java)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            }
-
-            manager.addView(pill, lp)
-            overlay = pill
-            statusDotView = statusDot
-            statusView = tv
-            stopBtnView = stopBtn
-            allowBtnView = allowBtn
-            denyBtnView = denyBtn
-            wm = manager
-            applyPendingPerm(currentPendingPerm)
-        }
-    }
+    /** 悬浮胶囊（「agy · 思考中 + 停止」）按用户要求移除：运行状态看通知栏，
+     *  需要停止时回应用内点停止键；权限审批仍在应用内 PermissionBottomSheet。 */
 
     private fun applyPendingPerm(perm: PermRequest?) {
         (statusDotView?.background as? GradientDrawable)?.setColor(
