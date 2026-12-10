@@ -936,7 +936,9 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             overscrollEffect = overscroll,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
-                                top = maxOf(padding.calculateTopPadding(), measuredTopDp) + 12.dp,
+                                // 顶栏胶囊是实心白卡，正文贴太近会像被"切一刀"，
+                                // 这里多留 8dp 呼吸位（内容仍可从栏下滚过，模糊照常生效）
+                                top = maxOf(padding.calculateTopPadding(), measuredTopDp) + 20.dp,
                                 bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 16.dp,
                             ),
                         ) {
