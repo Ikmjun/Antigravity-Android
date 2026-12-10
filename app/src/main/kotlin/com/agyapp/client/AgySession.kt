@@ -116,6 +116,9 @@ internal class RunCtx(
 ) {
     val acc = StringBuilder()
     val thoughtAcc = StringBuilder()
+    /** 上次刷新到 UI 时两个缓冲区的长度：没变就不再 toString()，避免大文本重复拷贝。 */
+    @Volatile var lastFlushLen: Int = 0
+    @Volatile var lastFlushThoughtLen: Int = 0
     val toolIds = HashMap<String, Int>()
     @Volatile var snapshotRef: String = ""
     @Volatile var snapshotHost: String = ""

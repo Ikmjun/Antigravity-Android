@@ -62,7 +62,22 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 
 
-internal val thumbCache = object : LruCache<String, Bitmap>(24) {}
+private fun bitmapKb(bmp: Bitmap): Int = (bmp.byteCount / 1024).coerceAtLeast(1)
+
+/**
+ * 缩略图内存缓存：按「字节」而不是「张数」计量。
+ * 按 24 张算，一路滚过去可能悄悄吃掉几十 MB；按堆内存比例计量才能跟着机型和系统压力自适应。
+ */
+internal val thumbCache = object : LruCache<String, Bitmap>(
+    (Runtime.getRuntime().maxMemory() / 1024 / 8).toInt().coerceIn(8 * 1024, 32 * 1024),
+) {
+    override fun sizeOf(key: String, value: Bitmap): Int = bitmapKb(value)
+}
+
+/** 预览大图缓存：单张 2048px RGB_565 约 8MB，只留最近几张，收益是关掉后立刻重开不用重新解码。 */
+internal val previewCache = object : LruCache<String, Bitmap>(24 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap): Int = bitmapKb(value)
+}
 
 @Composable
 internal fun Thumb(path: String, onClick: () -> Unit) {
@@ -103,8 +118,13 @@ internal fun decodeSampledBitmap(path: String, maxDim: Int): android.graphics.Bi
 
 @Composable
 internal fun ImagePreviewOverlay(path: String, onClose: () -> Unit) {
-    val bmp by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = path) {
-        value = withContext(Dispatchers.IO) { decodeSampledBitmap(path, 2048) }
+    val cachedPreview = remember(path) { previewCache.get(path) }
+    val bmp by produceState<android.graphics.Bitmap?>(initialValue = cachedPreview, key1 = path) {
+        if (value == null) {
+            val decoded = withContext(Dispatchers.IO) { decodeSampledBitmap(path, 2048) }
+            if (decoded != null) previewCache.put(path, decoded)
+            value = decoded
+        }
     }
     var scale by remember(path) { mutableStateOf(1f) }
     var offset by remember(path) { mutableStateOf(Offset.Zero) }

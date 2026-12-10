@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,9 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private data class SearchHit(
     val turnIndex: Int,
@@ -57,20 +61,21 @@ internal fun ChatSearchSheet(
 ) {
     val cs = CouiTheme.colorScheme
     var query by remember { mutableStateOf("") }
-    val hits = remember(session, query) {
+    var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    // 放到后台算：大会话正文有几 MB，边输入边在主线程扫会直接卡住输入法
+    LaunchedEffect(session?.id, query) {
         val q = query.trim()
-        val turns = session?.turns.orEmpty()
-        if (q.isEmpty()) emptyList() else buildList {
-            turns.forEachIndexed { idx, turn ->
-                val src = when {
-                    turn.text.contains(q, ignoreCase = true) -> turn.text
-                    turn.thoughtText.contains(q, ignoreCase = true) -> turn.thoughtText
-                    else -> null
-                } ?: return@forEachIndexed
-                if (size >= 100) return@forEachIndexed
-                add(buildSearchHit(idx, turn, src, q))
-            }
+        if (q.isEmpty()) {
+            hits = emptyList()
+            searching = false
+            return@LaunchedEffect
         }
+        searching = true
+        delay(150)
+        val found = withContext(Dispatchers.Default) { searchTurns(session?.turns.orEmpty(), q) }
+        hits = found
+        searching = false
     }
 
     BottomSheet(
@@ -98,6 +103,12 @@ internal fun ChatSearchSheet(
             when {
                 query.isBlank() -> Text(
                     text = "只搜当前对话；输入关键词，会在每条消息正文和思考内容里找。",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                searching && hits.isEmpty() -> Text(
+                    text = "搜索中…",
                     kind = CouiTextKind.GroupFooter,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp),
@@ -135,6 +146,18 @@ internal fun ChatSearchSheet(
                 }
             }
         }
+    }
+}
+
+private fun searchTurns(turns: List<Turn>, q: String): List<SearchHit> = buildList {
+    turns.forEachIndexed { idx, turn ->
+        val src = when {
+            turn.text.contains(q, ignoreCase = true) -> turn.text
+            turn.thoughtText.contains(q, ignoreCase = true) -> turn.thoughtText
+            else -> null
+        } ?: return@forEachIndexed
+        if (size >= 100) return@forEachIndexed
+        add(buildSearchHit(idx, turn, src, q))
     }
 }
 

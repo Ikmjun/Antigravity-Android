@@ -189,8 +189,16 @@ internal fun AgySession.scheduleStreamFlush(sessionId: String, ctx: RunCtx) {
             // 只做 UI 状态刷新（每 chunk 一次），不写盘；写盘由 AgySession.save() 的 800ms 防抖统一负责。
             // 截断在这里生效，保证进入 State 的流式文本有上限。
             val (textSnap, thoughtSnap) = synchronized(ctx) {
-                clampStreamText(ctx.acc.toString()) to clampStreamText(ctx.thoughtAcc.toString())
+                // 长度没变就不用再 toString()：1MB 的正文每 50ms 复制一次是白费
+                if (ctx.acc.length == ctx.lastFlushLen && ctx.thoughtAcc.length == ctx.lastFlushThoughtLen) {
+                    null to null
+                } else {
+                    ctx.lastFlushLen = ctx.acc.length
+                    ctx.lastFlushThoughtLen = ctx.thoughtAcc.length
+                    clampStreamText(ctx.acc.toString()) to clampStreamText(ctx.thoughtAcc.toString())
+                }
             }
+            if (textSnap == null || thoughtSnap == null) return@postDelayed
             getTurn(sessionId, ctx.index)?.let { old ->
                 if (old.text != textSnap || old.thoughtText != thoughtSnap) {
                     setTurn(sessionId, ctx.index, old.copy(text = textSnap, thoughtText = thoughtSnap))
