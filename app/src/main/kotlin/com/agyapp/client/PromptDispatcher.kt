@@ -103,7 +103,7 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
     val userTurn = Turn(
         Role.User,
         bubbleText,
-        "你 · ${clock.format(Date())}",
+        clock.format(Date()),
         imagePath = paths.firstOrNull(),
         imagePaths = paths,
         files = copiedFiles,

@@ -103,10 +103,6 @@ internal fun TurnRow(
     val errColor = CouiDestructive
     val density = LocalDensity.current
     var showActions by remember(turnIndex, turn.text) { mutableStateOf(false) }
-    val metaColor = when {
-        turn.failed || turn.running -> cs.accent
-        else -> cs.onSurfaceVariant
-    }
     if (turn.role == Role.User) {
         // 气泡跟 COUI 卡片一致：连续圆角 + 单色填充，不加渐变和描边（渐变+发丝描边看着像"塑料膜"）
         val userBubbleShape = CouiShape(18.dp, 3f)
@@ -220,7 +216,12 @@ internal fun TurnRow(
                 }
             }
             Spacer(Modifier.height(5.dp))
-            Text(text = turn.meta, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+            // 只显示时间：历史消息里存的旧格式 "你 · 17:54" 也在渲染时去掉前缀
+            Text(
+                text = turn.meta.removePrefix("你 · ").removePrefix("agy · "),
+                kind = CouiTextKind.GroupFooter,
+                color = cs.onSurfaceVariant,
+            )
             AnimatedVisibility(
                 visible = showActions,
                 enter = fadeIn(tween(120)) + slideInVertically(tween(120)) { with(density) { 8.dp.roundToPx() } },
@@ -242,15 +243,6 @@ internal fun TurnRow(
         return
     }
 
-    val agentMeta = if (turn.role == Role.Agent) {
-        buildString {
-            append("agy")
-            if (turn.thought > 0) append(" · 思考 ${turn.thought}")
-        }
-    } else {
-        turn.meta
-    }
-
     // 空回合（没有思考/工具/正文/图片）整条不渲染。
     // 只隐藏名字的话，仍会留下 48dp 的空行，两段消息之间看着就是"一大片空白"。
     val hasBody = turn.thoughtText.isNotBlank() || turn.tools.isNotEmpty() || turn.text.isNotBlank() ||
@@ -269,14 +261,7 @@ internal fun TurnRow(
                 onLongClick = { showActions = !showActions },
             ),
     ) {
-        if (hasBody || turn.running) {
-            Text(
-                text = agentMeta,
-                kind = CouiTextKind.GroupFooter,
-                color = metaColor,
-                modifier = Modifier.padding(bottom = 6.dp),
-            )
-        }
+        // 对话里不再显示 "agy" 署名：思考卡/正文自带语境，顶上挂个名字反而多一层噪音
 
         if (turn.thoughtText.isNotBlank()) {
             val thoughtScroll = rememberScrollState()
