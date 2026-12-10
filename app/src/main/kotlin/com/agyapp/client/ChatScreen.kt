@@ -121,6 +121,9 @@ import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.Item
+import com.itos.coui.layout.Divider
+import com.itos.coui.dialog.CouiDialogPlacement
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.topappbar.TopAppBarSurface
@@ -560,14 +563,6 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 }
                             }
                         }
-                        // 附件来源选择：API 34 用 COUI 底部单选弹窗，低版本仍走输入栏上的 Menu
-                        val attachChoices = remember {
-                            listOf(
-                                CouiSingleChoiceItem("image", "相册"),
-                                CouiSingleChoiceItem("file", "文件"),
-                                CouiSingleChoiceItem("camera", "拍照"),
-                            )
-                        }
                         // 输入栏操作行（附件 / 上下文 / 发送）：API 34 组件与低版本自绘共用
                         val chatActionRow: @Composable () -> Unit = {
                             Row(
@@ -828,12 +823,18 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 onSubmit = { submit(s, input, attachments.toList()) { attachments.clear() } },
                             )
                             if (showAttachMenu) {
-                                SingleChoiceDialog(
-                                    visible = true,
+                                // 底部面板 + COUI 标准列表行：这里是「点一次就执行」，
+                                // 不是「记住选中项」，所以不用带单选圆点的 SingleChoiceDialog
+                                Dialog(
+                                    onDismissRequest = { showAttachMenu = false },
                                     title = "添加附件",
-                                    items = attachChoices,
-                                    selectedValue = "",
-                                    onItemSelected = { picked ->
+                                    confirmAction = CouiDialogAction(
+                                        "取消",
+                                        onClick = { showAttachMenu = false },
+                                    ),
+                                    placement = CouiDialogPlacement.Bottom,
+                                ) {
+                                    val onPick: (String) -> Unit = { picked ->
                                         showAttachMenu = false
                                         when (picked) {
                                             "image" -> pickImage.launch(
@@ -852,9 +853,22 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                                 }
                                             }
                                         }
-                                    },
-                                    onDismissRequest = { showAttachMenu = false },
-                                )
+                                    }
+                                    Item(
+                                        title = { Text(text = "相册", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                        onClick = { onPick("image") },
+                                    )
+                                    Divider()
+                                    Item(
+                                        title = { Text(text = "文件", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                        onClick = { onPick("file") },
+                                    )
+                                    Divider()
+                                    Item(
+                                        title = { Text(text = "拍照", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                        onClick = { onPick("camera") },
+                                    )
+                                }
                             }
                         } else {
                         val composerShape = CouiShape(24.dp, 3f)
