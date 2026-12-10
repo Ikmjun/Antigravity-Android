@@ -442,53 +442,6 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             Modifier.fillMaxWidth(),
                         ) {
                         AnimatedVisibility(
-                            visible = s.isPaused,
-                            enter = fadeIn(tween(160)) + slideInVertically(tween(160)) { it / 2 },
-                            exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) { it / 2 },
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = CouiPageDefaults.horizontalMargin)
-                                    .clip(CouiPageDefaults.shape)
-                                    .background(cs.card)
-                                    .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-                            ) {
-                                // 状态用 24dp 矢量图标，不再手搓 7dp 圆点
-                                Icon(
-                                    imageVector = CouiIcons.Outlined.Info,
-                                    contentDescription = null,
-                                    tint = cs.accent,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                                Text(
-                                    text = "会话已暂停 · 可继续或输入新指令",
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .pressBounce { s.resumePaused() }
-                                        .clip(CouiShape(14.dp, 3f))
-                                        .background(cs.accent)
-                                        .padding(horizontal = 12.dp, vertical = 5.dp),
-                                ) {
-                                    Text(
-                                        text = "继续",
-                                        kind = CouiTextKind.GroupFooter,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                        AnimatedVisibility(
                             visible = attachments.isNotEmpty(),
                             enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 2 },
                             exit = fadeOut(tween(120)),
@@ -783,7 +736,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 state = input,
                                 placeholder = when {
                                     s.running -> "正在跑，可排队..."
-                                    s.isPaused -> "已暂停，输入新指令或点上方继续..."
+                                    s.isPaused -> "已暂停，输入新指令继续..."
                                     attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
                                     else -> "输入指令或问题..."
                                 },
@@ -902,7 +855,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                             androidx.compose.material3.Text(
                                                 text = when {
                                                     s.running -> "正在跑，可排队..."
-                                                    s.isPaused -> "已暂停，输入新指令或点上方继续..."
+                                                    s.isPaused -> "已暂停，输入新指令继续..."
                                                     attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
                                                     else -> "输入指令或问题..."
                                                 },
