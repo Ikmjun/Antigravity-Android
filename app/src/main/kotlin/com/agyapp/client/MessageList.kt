@@ -108,18 +108,8 @@ internal fun TurnRow(
         else -> cs.onSurfaceVariant
     }
     if (turn.role == Role.User) {
-        val userBubbleShape = RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 6.dp,
-            bottomStart = 20.dp,
-            bottomEnd = 20.dp,
-        )
-        val userBubbleBrush = Brush.linearGradient(
-            listOf(
-                cs.accent.copy(alpha = if (CouiTheme.isDark) 0.28f else 0.16f),
-                cs.accent.copy(alpha = if (CouiTheme.isDark) 0.17f else 0.09f),
-            ),
-        )
+        // 气泡跟 COUI 卡片一致：连续圆角 + 单色填充，不加渐变和描边（渐变+发丝描边看着像"塑料膜"）
+        val userBubbleShape = CouiShape(18.dp, 3f)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -128,10 +118,9 @@ internal fun TurnRow(
         ) {
             Column(
                 Modifier
-                    .widthIn(max = 310.dp)
+                    .widthIn(max = 300.dp)
                     .clip(userBubbleShape)
-                    .background(userBubbleBrush)
-                    .border(0.7.dp, cs.accent.copy(alpha = if (CouiTheme.isDark) 0.28f else 0.16f), userBubbleShape)
+                    .background(cs.accent.copy(alpha = if (CouiTheme.isDark) 0.22f else 0.12f))
                     .combinedClickable(
                         // 按压不叠加 ripple 蒙层：气泡是半透明渐变，蒙层会让整条消息明显变暗
                         interactionSource = null,
@@ -262,6 +251,12 @@ internal fun TurnRow(
         turn.meta
     }
 
+    // 空回合（没有思考/工具/正文/图片）整条不渲染。
+    // 只隐藏名字的话，仍会留下 48dp 的空行，两段消息之间看着就是"一大片空白"。
+    val hasBody = turn.thoughtText.isNotBlank() || turn.tools.isNotEmpty() || turn.text.isNotBlank() ||
+        turn.imagePaths.isNotEmpty() || turn.imagePath != null
+    if (turn.role == Role.Agent && !hasBody && !turn.running) return
+
     Column(
         Modifier
             .fillMaxWidth()
@@ -274,7 +269,14 @@ internal fun TurnRow(
                 onLongClick = { showActions = !showActions },
             ),
     ) {
-        Text(text = agentMeta, kind = CouiTextKind.GroupFooter, color = metaColor)
+        if (hasBody || turn.running) {
+            Text(
+                text = agentMeta,
+                kind = CouiTextKind.GroupFooter,
+                color = metaColor,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
 
         if (turn.thoughtText.isNotBlank()) {
             val thoughtScroll = rememberScrollState()
@@ -292,6 +294,8 @@ internal fun TurnRow(
             Column(
                 Modifier
                     .fillMaxWidth()
+                    // 外间距在 clip 之前：卡片之间留出 12dp 呼吸，不要两块白板焊在一起
+                    .padding(bottom = 4.dp)
                     .clip(CouiPageDefaults.shape)
                     .background(cs.card)
                     .clickable(interactionSource = null, indication = null) { thoughtExpanded = !thoughtExpanded }
@@ -312,27 +316,26 @@ internal fun TurnRow(
                         color = if (turn.running) cs.accent else cs.onSurface,
                         modifier = Modifier.weight(1f),
                     )
-                    Icon(
-                        imageVector = CouiIcons.Outlined.LayoutSpliced,
-                        contentDescription = "复制思考内容",
-                        tint = Color.Unspecified,
-                        // 24dp 图标 + 40dp 触摸区（规范图标尺寸，同时满足最小热区）
+                    Text(
+                        text = "复制",
+                        kind = CouiTextKind.GroupFooter,
+                        color = cs.onSurfaceVariant,
                         modifier = Modifier
-                            .padding(start = 4.dp)
-                            .size(32.dp)
+                            .padding(start = 8.dp)
                             .clickable {
                                 AgentHaptics.tap(hapticCtx)
                                 onCopyBlock(turn.thoughtText)
                             }
-                            .padding(4.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                     )
+                    // 单箭头语义：收起时朝下、展开后朝上（原来用 Popup 图标，看着像上下排序）
                     Icon(
-                        imageVector = CouiIcons.Outlined.Popup,
+                        imageVector = CouiIcons.Outlined.Next,
                         contentDescription = if (thoughtExpanded) "收起思考过程" else "展开思考过程",
                         tint = Color.Unspecified,
                         modifier = Modifier
-                            .size(24.dp)
-                            .graphicsLayer { rotationZ = if (thoughtExpanded) 180f else 0f },
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = if (thoughtExpanded) 270f else 90f },
                     )
                 }
                 if (thoughtExpanded) {
@@ -398,7 +401,7 @@ internal fun TurnRow(
                     imageVector = CouiIcons.Outlined.Info,
                     contentDescription = null,
                     tint = if (turn.tools.any { it.failed }) CouiDestructive else cs.accent,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -411,7 +414,9 @@ internal fun TurnRow(
                     imageVector = CouiIcons.Outlined.Next,
                     contentDescription = "展开执行轨迹",
                     tint = Color.Unspecified,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = 90f },
                 )
             }
         } else {
@@ -420,19 +425,32 @@ internal fun TurnRow(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 2.dp)
-                        .clickable(interactionSource = null, indication = null) { toolsGroupExpanded = false },
+                        .padding(top = 8.dp)
+                        .pressBounce { toolsGroupExpanded = false }
+                        .clip(CouiPageDefaults.shape)
+                        .background(cs.card)
+                        .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
                 ) {
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Info,
+                        contentDescription = null,
+                        tint = if (turn.tools.any { it.failed }) CouiDestructive else cs.accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = "已执行 ${turn.tools.size} 步 · 点击收起轨迹",
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.onSurfaceVariant,
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurface,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = "⌃",
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.onSurfaceVariant,
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Next,
+                        contentDescription = "收起执行轨迹",
+                        tint = Color.Unspecified,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = 270f },
                     )
                 }
             }

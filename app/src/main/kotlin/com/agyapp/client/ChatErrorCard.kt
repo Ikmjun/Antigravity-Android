@@ -52,10 +52,10 @@ internal fun ChatErrorCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 4.dp)
+            .padding(top = 8.dp, bottom = 6.dp)
             .clip(CouiPageDefaults.shape)
             .background(cs.card)
-            .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
+            .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // 卡片内联图标：语义色（错误红）覆盖图标自带的日/夜中性色
@@ -63,35 +63,37 @@ internal fun ChatErrorCard(
                 imageVector = CouiIcons.Outlined.Info,
                 contentDescription = null,
                 tint = CouiDestructive,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.width(8.dp))
             Text(
+                // 标题走 ItemTitle（16sp medium），和下方 13sp 说明拉开层级
                 text = info.title,
-                kind = CouiTextKind.ItemSummary,
+                kind = CouiTextKind.ItemTitle,
                 color = CouiDestructive,
                 modifier = Modifier.weight(1f),
             )
         }
-        Spacer(Modifier.height(4.dp))
-        Text(text = info.detail, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+        Spacer(Modifier.height(6.dp))
+        Text(text = info.detail, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
         ) {
-            if (info.canRetry && onRetry != null) {
-                Button(text = "重试", style = CouiButtonStyle.Primary, onClick = onRetry)
-            }
             if (info.canSwitchModel && onSwitchModel != null) {
-                // 次要操作用无底文字按钮，避免一排大胶囊压住卡片
+                // 次要操作用无底文字按钮，靠右成组，避免一排大胶囊压住卡片
                 Button(text = "换模型", style = CouiButtonStyle.Transparent, onClick = onSwitchModel)
             }
             Button(
-                text = if (showRaw) "收起详情" else "查看详情",
+                text = if (showRaw) "收起" else "详情",
                 style = CouiButtonStyle.Transparent,
                 onClick = { showRaw = !showRaw },
             )
+            if (info.canRetry && onRetry != null) {
+                Button(text = "重试", style = CouiButtonStyle.Primary, onClick = onRetry)
+            }
         }
         if (showRaw) {
             Spacer(Modifier.height(8.dp))
