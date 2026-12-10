@@ -55,7 +55,7 @@ internal fun ChatErrorCard(
             .padding(top = 8.dp, bottom = 4.dp)
             .clip(CouiPageDefaults.shape)
             .background(cs.card)
-            .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 10.dp),
+            .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // 卡片内联图标：语义色（错误红）覆盖图标自带的日/夜中性色
@@ -84,10 +84,12 @@ internal fun ChatErrorCard(
                 Button(text = "重试", style = CouiButtonStyle.Primary, onClick = onRetry)
             }
             if (info.canSwitchModel && onSwitchModel != null) {
-                Button(text = "换模型", onClick = onSwitchModel)
+                // 次要操作用无底文字按钮，避免一排大胶囊压住卡片
+                Button(text = "换模型", style = CouiButtonStyle.Transparent, onClick = onSwitchModel)
             }
             Button(
                 text = if (showRaw) "收起详情" else "查看详情",
+                style = CouiButtonStyle.Transparent,
                 onClick = { showRaw = !showRaw },
             )
         }

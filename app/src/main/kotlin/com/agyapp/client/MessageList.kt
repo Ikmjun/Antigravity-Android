@@ -295,7 +295,7 @@ internal fun TurnRow(
                     .clip(CouiPageDefaults.shape)
                     .background(cs.card)
                     .clickable(interactionSource = null, indication = null) { thoughtExpanded = !thoughtExpanded }
-                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 10.dp),
+                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -319,12 +319,12 @@ internal fun TurnRow(
                         // 24dp 图标 + 40dp 触摸区（规范图标尺寸，同时满足最小热区）
                         modifier = Modifier
                             .padding(start = 4.dp)
-                            .size(40.dp)
+                            .size(32.dp)
                             .clickable {
                                 AgentHaptics.tap(hapticCtx)
                                 onCopyBlock(turn.thoughtText)
                             }
-                            .padding(8.dp),
+                            .padding(4.dp),
                     )
                     Icon(
                         imageVector = CouiIcons.Outlined.Popup,
@@ -389,28 +389,29 @@ internal fun TurnRow(
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
                     .pressBounce { toolsGroupExpanded = true }
-                    .clip(CouiShape(12.dp, 3f))
-                    .background(cs.surface)
-                    .border(0.7.dp, cs.outlineVariant.copy(alpha = 0.35f), CouiShape(12.dp, 3f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .clip(CouiPageDefaults.shape)
+                    .background(cs.card)
+                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
             ) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (turn.tools.any { it.failed }) CouiDestructive else cs.accent),
+                // 状态用 24dp 矢量图标，与其它卡片一致（不再手搓 7dp 圆点）
+                Icon(
+                    imageVector = CouiIcons.Outlined.Info,
+                    contentDescription = null,
+                    tint = if (turn.tools.any { it.failed }) CouiDestructive else cs.accent,
+                    modifier = Modifier.size(24.dp),
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
                 Text(
                     text = "已执行 ${turn.tools.size} 步 · 点击展开轨迹",
-                    kind = CouiTextKind.GroupFooter,
-                    color = cs.onSurface.copy(alpha = 0.85f),
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "›",
-                    kind = CouiTextKind.GroupFooter,
-                    color = cs.onSurfaceVariant,
+                Icon(
+                    imageVector = CouiIcons.Outlined.Next,
+                    contentDescription = "展开执行轨迹",
+                    tint = Color.Unspecified,
+                    modifier = Modifier.size(24.dp),
                 )
             }
         } else {
@@ -507,7 +508,7 @@ internal fun TurnRow(
                     .fillMaxWidth()
                     .clip(CouiPageDefaults.shape)
                     .background(cs.card)
-                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 10.dp),
+                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(

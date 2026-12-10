@@ -225,12 +225,38 @@ internal fun splitModelFamilyAndTier(id: String): Pair<String, String> {
     val parts = id.split("-").filter { it.isNotBlank() }
     val last = parts.lastOrNull()?.lowercase()
     return if (parts.size >= 2 && last in tierMap) {
-        val family = parts.dropLast(1).joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-        family to (tierMap[last] ?: "")
+        joinModelFamilyParts(parts.dropLast(1)) to (tierMap[last] ?: "")
     } else {
-        val family = parts.joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-        family to ""
+        joinModelFamilyParts(parts) to ""
     }
+}
+
+/**
+ * 把模型 id 的家族段拼成可读名称：连续的数字段合并成版本号（`opus-5-5` → `Opus 5.5`），
+ * 避免顶栏出现 `Claude Opus 5 5` 这种看起来像重复的写法。
+ */
+private fun joinModelFamilyParts(parts: List<String>): String {
+    val out = StringBuilder()
+    var version: String? = null
+    fun flushVersion() {
+        version?.let {
+            if (out.isNotEmpty()) out.append(' ')
+            out.append(it)
+            version = null
+        }
+    }
+    parts.forEach { raw ->
+        val cap = raw.replaceFirstChar { c -> c.uppercase() }
+        if (raw.isNotEmpty() && raw.all { it.isDigit() }) {
+            version = version?.let { "$it.$cap" } ?: cap
+        } else {
+            flushVersion()
+            if (out.isNotEmpty()) out.append(' ')
+            out.append(cap)
+        }
+    }
+    flushVersion()
+    return out.toString()
 }
 
 internal fun modelSortKey(id: String): Int {
