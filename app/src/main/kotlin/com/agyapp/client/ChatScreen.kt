@@ -121,6 +121,7 @@ import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.topappbar.TopAppBarSurface
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
@@ -447,17 +448,17 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                                    .clip(CouiShape(14.dp, 3f))
-                                    .background(cs.surface)
-                                    .border(0.6.dp, cs.outlineVariant.copy(alpha = 0.45f), CouiShape(14.dp, 3f))
-                                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                                    .padding(horizontal = CouiPageDefaults.horizontalMargin)
+                                    .clip(CouiPageDefaults.shape)
+                                    .background(cs.card)
+                                    .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                             ) {
-                                Box(
-                                    Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(cs.accent),
+                                // 状态用 24dp 矢量图标，不再手搓 7dp 圆点
+                                Icon(
+                                    imageVector = CouiIcons.Outlined.Info,
+                                    contentDescription = null,
+                                    tint = cs.accent,
+                                    modifier = Modifier.size(24.dp),
                                 )
                                 Text(
                                     text = "会话已暂停 · 可继续或输入新指令",

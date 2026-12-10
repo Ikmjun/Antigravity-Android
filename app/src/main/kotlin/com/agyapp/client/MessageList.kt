@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -276,7 +277,6 @@ internal fun TurnRow(
         Text(text = agentMeta, kind = CouiTextKind.GroupFooter, color = metaColor)
 
         if (turn.thoughtText.isNotBlank()) {
-            val thoughtShape = CouiShape(12.dp, 3f)
             val thoughtScroll = rememberScrollState()
             // 贴底跟随：距底部 120px（约 40dp）以内视为"看最新内容"。用户上滑后自动为 false，
             // 由 derivedStateOf 自然失效，不需要额外的锁。
@@ -289,64 +289,18 @@ internal fun TurnRow(
                     thoughtScroll.animateScrollTo(thoughtScroll.maxValue)
                 }
             }
-            val shimmerPhase = if (turn.running) {
-                rememberInfiniteTransition(label = "thoughtBorder").animateFloat(
-                    initialValue = 0.22f,
-                    targetValue = 0.85f,
-                    animationSpec = infiniteRepeatable(tween(950, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-                    label = "thoughtBorderAlpha",
-                ).value
-            } else 0f
-            // 渐变描边必须自绘。Modifier.border(brush = ...) 内部会把渐变预渲染成
-            // (宽+2R) x (高+2R) x 4B 的位图；长思考展开后高度上万 dp，位图超过
-            // Canvas 100MB 上限会直接抛 RuntimeException 闪退（曾实测 358MB 崩）。
-            val borderModifier = if (turn.running) {
-                Modifier.drawWithCache {
-                    val outline = thoughtShape.createOutline(size, layoutDirection, this)
-                    val borderPath = Path().apply { addOutline(outline) }
-                    val shimmerBrush = Brush.linearGradient(
-                        listOf(
-                            cs.accent.copy(alpha = shimmerPhase),
-                            cs.accent.copy(alpha = shimmerPhase * 0.28f),
-                            cs.accent.copy(alpha = shimmerPhase * 0.85f),
-                        ),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    )
-                    // 描边居中画，外层 .clip(thoughtShape) 会裁掉外侧一半，故宽度取 2 倍
-                    val strokeWidth = 1.dp.toPx() * 2f
-                    onDrawWithContent {
-                        drawContent()
-                        drawPath(borderPath, brush = shimmerBrush, style = Stroke(width = strokeWidth))
-                    }
-                }
-            } else {
-                Modifier.border(0.7.dp, cs.outlineVariant.copy(alpha = 0.45f), thoughtShape)
-            }
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .clip(thoughtShape)
-                    .background(ThemeTokens.cardBg(CouiTheme.isDark, cs.card))
-                    .then(borderModifier)
+                    .clip(CouiPageDefaults.shape)
+                    .background(cs.card)
                     .clickable(interactionSource = null, indication = null) { thoughtExpanded = !thoughtExpanded }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 10.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (turn.running) {
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .graphicsLayer { alpha = shimmerPhase }
-                                .clip(CircleShape)
-                                .background(cs.accent),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                    }
                     Text(
                         text = when {
                             turn.running && thoughtExpanded -> "正在深度思考 · 点击收起"
@@ -362,18 +316,23 @@ internal fun TurnRow(
                         imageVector = CouiIcons.Outlined.LayoutSpliced,
                         contentDescription = "复制思考内容",
                         tint = cs.onSurfaceVariant,
+                        // 24dp 图标 + 40dp 触摸区（规范图标尺寸，同时满足最小热区）
                         modifier = Modifier
-                            .padding(start = 8.dp)
-                            .size(16.dp)
+                            .padding(start = 4.dp)
+                            .size(40.dp)
                             .clickable {
                                 AgentHaptics.tap(hapticCtx)
                                 onCopyBlock(turn.thoughtText)
-                            },
+                            }
+                            .padding(8.dp),
                     )
-                    Text(
-                        text = if (thoughtExpanded) "⌃" else "⌄",
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.onSurfaceVariant,
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Popup,
+                        contentDescription = if (thoughtExpanded) "收起思考过程" else "展开思考过程",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer { rotationZ = if (thoughtExpanded) 180f else 0f },
                     )
                 }
                 if (thoughtExpanded) {
@@ -546,7 +505,7 @@ internal fun TurnRow(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(CouiShape(14.dp, 3f))
+                    .clip(CouiPageDefaults.shape)
                     .background(cs.card)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
@@ -607,7 +566,7 @@ internal fun TurnRow(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(CouiShape(14.dp, 3f))
+                    .clip(CouiPageDefaults.shape)
                     .background(cs.card)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {

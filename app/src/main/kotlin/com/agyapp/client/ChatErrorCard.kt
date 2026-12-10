@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -44,17 +45,16 @@ internal fun ChatErrorCard(
     onCopy: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    val shape = CouiShape(12.dp, 3f)
     var showRaw by remember(info.raw) { mutableStateOf(false) }
 
+    // 与 COUI 卡片规范一致：连续圆角 + card 底 + 无描边；
+    // 错误的语义只体现在图标色和标题色上
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp)
-            .clip(shape)
+            .clip(CouiPageDefaults.shape)
             .background(cs.card)
-            .border(0.7.dp, CouiDestructive.copy(alpha = 0.35f), shape)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // 卡片内联图标：语义色（错误红）覆盖图标自带的日/夜中性色
