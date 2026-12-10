@@ -1,9 +1,16 @@
 package com.agyapp.client
+
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
 import android.view.Surface
 import androidx.compose.animation.core.tween
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +36,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import android.graphics.Bitmap
 import android.util.LruCache
@@ -128,10 +137,37 @@ internal fun ImagePreviewOverlay(path: String, onClose: () -> Unit) {
     }
     var scale by remember(path) { mutableStateOf(1f) }
     var offset by remember(path) { mutableStateOf(Offset.Zero) }
+    // 大图预览是整屏浮层：返回键 / 关闭按钮都走同一条淡出路径，不再把应用退到桌面
+    var closing by remember(path) { mutableStateOf(false) }
+    // 进出场都按 COUI 缩放显隐规范：alpha response 0.2、scale response 0.35 / bounce 0.35、隐藏缩放 0.8
+    val scope = rememberCoroutineScope()
+    val scrimAlpha = remember(path) { Animatable(0f) }
+    val contentScale = remember(path) { Animatable(CouiMotion.HIDDEN_SCALE) }
+    LaunchedEffect(path) {
+        launch { scrimAlpha.animateTo(1f, CouiMotion.AlphaSpring) }
+        contentScale.animateTo(1f, CouiMotion.ScaleSpring)
+    }
+    val requestClose = {
+        if (!closing) {
+            closing = true
+            scope.launch {
+                // 缩放和透明并行收尾，全部结束后才真正移除浮层
+                launch { scrimAlpha.animateTo(0f, CouiMotion.AlphaSpring) }
+                contentScale.animateTo(CouiMotion.HIDDEN_SCALE, CouiMotion.ScaleSpring)
+                onClose()
+            }
+        }
+    }
+    BackHandler { requestClose() }
 
     Box(
         Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                alpha = scrimAlpha.value
+                scaleX = contentScale.value
+                scaleY = contentScale.value
+            }
             .background(ThemeTokens.ScrimHeavy)
             .pointerInput(path) {
                 detectTapGestures(
@@ -206,7 +242,7 @@ internal fun ImagePreviewOverlay(path: String, onClose: () -> Unit) {
                 kind = CouiTextKind.ItemSummary,
                 color = Color.White,
                 modifier = Modifier
-                    .pressBounce { onClose() }
+                    .pressBounce { requestClose() }
                     .clip(CouiShape(16.dp, 3f))
                     .background(ThemeTokens.ScrimMedium)
                     .border(0.8.dp, ThemeTokens.OverlayBorder, CouiShape(16.dp, 3f))

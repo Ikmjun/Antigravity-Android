@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.speech.RecognizerIntent
 import android.view.Surface
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -182,6 +183,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         var toastMsg by remember { mutableStateOf<String?>(null) }
         val promptTemplates = remember { PromptTemplateStore.load(ctx) }
 
+
         LaunchedEffect(s.currentId) {
             val sid = s.currentId ?: return@LaunchedEffect
             val saved = AppPrefs.loadDraft(ctx, sid)
@@ -223,6 +225,47 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
             actions.openFile(raw) { missing -> storagePermLauncher.launch(missing) }
         val safeUriHandler = remember(actions) {
             actions.uriHandler { missing -> storagePermLauncher.launch(missing) }
+        }
+
+        // 兜底：任何浮层开着时，返回键只关闭最上面那层，绝不退出应用。
+        // 各个浮层内部（BottomSheet / Dialog / 抽屉 / 大图）也有自己的处理，这里是漏网之鱼的保险。
+        val hasOverlay = overlays.previewImage != null ||
+            actions.showAllFilesHint ||
+            overlays.renameTarget != null ||
+            overlays.deleteTarget != null ||
+            overlays.editTarget != null ||
+            overlays.deleteTurnTarget != null ||
+            overlays.diffPreview != null ||
+            overlays.showPersonaSheet ||
+            overlays.showContextSheet ||
+            overlays.confirmCompact ||
+            overlays.showVdispCard ||
+            overlays.showQuotaSheet.value ||
+            modelPickerState.value ||
+            searchVisible.value ||
+            subPage != null ||
+            showAttachMenu ||
+            drawerOpen
+        BackHandler(enabled = hasOverlay) {
+            when {
+                overlays.previewImage != null -> overlays.previewImage = null
+                actions.showAllFilesHint -> actions.dismissAllFilesHint()
+                overlays.renameTarget != null -> overlays.renameTarget = null
+                overlays.deleteTarget != null -> overlays.deleteTarget = null
+                overlays.editTarget != null -> overlays.editTarget = null
+                overlays.deleteTurnTarget != null -> overlays.deleteTurnTarget = null
+                overlays.diffPreview != null -> overlays.diffPreview = null
+                overlays.showPersonaSheet -> overlays.showPersonaSheet = false
+                overlays.showContextSheet -> overlays.showContextSheet = false
+                overlays.confirmCompact -> overlays.confirmCompact = false
+                overlays.showVdispCard -> overlays.showVdispCard = false
+                overlays.showQuotaSheet.value -> overlays.showQuotaSheet.value = false
+                modelPickerState.value -> modelPickerState.value = false
+                searchVisible.value -> searchVisible.value = false
+                showAttachMenu -> showAttachMenu = false
+                subPage != null -> subPage = null
+                drawerOpen -> drawerOpen = false
+            }
         }
 
         val isAtBottom by remember {
@@ -298,10 +341,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         LaunchedEffect(drawerOpen) {
             drawerProgress.animateTo(
                 targetValue = if (drawerOpen) 1f else 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+                // COUI 面板位移规范（response 0.4）
+                animationSpec = CouiMotion.SheetSpring,
             )
         }
 
@@ -325,10 +366,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             scope.launch {
                                 drawerProgress.animateTo(
                                     targetValue = if (targetOpen) 1f else 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
+                                    animationSpec = CouiMotion.SheetSpring,
                                 )
                             }
                         },

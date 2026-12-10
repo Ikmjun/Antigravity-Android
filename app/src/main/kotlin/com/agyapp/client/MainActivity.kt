@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.os.Bundle
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -68,13 +69,22 @@ class MainActivity : ComponentActivity() {
             } else {
                 AnimatedContent(
                     targetState = showSettings,
+                    // 按 COUI 导航规范：前进 300ms FastOutSlowIn、返回 300ms easeOutCubic，整屏位移
                     transitionSpec = {
                         if (targetState) {
-                            (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200))) togetherWith
-                                (slideOutHorizontally(tween(220)) { -it / 5 } + fadeOut(tween(180)))
+                            val spec = tween<androidx.compose.ui.unit.IntOffset>(
+                                CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing,
+                            )
+                            val fade = tween<Float>(CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing)
+                            (slideInHorizontally(spec) { it } + fadeIn(fade)) togetherWith
+                                slideOutHorizontally(spec) { -it }
                         } else {
-                            (slideInHorizontally(tween(240)) { -it / 5 } + fadeIn(tween(200))) togetherWith
-                                (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(180)))
+                            val spec = tween<androidx.compose.ui.unit.IntOffset>(
+                                CouiMotion.BACK_MS, easing = CouiMotion.BackEasing,
+                            )
+                            val fade = tween<Float>(CouiMotion.BACK_MS, easing = CouiMotion.BackEasing)
+                            slideInHorizontally(spec) { -it } togetherWith
+                                (slideOutHorizontally(spec) { it } + fadeOut(fade))
                         }
                     },
                     label = "mainSettingsNav",

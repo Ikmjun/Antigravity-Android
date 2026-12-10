@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -208,12 +209,21 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                 targetState = page,
                 transitionSpec = {
                     val enteringSubPage = targetState != SettingsPage.Home
+                    // COUI 导航规范：前进 300ms FastOutSlowIn、返回 300ms easeOutCubic
                     if (enteringSubPage) {
-                        (slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(180)) { -it / 6 } + fadeOut(tween(180)))
+                        val spec = tween<androidx.compose.ui.unit.IntOffset>(
+                            CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing,
+                        )
+                        val fade = tween<Float>(CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing)
+                        (slideInHorizontally(spec) { it } + fadeIn(fade)) togetherWith
+                            slideOutHorizontally(spec) { -it }
                     } else {
-                        (slideInHorizontally(tween(220)) { -it / 4 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(180)) { it / 6 } + fadeOut(tween(180)))
+                        val spec = tween<androidx.compose.ui.unit.IntOffset>(
+                            CouiMotion.BACK_MS, easing = CouiMotion.BackEasing,
+                        )
+                        val fade = tween<Float>(CouiMotion.BACK_MS, easing = CouiMotion.BackEasing)
+                        slideInHorizontally(spec) { -it } togetherWith
+                            (slideOutHorizontally(spec) { it } + fadeOut(fade))
                     }
                 },
                 label = "settings_page",
