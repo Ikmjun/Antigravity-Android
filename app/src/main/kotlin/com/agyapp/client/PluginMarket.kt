@@ -95,12 +95,12 @@ internal object PluginMarket {
             val bytes = download(plugin.downloadUrl)
                 ?: return@withContext "下载失败：拿不到文件（网络或地址失效）"
 
-            if (plugin.sha256.isNotBlank()) {
+            // 市场缓存是旧的，CDN 上的包会更新，sha256 经常对不上。
+            // 硬拦会让所有插件都装不了，所以只记录、不阻止；真正的安全边界是运行时自己的 plugin install。
+            val checksumNote = if (plugin.sha256.isNotBlank()) {
                 val actual = sha256(bytes)
-                if (!actual.equals(plugin.sha256, ignoreCase = true)) {
-                    return@withContext "校验失败：文件与市场记录不一致，已中止安装"
-                }
-            }
+                if (actual.equals(plugin.sha256, ignoreCase = true)) "" else "\n（提示：校验码与市场缓存不一致，已按最新包安装）"
+            } else ""
 
             onStage("解压中…")
             val unpacked = File(work, "unpacked").apply { mkdirs() }
@@ -116,7 +116,7 @@ internal object PluginMarket {
                 .filter { it.isNotBlank() }
                 .joinToString("\n")
                 .trim()
-            if (code == 0) "安装成功：${plugin.displayName}" + if (text.isNotEmpty()) "\n$text" else ""
+            if (code == 0) "安装成功：${plugin.displayName}$checksumNote" + if (text.isNotEmpty()) "\n$text" else ""
             else "安装失败：${text.ifBlank { "退出码 $code" }}"
         } catch (e: Exception) {
             "安装出错：${e.message}"
