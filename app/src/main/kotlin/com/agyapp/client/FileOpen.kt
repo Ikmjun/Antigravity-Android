@@ -1,7 +1,14 @@
 package com.agyapp.client
 
+import android.Manifest
+import android.content.ContentUris
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
@@ -9,18 +16,27 @@ import java.io.File
 /**
  * 把消息里出现的文件路径交给系统打开（mp4 → 播放器，docx → WPS，pdf → 阅读器…）。
  *
- * 踩过的两个坑：
- * 1. 这些文件多在 /sdcard/Download，本应用没有存储权限，读不到别人的文件；
- * 2. `file://` URI 在 Android 7+ 会触发 FileUriExposedException。
+ * 打开顺序：
+ * 1. **MediaStore 查同一文件名**，命中就直接用它的 `content://` 交给目标应用 —— 不复制、不占空间，
+ *    大视频也是秒开。MediaStore 需要存储权限，这里借 root 一次性补上
+ *    （`pm grant` 媒体权限 + `appops set MANAGE_EXTERNAL_STORAGE allow` 拿"所有文件"）；
+ * 2. MediaStore 里没有（例如刚写入还没入库），退回按路径找文件；
+ * 3. 文件在但读不到（是别的应用写的），借 root 复制到 cache 再用 FileProvider 打开。
  *
- * 所以：先试直接读；读不到就用 root 复制一份到 cache（FileProvider 已声明 cache-path），
- * 再用 content:// + FLAG_GRANT_READ_URI_PERMISSION 拉起目标应用。
+ * 全程不产生 `file://` URI：Android 7+ 那样会抛 FileUriExposedException。
  */
 internal fun openLocalFile(ctx: Context, rawPath: String): Boolean {
     val path = rawPath.trim().removePrefix("file://").trim()
     if (path.isBlank()) return false
     val name = path.substringAfterLast('/').ifBlank { return false }
 
+    // 1) MediaStore（首次调用会把权限补齐）
+    ensureStorageAccess(ctx)
+    queryMediaStore(ctx, name)?.let { uri ->
+        if (launchView(ctx, uri, mimeOf(name))) return true
+    }
+
+    // 2) 按路径定位真实文件
     val candidates = buildList {
         add(path)
         if (!path.startsWith("/")) {
@@ -31,25 +47,71 @@ internal fun openLocalFile(ctx: Context, rawPath: String): Boolean {
         add("/storage/emulated/0/Download/$name")
     }.map { File(it) }.distinctBy { it.absolutePath }
 
-    // 精确路径不存在时，按文件名在常见根目录里找一次（agent 产出常在 /data/local/tmp/eta 下）
-    val src = candidates.firstOrNull { it.exists() }
-        ?: findByShell(name)
-        ?: return false
-    val target = if (canRead(src)) src else copyToCacheViaRoot(ctx, src) ?: return false
+    val src = candidates.firstOrNull { it.exists() } ?: findByShell(name) ?: return false
 
+    // 3) 读得到就直接交付，读不到就借 root 复制到 cache
+    val target = if (canRead(src)) src else copyToCacheViaRoot(ctx, src) ?: return false
     val uri = runCatching {
         FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", target)
     }.getOrNull() ?: return false
+    return launchView(ctx, uri, mimeOf(name))
+}
 
-    return runCatching {
-        ctx.startActivity(
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mimeOf(name))
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-        )
-        true
-    }.getOrDefault(false)
+private fun launchView(ctx: Context, uri: Uri, mime: String): Boolean = runCatching {
+    ctx.startActivity(
+        Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        },
+    )
+    true
+}.getOrDefault(false)
+
+/** MediaStore 里按显示名找一次；找不到返回 null。 */
+private fun queryMediaStore(ctx: Context, name: String): Uri? = runCatching {
+    val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+    val projection = arrayOf(MediaStore.MediaColumns._ID)
+    ctx.contentResolver.query(
+        collection,
+        projection,
+        "${MediaStore.MediaColumns.DISPLAY_NAME}=?",
+        arrayOf(name),
+        null,
+    )?.use { c ->
+        if (c.moveToFirst()) ContentUris.withAppendedId(collection, c.getLong(0)) else null
+    }
+}.getOrNull()
+
+/**
+ * 借 root 把存储权限一次补齐：
+ * 媒体权限用 `pm grant`；Android 11+ 的"所有文件访问"用 `appops set … MANAGE_EXTERNAL_STORAGE allow`，
+ * 避免每次都弹权限框或跳设置页。
+ */
+private fun ensureStorageAccess(ctx: Context) {
+    val wanted = buildList {
+        if (Build.VERSION.SDK_INT >= 33) {
+            add(Manifest.permission.READ_MEDIA_VIDEO)
+            add(Manifest.permission.READ_MEDIA_IMAGES)
+            add(Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+    val missing = wanted.filter {
+        ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+    }
+    val needAllFiles = Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()
+    if (missing.isEmpty() && !needAllFiles) return
+
+    val cmd = buildString {
+        missing.forEach { append("pm grant ").append(ctx.packageName).append(' ').append(it).append("; ") }
+        if (needAllFiles) {
+            append("appops set ").append(ctx.packageName).append(" MANAGE_EXTERNAL_STORAGE allow; ")
+        }
+    }
+    runCatching {
+        ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start().waitFor()
+    }
 }
 
 /** 用 root 按文件名找一次，命中就返回真实路径。 */
