@@ -159,6 +159,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
         val clipboard = LocalClipboardManager.current
         val input = rememberTextFieldState()
         val listState = rememberLazyListState()
+        // 全文搜索命中某条消息后，切会话并滚到那一条
+        var jumpTurn by remember { mutableStateOf<Int?>(null) }
         val scope = rememberCoroutineScope()
 
         var drawerOpen by remember { mutableStateOf(false) }
@@ -927,6 +929,14 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 }
                             }
                         }
+                        LaunchedEffect(jumpTurn, s.currentId) {
+                            val target = jumpTurn ?: return@LaunchedEffect
+                            // 等一帧让新会话的 item 完成测量，再滚到命中的那条
+                            delay(120)
+                            val last = s.turns.lastIndex
+                            if (last >= 0) listState.scrollToItem(target.coerceIn(0, last))
+                            jumpTurn = null
+                        }
                         AnimatedVisibility(
                             visible = !isAtBottom && s.turns.isNotEmpty(),
                             enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.85f),
@@ -991,6 +1001,11 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 panelWidthPx = drawerPanelWidthPx,
                 s = s,
                 onPick = { s.select(it.id); drawerOpen = false },
+                onPickTurn = { sess, idx ->
+                    if (sess.id != s.currentId) s.select(sess.id)
+                    jumpTurn = idx
+                    drawerOpen = false
+                },
                 onDelete = { deleteTarget = it },
                 onRename = { renameTarget = it },
                 onFork = { target ->

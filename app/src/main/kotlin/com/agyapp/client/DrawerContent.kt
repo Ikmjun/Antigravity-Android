@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,7 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -51,7 +55,10 @@ import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 /**
  * 左侧抽屉：搜索 + 会话历史（操作菜单：置顶/归档/改名/分支/删除）+ 新建 + 设置。
@@ -62,6 +69,7 @@ import java.util.Calendar
 fun DrawerContent(
     s: AgySession,
     onPick: (Session) -> Unit,
+    onPickTurn: (Session, Int) -> Unit,
     onDelete: (Session) -> Unit,
     onRename: (Session) -> Unit,
     onFork: (Session) -> Unit,
@@ -90,6 +98,24 @@ fun DrawerContent(
                 it.turns.any { t -> t.text.contains(query, true) }
         }
     val grouped = remember(shown) { groupSessionsByTime(shown) }
+    // 全文命中：逐条消息（含思考正文）里找关键词，最多留 60 条结果
+    val hits = remember(s.sessions, query, showArchived) {
+        val q = query.trim()
+        if (q.isEmpty()) emptyList() else buildList {
+            s.sessions.forEach { sess ->
+                if (!showArchived && sess.archived) return@forEach
+                sess.turns.forEachIndexed { idx, turn ->
+                    val src = when {
+                        turn.text.contains(q, ignoreCase = true) -> turn.text
+                        turn.thoughtText.contains(q, ignoreCase = true) -> turn.thoughtText
+                        else -> null
+                    } ?: return@forEachIndexed
+                    if (size >= 60) return@forEach
+                    add(buildSearchHit(sess, idx, turn, src, q))
+                }
+            }
+        }
+    }
 
     ProvideCouiMenuBackdrop(searchBackdrop) {
     Box(
@@ -149,6 +175,15 @@ fun DrawerContent(
                     overscrollEffect = overscroll,
                     contentPadding = PaddingValues(bottom = 8.dp),
                 ) {
+                    if (query.isNotBlank()) {
+                        if (hits.isNotEmpty()) {
+                            item(key = "hit_header") { SearchSectionHeader("匹配消息 · ${hits.size}") }
+                            items(hits, key = { "${it.session.id}_${it.turnIndex}" }) { hit ->
+                                SearchHitRow(hit) { onPickTurn(hit.session, hit.turnIndex) }
+                            }
+                        }
+                        item(key = "sess_header") { SearchSectionHeader("匹配会话 · ${shown.size}") }
+                    }
                     grouped.forEach { (groupTitle, groupItems) ->
                         item(key = "group_$groupTitle") {
                             Group(title = groupTitle) {
@@ -440,3 +475,95 @@ private fun groupSessionsByTime(sessions: List<Session>): List<Pair<String, List
 }
 
 private fun turnCount(session: Session): String = session.turns.size.toString() + " 条消息"
+
+
+private data class SearchHit(
+    val session: Session,
+    val turnIndex: Int,
+    val snippet: String,
+    val matchStart: Int,
+    val matchLen: Int,
+    val roleLabel: String,
+    val timeLabel: String,
+)
+
+/** 取关键词前后的片段，压掉换行，并记住命中位置用于高亮。 */
+private fun buildSearchHit(sess: Session, idx: Int, turn: Turn, src: String, q: String): SearchHit {
+    // 先把 markdown 语法抹掉，命中片段里才不会出现 [文字](file:///…) 这种原始链接
+    val clean = src
+        .replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "$1")
+        .replace("**", "")
+        .replace("`", "")
+        .replace('\r', ' ')
+    val at = clean.indexOf(q, ignoreCase = true).coerceAtLeast(0)
+    val start = (at - 30).coerceAtLeast(0)
+    val end = (at + q.length + 90).coerceAtMost(clean.length)
+    val body = clean.substring(start, end).replace('\n', ' ')
+    val lead = if (start > 0) "…" else ""
+    val tail = if (end < clean.length) "…" else ""
+    return SearchHit(
+        session = sess,
+        turnIndex = idx,
+        snippet = lead + body + tail,
+        matchStart = lead.length + (at - start),
+        matchLen = q.length,
+        roleLabel = if (turn.role == Role.User) "你" else "agy",
+        timeLabel = turn.meta.removePrefix("你 · ").removePrefix("agy · ")
+            .takeIf { it.matches(Regex("\\d{1,2}:\\d{2}")) }
+            ?: SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(sess.updatedAt)),
+    )
+}
+
+@Composable
+private fun SearchSectionHeader(text: String) {
+    Text(
+        text = text,
+        kind = CouiTextKind.GroupTitle,
+        color = CouiTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun SearchHitRow(hit: SearchHit, onClick: () -> Unit) {
+    val cs = CouiTheme.colorScheme
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "${hit.roleLabel} · ${hit.session.title.ifBlank { "（无标题）" }}",
+                kind = CouiTextKind.GroupFooter,
+                color = cs.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(text = hit.timeLabel, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(3.dp))
+        androidx.compose.material3.Text(
+            text = buildAnnotatedString {
+                append(hit.snippet)
+                val s = hit.matchStart.coerceIn(0, hit.snippet.length)
+                val e = (s + hit.matchLen).coerceAtMost(hit.snippet.length)
+                if (e > s) {
+                    addStyle(
+                        SpanStyle(color = cs.accent, background = cs.accent.copy(alpha = 0.16f)),
+                        s,
+                        e,
+                    )
+                }
+            },
+            color = cs.onSurface,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
