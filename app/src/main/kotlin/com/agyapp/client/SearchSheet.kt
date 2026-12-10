@@ -43,7 +43,7 @@ private data class SearchHit(
     val snippet: String,
     val matchStart: Int,
     val matchLen: Int,
-    val roleLabel: String,
+    val fromUser: Boolean,
     val timeLabel: String,
 )
 
@@ -179,7 +179,7 @@ private fun buildSearchHit(idx: Int, turn: Turn, src: String, q: String): Search
         snippet = lead + body + tail,
         matchStart = lead.length + (at - start),
         matchLen = q.length,
-        roleLabel = if (turn.role == Role.User) "你" else "agy",
+        fromUser = turn.role == Role.User,
         timeLabel = turn.meta.removePrefix("你 · ").removePrefix("agy · ").ifBlank { "—" },
     )
 }
@@ -194,16 +194,15 @@ private fun SearchHitRow(hit: SearchHit, onClick: () -> Unit) {
             .padding(vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // 不再写「你 / agy」署名：用时间戳的颜色区分方向，用户发的偏主色，回复偏中性
             Text(
-                text = hit.roleLabel,
+                text = hit.timeLabel,
                 kind = CouiTextKind.GroupFooter,
-                color = cs.accent,
+                color = if (hit.fromUser) cs.accent.copy(alpha = 0.85f) else cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(8.dp))
-            Text(text = hit.timeLabel, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
         }
         Spacer(Modifier.height(3.dp))
         androidx.compose.material3.Text(
