@@ -719,11 +719,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 },
                                 // 操作行：附件由库画在左，发送/停止由库画在右，
                                 // 中间留给装饰内容（上下文用量环）
-                                footerLeadingAction = CouiMessageInputAction(
-                                    icon = rememberVectorPainter(CouiIcons.Outlined.Add),
-                                    contentDescription = "添加附件",
-                                    onClick = { showAttachMenu = true },
-                                ),
+                                // 左侧「+」也自绘：和环、发送键共用同一套 48dp 几何，肉眼才落在一条线上
+                                footerLeadingAction = null,
                                 // 右侧发送/停止键改由 footer 内容自绘：库里的 primary action 带
                                 // 自己的材质底盘，直径压不到和上下文环一样的 24dp
                                 footerPrimaryAction = null,
@@ -734,6 +731,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                         Modifier.fillMaxWidth().height(48.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        AttachActionButton(onClick = { showAttachMenu = true })
                                         Spacer(Modifier.weight(1f))
                                         composerContextRing()
                                         Spacer(Modifier.width(4.dp))

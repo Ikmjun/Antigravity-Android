@@ -571,9 +571,9 @@ internal fun ContextUsageRing(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .semantics { contentDescription = "上下文已用 $pct%，点击查看详情" },
     ) {
-        Canvas(Modifier.size(24.dp)) {
-            // 描边按参考图的观感来：直径的 ~15%，环才和旁边 24dp 图标一个重量
-            val stroke = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+        Canvas(Modifier.size(26.dp)) {
+            // 26dp：和左边「+」的 26dp 图标同径；描边按直径 ~14%
+            val stroke = Stroke(width = 3.6.dp.toPx(), cap = StrokeCap.Round)
             drawArc(
                 color = cs.onSurface.copy(alpha = 0.12f),
                 startAngle = 0f,
@@ -642,14 +642,49 @@ internal fun SendActionButton(
                 )
             }
         } else {
-            // Filled.Send 自带实心圆：圆的直径是图标框的 22/24，
-            // 取 26dp 时圆径 ≈ 23.8dp，和左边 24dp 的上下文环正好一样大
+            // Filled.Send 自带实心圆：圆径是图标框的 22/24。
+            // 40dp 图标框 → 圆径 ≈ 36.7dp：明显大于左边 24dp 的环和 26dp 的「+」，
+            // 实心圆在肉眼上比空心轮廓"显小"，只能靠直径拉开才看得出主次
             Icon(
                 imageVector = CouiIcons.Filled.Send,
                 contentDescription = null,
                 tint = if (canSend) cs.accent else cs.onSurface.copy(alpha = 0.22f),
-                modifier = Modifier.size(26.dp),
+                modifier = Modifier.size(40.dp),
             )
         }
+    }
+}
+
+
+/**
+ * 输入栏左侧的「+」。
+ *
+ * 和右边的环、发送键用同一套几何（48dp 触摸区、24dp 图标、垂直居中），
+ * 这样三者的眼睛中心一定在一条线上 —— 库自带的 leading action 图标画法不同，
+ * 会看着比圆环高半个像素。
+ */
+@Composable
+internal fun AttachActionButton(
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(if (pressed) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .semantics { contentDescription = "添加附件" },
+    ) {
+        Icon(
+            imageVector = CouiIcons.Outlined.Add,
+            contentDescription = null,
+            tint = cs.onSurface,
+            modifier = Modifier.size(26.dp),
+        )
     }
 }
