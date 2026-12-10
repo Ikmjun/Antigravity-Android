@@ -71,6 +71,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.drawscope.clipPath
+import com.itos.coui.effect.SpotlightPreset
+import com.itos.coui.effect.rememberCouiSpotlight
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
@@ -575,12 +581,19 @@ internal fun ContextUsageRing(
     )
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val ringPress = rememberCouiPressMotion()
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             // 48dp 与左右按钮同高：靠 24dp 的环本体显得小，但占位和它们齐平，
             // 否则 40dp 的盒子在居中的行里会被顶到上沿，视觉上比发送键高 5dp
             .size(48.dp)
+            .graphicsLayer {
+                val s = ringPress.scale.value
+                scaleX = s
+                scaleY = s
+            }
+            .couiPressMotion(ringPress)
             .clip(CircleShape)
             .background(if (pressed) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -630,12 +643,41 @@ internal fun SendActionButton(
     val disabledFill = cs.onSurface.copy(alpha = 0.18f)
     val disabledGlyph = cs.onSurface.copy(alpha = 0.45f)
     val stopFill = CouiDestructive
+    // 按 COUI 自绘按钮的装配来：CouiPressMotion 缩放 + 跟手光（OpaqueSmall2）
+    val press = rememberCouiPressMotion()
+    val (lightInput, drawLight) = rememberCouiSpotlight(
+        interactive = canSend || running,
+        preset = SpotlightPreset.OpaqueSmall2,
+        dark = CouiTheme.isDark,
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(48.dp)
+            .graphicsLayer {
+                val s = press.scale.value
+                scaleX = s
+                scaleY = s
+            }
+            .then(lightInput)
+            .drawWithCache {
+                // 光效只落在 22dp 的实心圆里，不能糊到 48dp 的触摸热区
+                val r = size.minDimension * 0.229f
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val lightClip = Path().apply {
+                    addOval(Rect(cx - r, cy - r, cx + r, cy + r))
+                }
+                onDrawWithContent {
+                    drawContent()
+                    if (drawLight != null) {
+                        clipPath(lightClip) { drawLight.invoke(this) }
+                    }
+                }
+            }
             .clip(CircleShape)
             .background(if (pressed) pressedBg else Color.Transparent)
+            .couiPressMotion(press, enabled = canSend || running)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -693,12 +735,19 @@ internal fun AttachActionButton(
     val cs = CouiTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val press = rememberCouiPressMotion()
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(48.dp)
+            .graphicsLayer {
+                val s = press.scale.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(CircleShape)
             .background(if (pressed) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
+            .couiPressMotion(press)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .semantics { contentDescription = "添加附件" },
     ) {
