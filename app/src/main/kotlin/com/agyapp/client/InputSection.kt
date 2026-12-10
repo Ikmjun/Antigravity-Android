@@ -571,9 +571,9 @@ internal fun ContextUsageRing(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .semantics { contentDescription = "上下文已用 $pct%，点击查看详情" },
     ) {
-        Canvas(Modifier.size(26.dp)) {
-            // 26dp：和左边「+」的 26dp 图标同径；描边按直径 ~14%
-            val stroke = Stroke(width = 3.6.dp.toPx(), cap = StrokeCap.Round)
+        Canvas(Modifier.size(22.dp)) {
+            // 22dp：和「+」、「发送圆」同一档；描边按直径 ~14%
+            val stroke = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
             drawArc(
                 color = cs.onSurface.copy(alpha = 0.12f),
                 startAngle = 0f,
@@ -596,9 +596,8 @@ internal fun ContextUsageRing(
 /**
  * 输入栏右侧的发送/停止键。
  *
- * 尺寸和左边的上下文环严格一致：都是 24dp 的圆、48dp 触摸区。
- * 用 `CouiIcons.Filled.Send` 直接上色 —— 它本身就是「实心圆 + 镂空箭头」，
- * 染成强调色就是蓝底白箭头，不用再自己套一层圆。
+ * 圆和箭头都由 Canvas 直接画，直径就是 24dp —— 不再依赖图标的内部比例，
+ * 因此和左边的「+」（24dp 图标）、上下文环（24dp）严格同径。
  */
 @Composable
 internal fun SendActionButton(
@@ -610,46 +609,55 @@ internal fun SendActionButton(
     val cs = CouiTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    // 颜色在组合期取好：Canvas 的 draw 作用域里不能调用 @Composable 的色板 getter
+    val pressedBg = cs.onSurface.copy(alpha = 0.06f)
+    val idleFill = cs.accent
+    val disabledFill = cs.onSurface.copy(alpha = 0.18f)
+    val disabledGlyph = cs.onSurface.copy(alpha = 0.45f)
+    val stopFill = CouiDestructive
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(48.dp)
             .clip(CircleShape)
-            .background(if (pressed) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
+            .background(if (pressed) pressedBg else Color.Transparent)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 enabled = canSend || running,
                 onClick = onClick,
             )
-            .semantics {
-                contentDescription = if (running) "停止" else "发送"
-            },
+            .semantics { contentDescription = if (running) "停止" else "发送" },
     ) {
-        if (running) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(CouiDestructive),
-            ) {
-                Box(
-                    Modifier
-                        .size(9.dp)
-                        .clip(CouiShape(2.5.dp, 3f))
-                        .background(Color.White),
-                )
+        Canvas(Modifier.size(22.dp)) {
+            val r = size.minDimension / 2f
+            val c = center
+            val fill = when {
+                running -> stopFill
+                canSend -> idleFill
+                else -> disabledFill
             }
-        } else {
-            // Filled.Send 自带实心圆：圆径是图标框的 22/24。
-            // 取 28dp → 圆径 ≈ 25.7dp，和左边 26dp 的环、「+」同档，三者尺寸同步
-            Icon(
-                imageVector = CouiIcons.Filled.Send,
-                contentDescription = null,
-                tint = if (canSend) cs.accent else cs.onSurface.copy(alpha = 0.22f),
-                modifier = Modifier.size(28.dp),
-            )
+            drawCircle(color = fill, radius = r, center = c)
+            if (running) {
+                // 停止：白色小方块
+                val half = size.minDimension * 0.19f
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(c.x - half, c.y - half),
+                    size = androidx.compose.ui.geometry.Size(half * 2, half * 2),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(half * 0.45f),
+                )
+            } else {
+                // 发送：向上的箭头，和圆形同一中心
+                val glyph = if (canSend) Color.White else disabledGlyph
+                val stroke = Stroke(width = size.minDimension * 0.11f, cap = StrokeCap.Round)
+                val tip = c.y - size.minDimension * 0.20f
+                val tail = c.y + size.minDimension * 0.21f
+                drawLine(glyph, Offset(c.x, tail), Offset(c.x, tip), stroke.width, StrokeCap.Round)
+                val wing = size.minDimension * 0.15f
+                drawLine(glyph, Offset(c.x - wing, tip + wing), Offset(c.x, tip), stroke.width, StrokeCap.Round)
+                drawLine(glyph, Offset(c.x + wing, tip + wing), Offset(c.x, tip), stroke.width, StrokeCap.Round)
+            }
         }
     }
 }
@@ -679,11 +687,15 @@ internal fun AttachActionButton(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .semantics { contentDescription = "添加附件" },
     ) {
-        Icon(
-            imageVector = CouiIcons.Outlined.Add,
-            contentDescription = null,
-            tint = cs.onSurface,
-            modifier = Modifier.size(26.dp),
-        )
+        // 和发送键一样用 Canvas 画：加号的两个笔画精确居中在 24dp 里，
+        // 不会因为图标自带的留白看着比旁边的圆低半格
+        val plusColor = cs.onSurface
+        Canvas(Modifier.size(22.dp)) {
+            val c = center
+            val arm = size.minDimension * 0.30f
+            val w = size.minDimension * 0.105f
+            drawLine(plusColor, Offset(c.x - arm, c.y), Offset(c.x + arm, c.y), w, StrokeCap.Round)
+            drawLine(plusColor, Offset(c.x, c.y - arm), Offset(c.x, c.y + arm), w, StrokeCap.Round)
+        }
     }
 }
