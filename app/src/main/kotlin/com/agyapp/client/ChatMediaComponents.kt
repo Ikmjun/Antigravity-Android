@@ -64,6 +64,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.itos.coui.motion.rememberCouiScaleVisibility
+import com.itos.coui.motion.couiScaleVisibility
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
@@ -138,36 +140,20 @@ internal fun ImagePreviewOverlay(path: String, onClose: () -> Unit) {
     var scale by remember(path) { mutableStateOf(1f) }
     var offset by remember(path) { mutableStateOf(Offset.Zero) }
     // 大图预览是整屏浮层：返回键 / 关闭按钮都走同一条淡出路径，不再把应用退到桌面
-    var closing by remember(path) { mutableStateOf(false) }
-    // 进出场都按 COUI 缩放显隐规范：alpha response 0.2、scale response 0.35 / bounce 0.35、隐藏缩放 0.8
-    val scope = rememberCoroutineScope()
-    val scrimAlpha = remember(path) { Animatable(0f) }
-    val contentScale = remember(path) { Animatable(CouiMotion.HIDDEN_SCALE) }
-    LaunchedEffect(path) {
-        launch { scrimAlpha.animateTo(1f, CouiMotion.AlphaSpring) }
-        contentScale.animateTo(1f, CouiMotion.ScaleSpring)
-    }
-    val requestClose = {
-        if (!closing) {
-            closing = true
-            scope.launch {
-                // 缩放和透明并行收尾，全部结束后才真正移除浮层
-                launch { scrimAlpha.animateTo(0f, CouiMotion.AlphaSpring) }
-                contentScale.animateTo(CouiMotion.HIDDEN_SCALE, CouiMotion.ScaleSpring)
-                onClose()
-            }
-        }
-    }
+    var visible by remember(path) { mutableStateOf(true) }
+    // 直接吃 COUI 的缩放显隐：居中缩放 + 透明度 + 系统材质允许的前景模糊；
+    // isPresent 会一直保持到三个通道都收尾，那时才真正移除浮层
+    val scaleVisibility = rememberCouiScaleVisibility(visible = visible)
+    val requestClose = { visible = false }
     BackHandler { requestClose() }
+    LaunchedEffect(scaleVisibility.isPresent) {
+        if (!scaleVisibility.isPresent) onClose()
+    }
 
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                alpha = scrimAlpha.value
-                scaleX = contentScale.value
-                scaleY = contentScale.value
-            }
+            .couiScaleVisibility(scaleVisibility)
             .background(ThemeTokens.ScrimHeavy)
             .pointerInput(path) {
                 detectTapGestures(

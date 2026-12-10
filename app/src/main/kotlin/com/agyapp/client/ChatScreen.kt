@@ -121,6 +121,8 @@ import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.sheet.BottomSheet
+import com.itos.coui.motion.couiScaleVisibility
+import com.itos.coui.motion.rememberCouiScaleVisibility
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Item
 import com.itos.coui.layout.Divider
@@ -446,14 +448,13 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         Column(
                             Modifier.fillMaxWidth(),
                         ) {
-                        AnimatedVisibility(
-                            visible = attachments.isNotEmpty(),
-                            enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 2 },
-                            exit = fadeOut(tween(120)),
-                        ) {
+                        // COUI 缩放显隐：附件缩略图行出现/收起
+                        val attachVisibility = rememberCouiScaleVisibility(visible = attachments.isNotEmpty())
+                        if (attachVisibility.isPresent) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
+                                    .couiScaleVisibility(attachVisibility)
                                     .horizontalScroll(rememberScrollState())
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -896,17 +897,18 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             if (last >= 0) listState.scrollToItem(target.coerceIn(0, last))
                             jumpTurn = null
                         }
-                        AnimatedVisibility(
-                            visible = !isAtBottom && s.turns.isNotEmpty(),
-                            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.85f),
-                            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f),
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(
-                                    end = 16.dp,
-                                    bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 14.dp,
-                                ),
-                        ) {
+                        // COUI 缩放显隐：浮动按钮出现时放大回弹，收起时缩小淡出
+                        val jumpVisibility = rememberCouiScaleVisibility(visible = !isAtBottom && s.turns.isNotEmpty())
+                        if (jumpVisibility.isPresent) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(
+                                        end = 16.dp,
+                                        bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 14.dp,
+                                    )
+                                    .couiScaleVisibility(jumpVisibility),
+                            ) {
                             ScrollToBottomButton(
                                 dark = dark,
                                 backdrop = listBackdrop,
@@ -918,6 +920,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                     }
                                 },
                             )
+                            }
                         }
                     }
                 }

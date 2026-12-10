@@ -90,6 +90,12 @@ import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.motion.couiScaleVisibility
+import com.itos.coui.motion.rememberCouiScaleVisibility
+import com.itos.coui.motion.couiTouchMotion
+import com.itos.coui.motion.rememberCouiTouchMotion
+import com.itos.coui.motion.couiPressMotion
+import com.itos.coui.motion.rememberCouiPressMotion
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
@@ -223,22 +229,14 @@ internal fun TopToastCapsule(
     val cs = CouiTheme.colorScheme
     var lastMessage by remember { mutableStateOf("") }
     if (message != null) lastMessage = message
-    AnimatedVisibility(
-        visible = message != null,
-        enter = fadeIn(tween(180)) + slideInVertically(
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium,
-            ),
-            initialOffsetY = { -it * 2 },
-        ),
-        exit = fadeOut(tween(160)) + slideOutVertically(
-            animationSpec = spring(stiffness = Spring.StiffnessMedium),
-            targetOffsetY = { -it * 2 },
-        ),
-        modifier = modifier
+    // COUI 缩放显隐：出现时放大回弹+淡入，收起时向中心缩小+淡出
+    val scaleVisibility = rememberCouiScaleVisibility(visible = message != null)
+    if (scaleVisibility.isPresent) {
+    Box(
+        modifier
             .statusBarsPadding()
-            .padding(top = 60.dp, start = 24.dp, end = 24.dp),
+            .padding(top = 60.dp, start = 24.dp, end = 24.dp)
+            .couiScaleVisibility(scaleVisibility),
     ) {
         if (backdrop != null && Build.VERSION.SDK_INT >= 34) {
             // COUI 文字胶囊：形状/阴影/按压由库渲染；材质用 Fab 白色实底那一套，
@@ -283,6 +281,7 @@ internal fun TopToastCapsule(
                 )
             }
         }
+    }
     }
 }
 
@@ -361,16 +360,20 @@ internal fun submit(s: AgySession, state: TextFieldState, attachments: List<Uri>
     onSent()
 }
 
+/**
+ * 按压反馈：走 COUI 的 CouiPressMotion（形变 + 回弹用官方弹簧与触摸判定），
+ * 不再自己 animateFloatAsState 到 0.95。全站 15 处调用点共用这一份实现。
+ */
 internal fun Modifier.pressBounce(onClick: () -> Unit): Modifier = composed {
+    val press = rememberCouiPressMotion()
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale = animateFloatAsState(
-        targetValue = if (pressed) 0.95f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "pressBounce",
-    )
     this
-        .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+        .graphicsLayer {
+            val s = press.scale.value
+            scaleX = s
+            scaleY = s
+        }
+        .couiPressMotion(press)
         .clickable(interactionSource = interaction, indication = null, onClick = onClick)
 }
 
@@ -403,13 +406,21 @@ internal fun DrawerOverlay(
                     onClick = onClose,
                 ),
         )
+        // COUI 触摸形变：拖动抽屉时面板跟手位移并轻微拉伸，松手用弹簧回弹
+        val touch = rememberCouiTouchMotion(expanded = true)
         Box(
             Modifier
                 .fillMaxHeight()
                 .fillMaxWidth(0.77f)
                 .widthIn(max = 328.dp)
                 .padding(end = 8.dp)
-                .graphicsLayer { translationX = (drawerProgress.value - 1f) * panelWidthPx },
+                .graphicsLayer {
+                    translationX = (drawerProgress.value - 1f) * panelWidthPx + touch.translationX.value
+                    translationY = touch.translationY.value * 0.25f
+                    scaleX = touch.scaleX.value
+                    scaleY = touch.scaleY.value
+                }
+                .couiTouchMotion(touch, expanded = true),
         ) {
             DrawerContent(
                 s = s,
