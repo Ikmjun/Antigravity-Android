@@ -234,9 +234,12 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                             showToast("无法打开链接，已复制")
                         }
                     } else {
-                        val display = trimmed.removePrefix("file://")
-                        clipboard.setText(AnnotatedString(display))
-                        showToast("已复制路径: ${display.substringAfterLast('/')}")
+                        // 本地文件：交给系统用对应 App 打开（mp4 → 播放器，docx → WPS…）
+                        if (!openLocalFile(ctx, trimmed)) {
+                            val display = trimmed.removePrefix("file://")
+                            clipboard.setText(AnnotatedString(display))
+                            showToast("打不开该文件，已复制路径: ${display.substringAfterLast('/')}")
+                        }
                     }
                 }
             }
