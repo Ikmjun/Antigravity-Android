@@ -586,7 +586,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                     Icon(
                                         imageVector = CouiIcons.Outlined.Add,
                                         contentDescription = "添加附件",
-                                        tint = cs.onSurface,
+                                        tint = Color.Unspecified,
                                         modifier = Modifier.size(19.dp),
                                     )
                                     Menu(

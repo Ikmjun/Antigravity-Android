@@ -52,6 +52,7 @@ internal fun ChatErrorCard(
     Column(
         Modifier
             .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 4.dp)
             .clip(CouiPageDefaults.shape)
             .background(cs.card)
             .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 10.dp),

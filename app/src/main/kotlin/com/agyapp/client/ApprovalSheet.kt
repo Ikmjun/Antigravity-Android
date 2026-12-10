@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
@@ -127,7 +128,7 @@ internal fun PermissionBottomSheet(
                         Icon(
                             imageVector = CouiIcons.Outlined.LayoutSpliced,
                             contentDescription = "复制命令",
-                            tint = cs.onSurfaceVariant,
+                            tint = Color.Unspecified,
                             modifier = Modifier.size(16.dp),
                         )
                     }

@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -145,7 +146,7 @@ private fun ChatBarButton(
             Icon(
                 imageVector = icon,
                 contentDescription = description,
-                tint = cs.onSurface,
+                tint = Color.Unspecified,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -161,7 +162,7 @@ private fun ChatBarButton(
             Icon(
                 imageVector = icon,
                 contentDescription = description,
-                tint = cs.onSurface,
+                tint = Color.Unspecified,
                 modifier = Modifier.size(20.dp),
             )
         }

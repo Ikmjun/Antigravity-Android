@@ -388,7 +388,7 @@ internal fun WelcomeEmptyState(s: AgySession, modifier: Modifier, onPickPrompt: 
                     Icon(
                         imageVector = CouiIcons.Outlined.Next,
                         contentDescription = null,
-                        tint = cs.onSurfaceVariant,
+                        tint = Color.Unspecified,
                         modifier = Modifier.size(16.dp),
                     )
                 }

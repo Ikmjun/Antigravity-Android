@@ -315,7 +315,7 @@ internal fun TurnRow(
                     Icon(
                         imageVector = CouiIcons.Outlined.LayoutSpliced,
                         contentDescription = "复制思考内容",
-                        tint = cs.onSurfaceVariant,
+                        tint = Color.Unspecified,
                         // 24dp 图标 + 40dp 触摸区（规范图标尺寸，同时满足最小热区）
                         modifier = Modifier
                             .padding(start = 4.dp)
@@ -329,7 +329,7 @@ internal fun TurnRow(
                     Icon(
                         imageVector = CouiIcons.Outlined.Popup,
                         contentDescription = if (thoughtExpanded) "收起思考过程" else "展开思考过程",
-                        tint = cs.onSurfaceVariant,
+                        tint = Color.Unspecified,
                         modifier = Modifier
                             .size(24.dp)
                             .graphicsLayer { rotationZ = if (thoughtExpanded) 180f else 0f },
@@ -507,7 +507,7 @@ internal fun TurnRow(
                     .fillMaxWidth()
                     .clip(CouiPageDefaults.shape)
                     .background(cs.card)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 10.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(

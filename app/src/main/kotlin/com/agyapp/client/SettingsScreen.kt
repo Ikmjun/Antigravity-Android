@@ -196,7 +196,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 Icon(
                                     imageVector = CouiIcons.Outlined.Back,
                                     contentDescription = "返回",
-                                    tint = cs.onSurface,
+                                    tint = Color.Unspecified,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -211,7 +211,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                                 Icon(
                                     imageVector = CouiIcons.Outlined.Back,
                                     contentDescription = "返回",
-                                    tint = cs.onSurface,
+                                    tint = Color.Unspecified,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -1872,7 +1872,7 @@ internal fun SettingItem(
                     Icon(
                         imageVector = CouiIcons.Outlined.Next,
                         contentDescription = null,
-                        tint = cs.onSurfaceVariant,
+                        tint = Color.Unspecified,
                         modifier = Modifier.size(16.dp),
                     )
                 }

@@ -296,7 +296,7 @@ fun DrawerContent(
                                 Icon(
                                     imageVector = CouiIcons.Outlined.Next,
                                     contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
+                                    tint = Color.Unspecified,
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -358,7 +358,7 @@ fun DrawerContent(
                         Icon(
                             imageVector = CouiIcons.Outlined.Setting,
                             contentDescription = "设置",
-                            tint = cs.onSurfaceVariant,
+                            tint = Color.Unspecified,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -374,7 +374,7 @@ fun DrawerContent(
                         Icon(
                             imageVector = CouiIcons.Outlined.Setting,
                             contentDescription = "设置",
-                            tint = cs.onSurface,
+                            tint = Color.Unspecified,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(Modifier.width(12.dp))
