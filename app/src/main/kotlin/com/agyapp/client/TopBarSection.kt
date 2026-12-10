@@ -21,6 +21,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,8 +69,30 @@ internal fun ChatTopBarSection(
 ) {
     val cs = CouiTheme.colorScheme
     val titleStyle = CouiTopAppBarDefaults.titleTextStyle()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            // COUI 的渐进模糊在本机只走了渐变、实际遮罩很弱，正文一滚过来就压在标题上变成叠字。
+            // 这里补一层页面同色实底，只在最后 10dp 渐隐：既不透字，也不会出现"被切一刀"的硬边。
+            .drawBehind {
+                val fade = 10.dp.toPx().coerceAtMost(size.height)
+                val solid = size.height - fade
+                drawRect(cs.background, size = Size(size.width, solid))
+                if (fade > 0f) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(cs.background, cs.background.copy(alpha = 0f)),
+                            startY = solid,
+                            endY = size.height,
+                        ),
+                        topLeft = Offset(0f, solid),
+                        size = Size(size.width, fade),
+                    )
+                }
+            },
+    ) {
     TopAppBarSurface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         gradientColor = cs.background,
         useCouiBlur = true,
         dark = dark,
@@ -123,6 +149,7 @@ internal fun ChatTopBarSection(
                 )
             }
         }
+    }
     }
 }
 

@@ -943,17 +943,23 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                     // 所以这里回到 contentPadding（真实内缩会让栏位底下永远只有纯色）。
                     Box(
                         Modifier
-                            .fillMaxSize(),
+                            .fillMaxSize()
+                            // 正文不再从顶栏底下穿过：本机 COUI 顶栏的模糊/遮罩没生效，
+                            // 滚过去就变成标题与正文叠字。改为真实内缩，滚动内容在顶栏下沿裁切。
+                            .padding(
+                                top = maxOf(padding.calculateTopPadding(), measuredTopDp),
+                                bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp),
+                            ),
                     ) {
                         LazyColumn(
                             state = listState,
                             overscrollEffect = overscroll,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
-                                // 顶栏胶囊是实心白卡，正文贴太近会像被"切一刀"，
-                                // 这里多留 8dp 呼吸位（内容仍可从栏下滚过，模糊照常生效）
-                                top = maxOf(padding.calculateTopPadding(), measuredTopDp) + 20.dp,
-                                bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 16.dp,
+                                // 正文贴栏太近会像被"切一刀"，这里留 20dp 呼吸位；
+                                // 栏位高度已经用真实 padding 让出来了，这里不再重复加
+                                top = 20.dp,
+                                bottom = 16.dp,
                             ),
                         ) {
                             itemsIndexed(
@@ -1005,7 +1011,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 .align(Alignment.BottomEnd)
                                 .padding(
                                     end = 16.dp,
-                                    bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 14.dp,
+                                    bottom = 14.dp,
                                 ),
                         ) {
                             Box(
@@ -1031,6 +1037,18 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 )
                             }
                         }
+                        // 列表顶沿 12dp 渐隐：内容在顶栏下沿被裁切时不会生硬"切一刀"
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(12.dp)
+                                .align(Alignment.TopCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(cs.background, cs.background.copy(alpha = 0f)),
+                                    ),
+                                ),
+                        )
                     }
                 }
             }
