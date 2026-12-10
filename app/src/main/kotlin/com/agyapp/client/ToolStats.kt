@@ -151,23 +151,46 @@ internal data class PluginEntry(
 }
 
 internal fun parsePluginLines(lines: List<String>): List<PluginEntry> {
-    return lines.mapNotNull { raw ->
-        val line = raw.trim()
-        if (line.isEmpty()) return@mapNotNull null
-        if (line.startsWith("No plugins") || line.startsWith("ERROR")) return@mapNotNull null
-        // 常见格式：name  version  source  或者 name - description
-        val parts = line.split(Regex("\\s{2,}")).map { it.trim() }.filter { it.isNotEmpty() }
-        when {
-            parts.isEmpty() -> null
-            parts.size >= 3 -> PluginEntry(parts[0], parts[1], parts[2], parts.drop(3).joinToString(" "))
-            parts.size == 2 -> PluginEntry(parts[0], parts[1])
-            line.contains(" - ") -> {
-                val (n, d) = line.split(" - ", limit = 2)
-                PluginEntry(n.trim(), description = d.trim())
+    // 实际输出形如：
+    //   Installed plugins:
+    //   - gcalendar (enabled, 0.0.10)
+    //       Source:     antigravity
+    //       Components: 1 skill
+    // 缩进行属于上一个插件，不能单独成条。
+    val out = ArrayList<PluginEntry>()
+    var cur: PluginEntry? = null
+    val itemRe = Regex("""^-\s+([A-Za-z0-9_.\-]+)(?:\s*\((enabled|disabled),\s*([^)]*)\))?""")
+    for (raw in lines) {
+        val line = raw.trimEnd()
+        if (line.isBlank()) continue
+        if (line.startsWith("Installed plugins")) continue
+        if (line.startsWith("No plugins")) continue
+        if (line.startsWith("ERROR")) continue
+        val isIndented = raw.startsWith(" ") || raw.startsWith("\t")
+        val m = itemRe.find(line.trim())
+        if (!isIndented && m != null) {
+            cur?.let { out.add(it) }
+            cur = PluginEntry(
+                name = m.groupValues[1],
+                version = m.groupValues.getOrNull(3)?.trim().orEmpty(),
+                source = "",
+                description = if (m.groupValues.getOrNull(2) == "disabled") "已停用" else "",
+            )
+        } else if (cur != null) {
+            val t = line.trim()
+            when {
+                t.startsWith("Source:") ->
+                    cur = cur!!.copy(source = t.removePrefix("Source:").trim())
+                t.startsWith("Components:") ->
+                    cur = cur!!.copy(
+                        description = listOf(cur!!.description, t.removePrefix("Components:").trim())
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                    )
             }
-            else -> PluginEntry(line)
         }
     }
+    cur?.let { out.add(it) }
+    return out
 }
 
 /** B：把结构化插件列表编码进 SharedPreferences，避免每次进页面都要跑 CLI。 */
