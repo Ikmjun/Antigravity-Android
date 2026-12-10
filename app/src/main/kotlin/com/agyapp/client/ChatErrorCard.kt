@@ -22,9 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
@@ -124,18 +122,21 @@ internal fun ChatErrorCard(
                 Modifier
                     .fillMaxWidth()
                     // 内容槽不裁剪高度，必须自己限高 + 滚动，否则长报错会顶到按钮下面
+                    // 弹窗内容槽的左右内距比标题/说明窄 12dp，补回来让三段左边缘对齐
+                    .padding(horizontal = 12.dp)
                     .heightIn(max = 220.dp)
                     .verticalScroll(rememberScrollState())
                     .clip(CouiShape(12.dp, 3f))
-                    .background(cs.surface)
+                    // onSurface 5% 的浅底：浅色/深色主题下都能看出来，又不会跟卡片白底混成一片
+                    .background(cs.onSurface.copy(alpha = 0.05f))
                     .padding(12.dp),
             ) {
-                androidx.compose.material3.Text(
+                // 走 COUI 的排版档位（13sp 常规），不用等宽字体：
+                // 这些报错都是成句的英文，等宽字体的字距会显得散、像打字机
+                Text(
                     text = info.raw.take(4000),
+                    kind = CouiTextKind.ItemSummary,
                     color = cs.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
                 )
             }
         }
