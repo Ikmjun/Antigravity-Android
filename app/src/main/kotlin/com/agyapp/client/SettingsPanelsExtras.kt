@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,45 +112,109 @@ internal fun ExtensionsPanel(
     onNavigate: (SettingsPage) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
+    var skillsExpanded by remember { mutableStateOf(false) }
     SettingsLazyList(pad) {
-                        item {
-                            Group(
-                                title = "内置 Skills（${s.skillList.size}）",
-                                footer = "切换后会自动重连",
-                            ) {
-                                if (s.skillList.isEmpty()) {
-                                    SettingItem(
-                                        title = "暂无已加载 Skills",
-                                        value = "刷新",
-                                        valueColor = cs.accent,
-                                        onClick = { s.refreshExtras() },
-                                    )
-                                } else {
-                                    s.skillList.forEachIndexed { idx, (name, enabled) ->
-                                        if (idx > 0) Divider(color = cs.outlineVariant.copy(alpha = 0.5f))
-                                        SettingItem(
-                                            title = name,
-                                            value = if (enabled) "已启用" else "已禁用",
-                                            valueColor = if (enabled) cs.onSurfaceVariant else CouiDestructive,
-                                            onClick = { s.toggleSkill(name) },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
                         item { PluginManagerPanel(s) }
 
                         item {
                             Spacer(Modifier.height(8.dp))
-                            Group(
-                                title = "插件市场",
-                                footer = "点「安装」即下载并装到运行时；列表来自本地市场缓存",
-                            ) {
-                                Spacer(Modifier.height(4.dp))
+                            Group(title = "插件市场") {
+                                Item(
+                                    title = { Text(text = "浏览插件市场", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+                                    summary = {
+                                        Text(
+                                            text = "119 个可安装插件，点一下即装",
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    },
+                                    onClick = { onNavigate(SettingsPage.PluginMarket) },
+                                )
                             }
                         }
-                        item { PluginMarketPanel(s) }
+
+                        // 内置 Skills：默认收起成一张卡片，点开才列出全部
+                        item {
+                            Spacer(Modifier.height(8.dp))
+                            Group(
+                                title = "内置 Skills（${s.skillList.size}）",
+                                footer = if (skillsExpanded) "点条目可启用 / 停用，切换后会重连" else null,
+                            ) {
+                                Item(
+                                    title = {
+                                        Text(
+                                            text = if (skillsExpanded) "收起列表" else "展开查看",
+                                            kind = CouiTextKind.ItemTitle,
+                                            color = cs.accent,
+                                        )
+                                    },
+                                    summary = {
+                                        Text(
+                                            text = "运行时自带的技能，共 ${s.skillList.size} 个 · " +
+                                                "已启用 ${s.skillList.count { it.second }} 个",
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    },
+                                    trailing = {
+                                        // COUI 没有 KeyboardArrow，沿用聊天页的做法：Next 图标旋转成上下箭头
+                                        Icon(
+                                            imageVector = CouiIcons.Outlined.Next,
+                                            contentDescription = null,
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .graphicsLayer { rotationZ = if (skillsExpanded) -90f else 90f },
+                                        )
+                                    },
+                                    onClick = { skillsExpanded = !skillsExpanded },
+                                )
+                                if (skillsExpanded) {
+                                    if (s.skillList.isEmpty()) {
+                                        Divider(color = cs.outlineVariant.copy(alpha = 0.4f))
+                                        Item(
+                                            title = {
+                                                Text(
+                                                    text = "暂无已加载 Skills",
+                                                    kind = CouiTextKind.ItemSummary,
+                                                    color = cs.onSurfaceVariant,
+                                                )
+                                            },
+                                            onClick = { s.refreshExtras() },
+                                        )
+                                    } else {
+                                        s.skillList.forEach { (name, enabled) ->
+                                            Divider(color = cs.outlineVariant.copy(alpha = 0.4f))
+                                            Item(
+                                                title = {
+                                                    Text(
+                                                        text = name,
+                                                        kind = CouiTextKind.ItemTitle,
+                                                        color = cs.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                },
+                                                summary = {
+                                                    Text(
+                                                        text = if (enabled) "已启用" else "已禁用",
+                                                        kind = CouiTextKind.ItemSummary,
+                                                        color = if (enabled) cs.onSurfaceVariant else CouiDestructive,
+                                                    )
+                                                },
+                                                trailing = {
+                                                    Switch(
+                                                        checked = enabled,
+                                                        onCheckedChange = { s.toggleSkill(name) },
+                                                    )
+                                                },
+                                                onClick = { s.toggleSkill(name) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 }
 

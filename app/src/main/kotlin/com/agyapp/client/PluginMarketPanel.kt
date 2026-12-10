@@ -43,7 +43,7 @@ import kotlinx.coroutines.withContext
  * 安装走 PluginMarket.install：下载 → 校 sha256 → 解压 → plugin install 目录。
  */
 @Composable
-internal fun PluginMarketPanel(s: AgySession) {
+internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues(vertical = 8.dp)) {
     val cs = CouiTheme.colorScheme
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<List<MarketplacePlugin>>(emptyList()) }
@@ -53,22 +53,29 @@ internal fun PluginMarketPanel(s: AgySession) {
     var installing by remember { mutableStateOf<String?>(null) }
     var stage by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
+    val post: (() -> Unit) -> Unit = remember { { block -> s.main.post { runCatching(block) } } }
 
     fun reloadInstalled() {
         scope.launch {
-            installed = withContext(Dispatchers.IO) {
+            val got = withContext(Dispatchers.IO) {
                 runCatching {
                     s.pluginList().mapNotNull { line ->
                         line.trim().substringAfter("- ", "").substringBefore(" ").takeIf { it.isNotBlank() }
                     }.toSet()
                 }.getOrDefault(emptySet())
             }
+            post { installed = got }
         }
     }
 
     LaunchedEffect(Unit) {
-        catalog = withContext(Dispatchers.IO) { PluginMarket.load() }
-        loading = false
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching { PluginMarket.load() }.getOrDefault(emptyList())
+        }
+        post {
+            catalog = loaded
+            loading = false
+        }
         reloadInstalled()
     }
 
@@ -86,7 +93,10 @@ internal fun PluginMarketPanel(s: AgySession) {
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
         overscrollEffect = rememberCouiOverscrollEffect(),
-        contentPadding = PaddingValues(vertical = 8.dp),
+        contentPadding = PaddingValues(
+            top = pad.calculateTopPadding() + 4.dp,
+            bottom = pad.calculateBottomPadding() + 28.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item {
@@ -171,10 +181,12 @@ internal fun PluginMarketPanel(s: AgySession) {
                         stage = "准备中…"
                         message = null
                         scope.launch {
-                            val result = PluginMarket.install(s, p) { st -> stage = st }
-                            installing = null
-                            stage = ""
-                            message = result
+                            val result = PluginMarket.install(s, p) { st -> post { stage = st } }
+                            post {
+                                installing = null
+                                stage = ""
+                                message = result
+                            }
                             reloadInstalled()
                         }
                     },
@@ -201,10 +213,12 @@ internal fun PluginMarketPanel(s: AgySession) {
                         stage = "准备中…"
                         message = null
                         scope.launch {
-                            val result = PluginMarket.install(s, p) { st -> stage = st }
-                            installing = null
-                            stage = ""
-                            message = result
+                            val result = PluginMarket.install(s, p) { st -> post { stage = st } }
+                            post {
+                                installing = null
+                                stage = ""
+                                message = result
+                            }
                             reloadInstalled()
                         }
                     },
