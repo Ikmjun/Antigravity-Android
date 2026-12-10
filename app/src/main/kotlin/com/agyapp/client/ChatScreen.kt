@@ -219,65 +219,19 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
             toastMsg = msg
         }
 
-        // 点消息里的文件：没有存储权限时先按系统流程申请，拿到后自动重试，不用 root
-        var pendingOpenFile by remember { mutableStateOf<String?>(null) }
-        var showAllFilesHint by remember { mutableStateOf(false) }
+        // 复制 / 打开文件 / 附件这些副作用搬进了 ChatActions
+        val actions = remember(ctx, clipboard) { ChatActions(ctx, clipboard) }
+        SideEffect { actions.onToast = { msg -> showToast(msg) } }
         val storagePermLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions(),
         ) { result ->
-            val target = pendingOpenFile
-            pendingOpenFile = null
-            if (target == null) return@rememberLauncherForActivityResult
-            if (result.values.any { it }) {
-                if (!openLocalFile(ctx, target) && !hasAllFilesAccess()) showAllFilesHint = true
-            } else {
-                showToast("没有存储权限，打不开这个文件")
-            }
+            actions.onStoragePermissionResult(result.values.any { it })
         }
 
-        fun tryOpenFile(raw: String) {
-            val trimmed = raw.trim()
-            val missing = missingStoragePermissions(ctx)
-            if (missing.isNotEmpty()) {
-                // 首次点文件：走系统权限框；授权结果在 storagePermLauncher 里接着打开
-                pendingOpenFile = trimmed
-                storagePermLauncher.launch(missing.toTypedArray())
-                return
-            }
-            if (openLocalFile(ctx, trimmed)) return
-            if (!hasAllFilesAccess()) {
-                // Android 11+ 读下载目录里的文档要用户在设置里给「所有文件访问」
-                pendingOpenFile = trimmed
-                showAllFilesHint = true
-                return
-            }
-            val display = trimmed.removePrefix("file://")
-            clipboard.setText(AnnotatedString(display))
-            showToast("打不开该文件，已复制路径: ${display.substringAfterLast('/')}")
-        }
-        val safeUriHandler = remember(ctx) {
-            object : UriHandler {
-                override fun openUri(uri: String) {
-                    val trimmed = uri.trim()
-                    if (trimmed.startsWith("http://", ignoreCase = true) ||
-                        trimmed.startsWith("https://", ignoreCase = true)
-                    ) {
-                        val ok = runCatching {
-                            ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }.isSuccess
-                        if (!ok) {
-                            clipboard.setText(AnnotatedString(trimmed))
-                            showToast("无法打开链接，已复制")
-                        }
-                    } else {
-                        // 本地文件：交给系统用对应 App 打开（mp4 → 播放器，docx → WPS…）
-                        tryOpenFile(trimmed)
-                    }
-                }
-            }
+        fun tryOpenFile(raw: String) =
+            actions.openFile(raw) { missing -> storagePermLauncher.launch(missing) }
+        val safeUriHandler = remember(actions) {
+            actions.uriHandler { missing -> storagePermLauncher.launch(missing) }
         }
 
         val isAtBottom by remember {
@@ -287,10 +241,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
             }
         }
 
-        fun copy(text: String) {
-            clipboard.setText(AnnotatedString(text))
-            showToast("已复制")
-        }
+        val copy: (String) -> Unit = remember(actions) { { text -> actions.copy(text) } }
 
         val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
             val said = if (res.resultCode == Activity.RESULT_OK)
@@ -314,31 +265,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
             }
         }
 
-        fun addAttachments(uris: List<Uri>) {
-            if (uris.isEmpty()) return
-            var skippedLarge = false
-            var hitLimit = false
-            for (u in uris) {
-                if (attachments.size >= 8) {
-                    hitLimit = true
-                    break
-                }
-                val size = runCatching {
-                    ctx.contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) c.getLong(0) else -1L
-                    } ?: -1L
-                }.getOrDefault(-1L)
-                if (size > 20L * 1024 * 1024) {
-                    skippedLarge = true
-                    continue
-                }
-                attachments.add(u)
-            }
-            when {
-                hitLimit -> showToast("最多 8 个附件")
-                skippedLarge -> showToast("文件过大，未添加")
-            }
-        }
+        fun addAttachments(uris: List<Uri>) = actions.addAttachments(attachments, uris)
 
         val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8)) { uris: List<Uri> ->
             addAttachments(uris)
@@ -973,20 +900,20 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                 onJump = { idx -> jumpTurn = idx },
             )
 
-            if (showAllFilesHint) {
+            if (actions.showAllFilesHint) {
                 Dialog(
-                    onDismissRequest = { showAllFilesHint = false; pendingOpenFile = null },
+                    onDismissRequest = { actions.dismissAllFilesHint() },
                     title = "需要存储权限",
                     message = "要打开「下载」目录里的文件，需要在系统设置里允许本应用访问所有文件。",
                     dismissAction = CouiDialogAction(
                         "取消",
-                        onClick = { showAllFilesHint = false; pendingOpenFile = null },
+                        onClick = { actions.dismissAllFilesHint() },
                     ),
                     confirmAction = CouiDialogAction(
                         text = "去设置",
                         style = CouiButtonStyle.Primary,
                         onClick = {
-                            showAllFilesHint = false
+                            actions.dismissAllFilesHint()
                             openAllFilesSetting(ctx)
                         },
                     ),
