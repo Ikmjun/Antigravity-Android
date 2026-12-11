@@ -32,24 +32,24 @@ jobs:
           echo "Using SDK at: $SDK_ROOT"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-          # 尝试装 compileSdk 37（含预览版）；失败不致命，构建时会再报
-          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -E "platforms;android-3[5-9]" | head -20 || true
-          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0" > /tmp/sdk.log 2>&1 || echo "SDK 37 unavailable, see /tmp/sdk.log"
-          tail -5 /tmp/sdk.log || true
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null \
+            | grep -E "^\s+platforms;android-3[5-9]" | head -10 || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
 
+      # 仓库里的 gradle.properties 指向了本机 arm64 的 aapt2（tools/bin/aapt2），
+      # 在 x86-64 的 runner 上不存在。这里用 -P 覆盖为空，让 AGP 使用 maven 自带的 aapt2。
       - name: Create local.properties
-        run: 'echo "sdk.dir=${ANDROID_SDK_ROOT}" > local.properties'
+        run: |
+          echo "sdk.dir=${ANDROID_SDK_ROOT}" > local.properties
+          echo "android.aapt2FromMavenOverride=" >> local.properties
 
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon --no-configuration-cache -Pandroid.aapt2FromMavenOverride= --stacktrace
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
