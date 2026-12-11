@@ -10,7 +10,7 @@
 | AndroidX Activity Compose | 1.12.0 | Apache-2.0 | https://developer.android.com/jetpack/androidx/releases/activity |
 | Jetpack Compose（Foundation / Runtime / UI / Animation） | 1.13.0 | Apache-2.0 | https://developer.android.com/jetpack/compose |
 | Jetpack Compose Material 3 | 1.5.0 | Apache-2.0 | https://developer.android.com/jetpack/compose |
-| COUI / COUI Icons | 17.0.0 | MPL-2.0 | https://github.com/itoseo/COUI-Kit |
+| COUI / COUI Icons（含源码副本） | 17.0.0 | MPL-2.0 | https://github.com/itoseo/COUI-Kit |
 | Coil（含 SVG） | 2.7.0 | Apache-2.0 | https://github.com/coil-kt/coil |
 | ML Kit 中文文本识别 | 16.0.1 | Google ML Kit Terms | https://developers.google.com/ml-kit/terms |
 | Shizuku API / Provider | 13.1.5 | Apache-2.0 | https://github.com/RikkaApps/Shizuku-API |

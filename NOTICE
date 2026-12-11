@@ -31,6 +31,28 @@ path in static Go binaries (used by `PluginNet.kt`) was informed by DroidGravity
 
 ---
 
+## COUI-Kit
+
+- Project: COUI-Kit
+- Source: https://github.com/itoseo/COUI-Kit
+- License: Mozilla Public License 2.0 (MPL-2.0)
+- Full license text: `COUI-Kit/LICENSE`
+
+agyapp vendors a copy of COUI-Kit's source under `COUI-Kit/`
+(`coui`, `coui-icons`, `coui-material3`) so that CI and local builds use
+the same component versions.
+
+Modifications to the vendored source:
+
+- `COUI-Kit/settings.gradle.kts`: removed the `include(":demo")` line
+  (the demo application is not vendored).
+
+Per MPL-2.0 §3.1, any modification to COUI-Kit source files must be made
+available under the same license. The modified `settings.gradle.kts` is
+included in this repository in source form.
+
+---
+
 ## Other third-party components
 
 See `OSS_LICENSES.md` and the in-app page

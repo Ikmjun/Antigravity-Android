@@ -44,11 +44,11 @@ internal object OssLicenses {
             url = "https://developer.android.com/jetpack/compose",
         ),
         OssComponent(
-            name = "COUI / COUI Icons（界面组件库）",
+            name = "COUI / COUI Icons（界面组件库，含源码副本）",
             version = "17.0.0",
             license = "MPL-2.0",
             url = "https://github.com/itoseo/COUI-Kit",
-            note = "MPL-2.0：修改其源码文件需以同许可证公开该文件",
+            note = "仓库内 COUI-Kit/ 为其源码副本；MPL-2.0：修改其源文件需以同许可证公开该文件",
         ),
         OssComponent(
             name = "Coil（图片加载，含 SVG 支持）",
