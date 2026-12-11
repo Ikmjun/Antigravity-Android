@@ -481,7 +481,7 @@ private fun FeaturedCard(
                         Modifier
                             .clip(RoundedCornerShape(50))
                             .background(if (isInstalled) Color.White.copy(alpha = 0.12f) else Color(0xFF4C8DFF))
-                            .clickable(enabled = !isInstalled && !isInstalling) { onAdd() }
+                            .clickable(enabled = !isInstalling) { onAdd() }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -528,7 +528,7 @@ private fun PluginCell(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = !isInstalled && !isInstalling) { onAdd() }
+            .clickable(enabled = !isInstalling) { onAdd() }
             .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
