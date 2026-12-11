@@ -69,10 +69,17 @@ internal object PluginAuth {
 
     private val AUTH_SUBCOMMANDS = listOf("auth login", "login", "auth")
 
-    /** 插件里带的 CLI 可执行文件路径，找不到返回 null。 */
+    /**
+     * 插件里带的 CLI 可执行文件路径，找不到返回 null。
+     * 注意目录是 `antigravity-cli/bin`（不是 `antigravity/bin`）；老版本写在后者，一起兜住。
+     */
     fun cliPath(pluginName: String): String? {
-        val p = "$HOME_DIR/.gemini/antigravity/bin/$pluginName"
-        return if (java.io.File(p).exists()) p else null
+        val candidates = listOf(
+            "$HOME_DIR/.gemini/antigravity-cli/bin/$pluginName",
+            "$HOME_DIR/.gemini/antigravity/bin/$pluginName",
+            "$HOME_DIR/.gemini/config/plugins/$pluginName/skills/$pluginName/scripts/$pluginName",
+        )
+        return candidates.firstOrNull { java.io.File(it).exists() }
     }
 
     /**
@@ -82,7 +89,7 @@ internal object PluginAuth {
     fun startLogin(pluginName: String): Pair<Process?, String?> {
         val cli = cliPath(pluginName) ?: return null to null
         val env = "HOME=$HOME_DIR ANTIGRAVITY_APP_DATA_DIR=$HOME_DIR/.gemini/antigravity " +
-            "PATH=$HOME_DIR/.gemini/antigravity/bin:/system/bin"
+            "PATH=$HOME_DIR/.gemini/antigravity-cli/bin:$HOME_DIR/.gemini/antigravity/bin:/system/bin"
         for (sub in AUTH_SUBCOMMANDS) {
             val proc = runCatching {
                 ProcessBuilder("su", "-c", "$env $cli $sub")
@@ -144,7 +151,7 @@ internal object PluginAuth {
     fun status(pluginName: String): String {
         val cli = cliPath(pluginName) ?: return "找不到该插件的 CLI"
         val env = "HOME=$HOME_DIR ANTIGRAVITY_APP_DATA_DIR=$HOME_DIR/.gemini/antigravity " +
-            "PATH=$HOME_DIR/.gemini/antigravity/bin:/system/bin"
+            "PATH=$HOME_DIR/.gemini/antigravity-cli/bin:$HOME_DIR/.gemini/antigravity/bin:/system/bin"
         return runCatching {
             val p = ProcessBuilder("su", "-c", "$env timeout 15 $cli auth status")
                 .redirectErrorStream(true).start()
