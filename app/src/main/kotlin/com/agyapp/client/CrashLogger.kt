@@ -106,7 +106,7 @@ object CrashLogger {
             append(Log.getStackTraceString(throwable))
             append('\n')
         }
-        file.writeText(body)
+        file.writeText(SensitiveDataRedactor.redactLine(body) ?: body)
         Log.e(TAG, "崩溃已记录: ${file.absolutePath}")
         prune(d)
     }

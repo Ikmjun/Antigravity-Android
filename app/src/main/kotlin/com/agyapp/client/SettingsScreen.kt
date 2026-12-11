@@ -521,8 +521,9 @@ internal fun McpDialog(onCancel: () -> Unit, onConfirm: (String, String) -> Unit
 
 @Composable
 internal fun WorkspaceDialog(onCancel: () -> Unit, onConfirm: (String, String) -> Unit) {
+    val ctx0 = androidx.compose.ui.platform.LocalContext.current
     var label by remember { mutableStateOf("") }
-    var host by remember { mutableStateOf("/data/local/tmp/eta/") }
+    var host by remember { mutableStateOf(DefaultWorkspaces.root(ctx0)) }
     Dialog(
         onDismissRequest = onCancel,
         title = "添加自定义工作区",

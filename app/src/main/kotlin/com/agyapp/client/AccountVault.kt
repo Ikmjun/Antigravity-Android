@@ -22,16 +22,14 @@ data class SavedAccount(
 )
 
 object AccountVault {
-    const val ACTIVE_TOKEN = "/data/local/tmp/agy/home/.gemini/antigravity-cli/antigravity-oauth-token"
-    private const val LEGACY_TOKEN = "/data/local/tmp/agy/home/.gemini/antigravity-oauth-token"
-    const val VAULT_DIR = "/data/local/tmp/agy/accounts"
+    val ACTIVE_TOKEN: String get() = "${HOME_DIR}/.gemini/antigravity-cli/antigravity-oauth-token"
+    private val LEGACY_TOKEN: String get() = "${HOME_DIR}/.gemini/antigravity-oauth-token"
+    val VAULT_DIR: String get() = "${RuntimeEnv.agyRoot()}/accounts"
 
     private fun shq(s: String): String = "'" + s.replace("'", "'\"'\"'") + "'"
 
     private fun execSu(cmd: String): Pair<Int, String> = safeRun("AccountVault.execSu") {
-        val p = ProcessBuilder("/system/bin/su", "-c", cmd)
-            .redirectErrorStream(true)
-            .start()
+        val p = RuntimeEnv.exec(cmd)
         val out = p.inputStream.bufferedReader().readText()
         val code = p.waitFor()
         code to out
@@ -125,18 +123,26 @@ object AccountVault {
         return ""
     }
 
-    /** 当前激活 token 对应的账号 id（若未登录或损坏则返回 null）。 */
+    /** 账号唯一标识：用「稳定身份」= 小写邮箱的哈希。绝不使用 access_token（它每次登录/刷新都会变）。 */
+    private fun accountIdFromEmail(email: String): String? {
+        val e = email.trim().lowercase()
+        if (!e.contains("@")) return null
+        return tokenHash("email:$e")
+    }
+
+    /** 当前激活 token 对应的账号 id（若未登录或损坏则返回 null）。以邮箱为准，取不到邮箱再退回 access_token 哈希。 */
     fun activeAccountId(): String? {
         val obj = readActiveToken() ?: return null
         val token = extractAccessToken(obj)
         if (token.isBlank()) return null
-        return tokenHash(token)
+        val email = extractEmail(obj)
+        return accountIdFromEmail(email) ?: tokenHash(token)
     }
 
     fun load(ctx: Context): List<SavedAccount> {
         val f = File(ctx.filesDir, "accounts.json")
         if (!f.exists()) return emptyList()
-        return runCatching {
+        val raw = runCatching {
             val arr = JSONArray(f.readText())
             buildList {
                 for (i in 0 until arr.length()) {
@@ -154,8 +160,37 @@ object AccountVault {
                         ),
                     )
                 }
-            }.sortedByDescending { it.lastUsedAt }
+            }
         }.getOrDefault(emptyList())
+
+        // 迁移：按邮箱去重（保留 lastUsedAt 最新），并把旧 id（access 哈希）重算成 email 哈希。
+        var migrated = false
+        val seen = HashSet<String>()
+        val cleaned = ArrayList<SavedAccount>()
+        raw.sortedByDescending { it.lastUsedAt }.forEach { acc ->
+            val key = acc.email.trim().lowercase().ifBlank { acc.id }
+            if (!seen.add(key)) {
+                migrated = true
+                // 被合并掉的重复项：顺手删掉它的孤儿 token 文件
+                runCatching { execSu("rm -f ${shq("$VAULT_DIR/${acc.id}.token")}") }
+                return@forEach
+            }
+            var fixed = acc
+            val newId = accountIdFromEmail(acc.email)
+            if (newId != null && newId != acc.id) {
+                migrated = true
+                // 把旧 token 文件改名到新 id，保证以后按新 id 能切回/删除
+                val oldTok = "$VAULT_DIR/${acc.id}.token"
+                val newTok = "$VAULT_DIR/$newId.token"
+                runCatching {
+                    if (File(oldTok).exists() && !File(newTok).exists()) execSu("mv -f ${shq(oldTok)} ${shq(newTok)}")
+                }
+                fixed = acc.copy(id = newId)
+            }
+            cleaned.add(fixed)
+        }
+        if (migrated) runCatching { save(ctx, cleaned) }
+        return cleaned
     }
 
     fun save(ctx: Context, list: List<SavedAccount>) {
@@ -174,7 +209,7 @@ object AccountVault {
                     },
                 )
             }
-            File(ctx.filesDir, "accounts.json").writeText(arr.toString(2))
+            File(ctx.filesDir, "accounts.json").let { AtomicFileWriter.writeText(it, arr.toString(2)) }
         }
     }
 
@@ -212,7 +247,6 @@ object AccountVault {
         val access = extractAccessToken(obj)
         if (access.isBlank()) return null
 
-        val id = tokenHash(access)
         var email = extractEmail(obj)
         var displayName = customDisplayName.trim()
         var avatarUrl = ""
@@ -231,6 +265,9 @@ object AccountVault {
             }
             conn.disconnect()
         }
+
+        // 稳定主键：邮箱哈希；拿不到邮箱时退回 access 哈希（至少不至于崩）
+        val id = accountIdFromEmail(email) ?: tokenHash(access)
 
         if (displayName.isBlank()) {
             displayName = email.substringBefore('@').ifBlank { "账号 $id" }
@@ -260,7 +297,9 @@ object AccountVault {
 
         val now = System.currentTimeMillis()
         val existing = load(ctx)
+        // 按邮箱去重：同一账号永远只保留一条（保留最新一次 token / 头像 / 时间）。
         val prev = existing.firstOrNull { it.id == id }
+            ?: existing.firstOrNull { it.email.isNotBlank() && email.isNotBlank() && it.email.equals(email, ignoreCase = true) }
         val saved = SavedAccount(
             id = id,
             email = email.ifBlank { prev?.email.orEmpty() },
@@ -269,7 +308,13 @@ object AccountVault {
             avatarLocalPath = avatarLocalPath.ifBlank { prev?.avatarLocalPath.orEmpty() },
             lastUsedAt = now,
         )
-        val updated = existing.filterNot { it.id == id } + saved
+        // 把同一邮箱的旧记录（含其旧 id 的 token 文件）一并清掉
+        val stale = existing.filter {
+            it.id != id && email.isNotBlank() && it.email.equals(email, ignoreCase = true)
+        }
+        stale.forEach { runCatching { execSu("rm -f ${shq("$VAULT_DIR/${it.id}.token")}") } }
+        val updated = existing.filterNot { it.id == id }
+            .filterNot { email.isNotBlank() && it.email.equals(email, ignoreCase = true) } + saved
         save(ctx, updated)
         return saved
     }
@@ -277,7 +322,7 @@ object AccountVault {
     /** 切换到指定账号：cp VAULT_DIR/<id>.token -> ACTIVE_TOKEN (chmod 600)，并刷新 lastUsedAt。 */
     fun switchTo(ctx: Context, id: String): Boolean {
         val vaultToken = "$VAULT_DIR/$id.token"
-        val activeDir = File(ACTIVE_TOKEN).parent ?: "/data/local/tmp/agy/home/.gemini/antigravity-cli"
+        val activeDir = File(ACTIVE_TOKEN).parent ?: "${HOME_DIR}/.gemini/antigravity-cli"
         val (code, _) = execSu(
             "mkdir -p ${shq(activeDir)} && [ -f ${shq(vaultToken)} ] && " +
                 "cp -f ${shq(vaultToken)} ${shq(ACTIVE_TOKEN)} && chmod 600 ${shq(ACTIVE_TOKEN)}",
@@ -292,6 +337,21 @@ object AccountVault {
     /** 每次发起新登录前必须调用，清除旧 active token，避免新登录复用旧凭证。 */
     fun prepareForNewLogin() {
         execSu("rm -f ${shq(ACTIVE_TOKEN)} ${shq(LEGACY_TOKEN)}")
+    }
+
+    /**
+     * 修正 token 文件属主与权限。
+     * 免 root 模式下登录由 Shizuku(root) 执行，写出的 token 常是 root:root 0600，
+     * App 身份随后读不到 → 表现为"登录了但会话建立不了"。这里 chown 回 App uid 并放宽到 600。
+     */
+    fun fixTokenPerms() {
+        val ctx = AppCtx.get() ?: return
+        val uid = runCatching {
+            ctx.packageManager.getApplicationInfo(ctx.packageName, 0).uid
+        }.getOrNull() ?: return
+        val home = shq("${RuntimeEnv.agyRoot()}/home")
+        val vault = shq(VAULT_DIR)
+        execSu("chown -R $uid:$uid $home 2>/dev/null; chown -R $uid:$uid $vault 2>/dev/null; chmod 600 ${shq(ACTIVE_TOKEN)} 2>/dev/null; true")
     }
 
     /** 删除账号：删 token 文件、头像与元数据；若删的是当前激活账号则同时清掉 ACTIVE_TOKEN。 */

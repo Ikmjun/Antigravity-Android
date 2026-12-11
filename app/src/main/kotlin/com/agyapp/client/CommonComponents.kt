@@ -78,13 +78,13 @@ fun AccountAvatar(
             modifier = modifier
                 .size(size)
                 .clip(CircleShape)
-                .background(cs.accent.copy(alpha = 0.16f)),
+                .background(cs.accent.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label,
-                kind = CouiTextKind.ItemTitle,
-                color = cs.accent,
+                kind = if (size >= 36.dp) CouiTextKind.ItemTitle else CouiTextKind.ItemValue,
+                color = cs.onSurfaceVariant,
             )
         }
     }

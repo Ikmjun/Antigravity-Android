@@ -25,9 +25,12 @@ dependencyResolutionManagement {
 rootProject.name = "AgyUI"
 include(":app")
 
-// COUI-Kit 用本地源码复合构建（不用 Maven 制品，直接编最新源码）
-val couiSource = file("../COUI-Kit")
-if (couiSource.resolve("settings.gradle.kts").exists()) {
+// COUI-Kit：
+//   若同级目录存在 COUI-Kit 源码，则复合构建（用最新源码）；
+//   否则回退到 Maven 制品 io.github.itoseo:coui（见 app/build.gradle.kts 的 dependencies）。
+val couiCandidates = listOf(file("../COUI-Kit"), file("COUI-Kit"))
+val couiSource = couiCandidates.firstOrNull { it.resolve("settings.gradle.kts").exists() }
+if (couiSource != null) {
     includeBuild(couiSource) {
         dependencySubstitution {
             substitute(module("io.github.itoseo:coui")).using(project(":coui"))

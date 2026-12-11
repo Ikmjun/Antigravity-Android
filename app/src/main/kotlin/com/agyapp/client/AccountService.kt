@@ -266,10 +266,16 @@ fun AgySession.startOAuthLogin() {
                 // 每次发起新登录前必须清除旧 active token，避免新登录复用旧凭证
                 AccountVault.prepareForNewLogin()
                 val ptyBin = ptyFile.absolutePath
-                val p = execSu(
+                val loginCmd =
                     "mkdir -p $HOME_DIR && ${proxyEnvPrefix()}HOME=$HOME_DIR TERM=xterm-256color NO_BROWSER=true " +
-                        "exec ${shq(ptyBin)} $NATIVE 2>&1",
-                )
+                        "exec ${shq(ptyBin)} $NATIVE 2>&1"
+                // 免 root 时 App 身份无法 exec 沙箱内的 antigravity，必须交给 Shizuku(shell/root) 执行；
+                // 此时保留 stderr 合并，因为 PTY 输出本身就是一条混合流。
+                val p = if (!RuntimeEnv.rootMode && ShizukuShell.isReady()) {
+                    ShizukuShell.exec(loginCmd, merge = true)
+                } else {
+                    execSu(loginCmd)
+                }
                 oauthProcess = p
                 ptyRunning = true
                 val ansiRe = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
@@ -360,6 +366,8 @@ fun AgySession.startOAuthLogin() {
 
                 // 收尾：以 AccountVault.readActiveToken() 为唯一依据，同步账号仓库并刷新状态
                 repairTokenIfNeeded()
+                // 免 root 下 CLI 由 Shizuku(root) 写出 token，属主/权限可能让 App 读不到，这里统一修正
+                AccountVault.fixTokenPerms()
                 val tokenObj = AccountVault.readActiveToken()
                 if (tokenObj != null) {
                     val saved = AccountVault.syncActive(context, proxyUrl)

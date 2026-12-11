@@ -48,7 +48,7 @@ object MemoryStore {
                         .put("updatedAt", item.updatedAt),
                 )
             }
-            File(ctx.filesDir, FILE_NAME).writeText(arr.toString())
+            File(ctx.filesDir, FILE_NAME).let { AtomicFileWriter.writeText(it, arr.toString()) }
         }
     }
 }

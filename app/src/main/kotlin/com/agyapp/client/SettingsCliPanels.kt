@@ -199,6 +199,24 @@ fun PluginManagerPanel(s: AgySession) {
             title = { Text(text = "刷新插件列表", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
             onClick = { reload() },
         )
+        Divider()
+        Item(
+            title = { Text(text = "修复插件网络", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+            summary = { Text(text = "给已装插件的二进制打 resolv.conf 补丁并重写 DNS（登录报错时点一下）", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            onClick = {
+                statusMsg = "正在修复…"
+                kotlin.concurrent.thread {
+                    val (dns, n) = runCatching {
+                        val ctx = AppCtx.get()
+                        val d = if (ctx != null) PluginNet.writeResolvConf(ctx) else ""
+                        val cnt = if (ctx != null) PluginNet.patchAllInstalled(ctx) else 0
+                        d to cnt
+                    }.getOrDefault("" to 0)
+                    val dnsLine = dns.lineSequence().firstOrNull { it.startsWith("nameserver") }?.removePrefix("nameserver ")?.trim().orEmpty()
+                    statusMsg = "已修复 $n 个二进制；DNS=${dnsLine.ifBlank { "默认" }}"
+                }
+            },
+        )
     }
 
     Spacer(Modifier.height(12.dp))

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -103,16 +104,11 @@ fun AccountStatusAndPingCard(
     }
 
     Group(title = "账号管理") {
-        // 当前账号概览
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-        ) {
-            AccountAvatar(account = activeAcc, size = 40.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
+        // 当前账号概览：头像走 icon 槽，状态走 trailing 的 ItemValue
+        Item(
+            icon = { AccountAvatar(account = activeAcc, size = 40.dp) },
+            iconSize = 40.dp,
+            title = {
                 Text(
                     text = activeAcc?.displayName?.ifBlank { activeAcc.email } ?: "未登录 Google 账号",
                     kind = CouiTextKind.ItemTitle,
@@ -120,6 +116,8 @@ fun AccountStatusAndPingCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            },
+            summary = {
                 Text(
                     text = tokenStatus,
                     kind = CouiTextKind.ItemSummary,
@@ -127,24 +125,30 @@ fun AccountStatusAndPingCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-        }
+            },
+            trailing = {
+                if (activeAcc != null) {
+                    Text(
+                        text = "退出登录",
+                        kind = CouiTextKind.ItemValue,
+                        color = ThemeTokens.danger(isDark),
+                        modifier = Modifier
+                            .clickable { s.removeAccount(activeAcc.id) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+            },
+        )
 
         // 多账号切换列表（仅在有多个账号或非当前账号时展示，避免与顶部重复）
         if (savedAccounts.size > 1) {
             savedAccounts.forEach { acc ->
                 val isActive = acc.id == s.activeAccountId || (s.activeAccountId == null && acc == activeAcc)
                 Divider()
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !isActive) { s.switchAccount(acc.id) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    AccountAvatar(account = acc, size = 32.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
+                Item(
+                    icon = { AccountAvatar(account = acc, size = 32.dp) },
+                    iconSize = 32.dp,
+                    title = {
                         Text(
                             text = acc.displayName.ifBlank { acc.email.ifBlank { acc.id } },
                             kind = CouiTextKind.ItemTitle,
@@ -152,33 +156,29 @@ fun AccountStatusAndPingCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (acc.email.isNotBlank() && acc.email != acc.displayName) {
+                    },
+                    summary = if (acc.email.isNotBlank() && acc.email != acc.displayName) {
+                        { Text(text = acc.email, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    } else null,
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isActive) {
+                                Text(text = "当前", kind = CouiTextKind.ItemValue, color = ThemeTokens.success(isDark))
+                                Spacer(Modifier.width(12.dp))
+                            }
                             Text(
-                                text = acc.email,
-                                kind = CouiTextKind.ItemSummary,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                text = "删除",
+                                kind = CouiTextKind.ItemValue,
+                                color = ThemeTokens.danger(isDark),
+                                modifier = Modifier
+                                    .clickable { s.removeAccount(acc.id) }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
                             )
                         }
-                    }
-                    if (isActive) {
-                        Text(
-                            text = "当前使用",
-                            kind = CouiTextKind.ItemSummary,
-                            color = ThemeTokens.success(isDark),
-                        )
-                    } else {
-                        Text(
-                            text = "删除",
-                            kind = CouiTextKind.ItemSummary,
-                            color = ThemeTokens.danger(isDark),
-                            modifier = Modifier
-                                .clickable { s.removeAccount(acc.id) }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                        )
-                    }
-                }
+                    },
+                    onClick = { if (!isActive) s.switchAccount(acc.id) },
+                    enabled = !isActive,
+                )
             }
         }
 
@@ -186,6 +186,18 @@ fun AccountStatusAndPingCard(
         Item(
             title = { Text(text = "添加新账号", kind = CouiTextKind.ItemTitle, color = cs.accent) },
             summary = { Text(text = "保留当前账号并登录新 Google 账号", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            trailing = {
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.size(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.material3.Icon(
+                        imageVector = com.itos.coui.icons.CouiIcons.Outlined.Next,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant,
+                    )
+                }
+            },
             onClick = onAddAccount,
         )
         Divider()

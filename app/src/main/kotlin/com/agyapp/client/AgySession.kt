@@ -131,12 +131,9 @@ internal class RunCtx(
  */
 class AgySession(internal val context: Context) {
 
-    val workspaces = mutableStateListOf(
-        Workspace("余额岛", "/data/local/tmp/eta/balance-island"),
-        Workspace("NexioUI", "/data/local/tmp/eta/NexioUI"),
-        Workspace("agyapp", "/data/local/tmp/eta/agyapp"),
-        Workspace("整个 eta", "/data/local/tmp/eta"),
-    )
+    val workspaces = mutableStateListOf<Workspace>().apply {
+        DefaultWorkspaces.seed(context).forEach { (label, path) -> add(Workspace(label, path)) }
+    }
 
     internal val store = SessionStore(File(context.filesDir, "sessions.json"))
     val sessions = mutableStateListOf<Session>()
@@ -285,7 +282,8 @@ class AgySession(internal val context: Context) {
             }
             out
         } finally {
-            if (p.isAlive) p.destroyForcibly()
+            // ShizukuRemoteProcess.isAlive() 会抛 IllegalArgumentException，必须包裹
+            runCatching { if (p.isAlive) p.destroyForcibly() }
         }
     } ?: ""
     internal val clock = SimpleDateFormat("HH:mm", Locale.getDefault())

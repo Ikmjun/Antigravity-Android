@@ -1,0 +1,106 @@
+package com.agyapp.client
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.nio.charset.Charset
+import java.util.Locale
+import java.util.regex.Pattern
+
+/**
+ * 通用工具三件套，忠实移植自 droidgravity `com.agy.util`（AtomicFileWriter / SensitiveDataRedactor / StreamDrain）。
+ * 用 Kotlin 重写，行为与原件一致，便于在 agyapp 里直接复用。
+ */
+
+/** 原子写：先写同目录临时文件并 fsync，再 rename 覆盖，读者永远看到完整内容。对应 droidgravity AtomicFileWriter。 */
+internal object AtomicFileWriter {
+
+    fun writeText(target: File, content: String) {
+        val dir = target.parentFile
+        if (dir != null && !dir.exists() && !dir.mkdirs()) return
+        val tmp = File(dir, target.name + ".tmp")
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(content.toByteArray(Charset.forName("UTF-8")))
+                out.flush()
+                out.fd.sync()
+            }
+        } catch (e: Exception) {
+            runCatching { tmp.delete() }
+            return
+        }
+        if (tmp.renameTo(target)) return
+        if (target.delete() && tmp.renameTo(target)) return
+        runCatching { tmp.delete() }
+    }
+
+    fun writeBytes(file: File, data: ByteArray): Boolean {
+        val dir = file.parentFile
+        var tmp: File? = null
+        return try {
+            tmp = File.createTempFile(file.name + ".", ".tmp", dir)
+            FileOutputStream(tmp).use { it.write(data) }
+            if (!tmp.renameTo(file)) {
+                FileOutputStream(file).use { it.write(data) }
+                runCatching { tmp.delete() }
+            }
+            true
+        } catch (e: Exception) {
+            runCatching { tmp?.delete() }
+            false
+        }
+    }
+}
+
+/** 日志脱敏：URL 只留 scheme/host/port，token/secret/Bearer/Cookie 等字段替换成 <redacted>。对应 SensitiveDataRedactor。 */
+internal object SensitiveDataRedactor {
+
+    private val URL = Pattern.compile("(?i)(?:https?|wss?)://[^\\s\"'<>]+")
+    private val SECRET_FIELD = Pattern.compile(
+        "(?i)([\"]?(?:access[_-]?token|refresh[_-]?token|id[_-]?token|" +
+            "csrf[_-]?token|auth[_-]?token|oauth[_-]?token|client[_-]?secret|" +
+            "device[_-]?code|code[_-]?verifier|session[_-]?state|password|passwd|" +
+            "api[_-]?key|secret)[\"]?\\s*[:=]\\s*[\"]?)([^\"'\\s,;&}]+)",
+    )
+    private val SENSITIVE_HEADER = Pattern.compile(
+        "(?i)([\"]?(?:authorization|cookie)[\"]?\\s*[:=]\\s*)[^,}\\r\\n]+",
+    )
+    private val BEARER = Pattern.compile("(?i)(\\bBearer\\s+)[A-Za-z0-9._~+/-]+=*")
+
+    fun safeUrl(value: String?): String {
+        if (value.isNullOrEmpty()) return "<url>"
+        return try {
+            val uri = android.net.Uri.parse(value)
+            val scheme = uri.scheme ?: return "<url>"
+            val host = uri.host
+            if (host.isNullOrEmpty()) return "<url>"
+            val sb = StringBuilder().append(scheme.lowercase(Locale.US)).append("://").append(host)
+            if (uri.port >= 0) sb.append(':').append(uri.port)
+            sb.append("/<redacted>").toString()
+        } catch (e: Exception) {
+            "<url>"
+        }
+    }
+
+    fun redactLine(line: String?): String? {
+        if (line.isNullOrEmpty()) return line
+        val m = URL.matcher(line)
+        val out = StringBuffer()
+        while (m.find()) m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(safeUrl(m.group())))
+        m.appendTail(out)
+        var redacted = SECRET_FIELD.matcher(out.toString()).replaceAll("$1<redacted>")
+        redacted = SENSITIVE_HEADER.matcher(redacted).replaceAll("$1<redacted>")
+        return BEARER.matcher(redacted).replaceAll("$1<redacted>")
+    }
+}
+
+/** 丢弃一个进程输出流，防止子进程因管道写满而阻塞。对应 droidgravity StreamDrain。 */
+internal object StreamDrain {
+    @Throws(java.io.IOException::class)
+    fun drain(input: InputStream) {
+        val buf = ByteArray(8192)
+        while (input.read(buf) > 0) {
+            // discard process output
+        }
+    }
+}

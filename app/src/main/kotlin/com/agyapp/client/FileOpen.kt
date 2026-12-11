@@ -38,8 +38,8 @@ internal fun openLocalFile(ctx: Context, rawPath: String): Boolean {
     val candidates = buildList {
         add(path)
         if (!path.startsWith("/")) {
-            add("/data/local/tmp/eta/agyapp/$path")
-            add("/data/local/tmp/eta/$path")
+            // 相对路径按「当前工作区根」与「下载目录」补齐
+            add("${DefaultWorkspaces.root(ctx)}/$path")
         }
         add("/sdcard/Download/$name")
         add("/storage/emulated/0/Download/$name")

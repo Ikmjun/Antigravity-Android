@@ -26,9 +26,8 @@ class AcpClient(
     fun start(command: String): Boolean {
         stop()
         return runCatching {
-            val p = ProcessBuilder("/system/bin/su", "-c", command)
-                .redirectErrorStream(true)
-                .start()
+            // 走统一运行时：root 用 su，免 root 用 Shizuku（shell/root 身份），并合并 stderr。
+            val p = RuntimeEnv.exec(command, merge = true)
             proc = p
             out = BufferedWriter(OutputStreamWriter(p.outputStream, Charsets.UTF_8))
             Thread { readLoop(p) }.start()
@@ -36,7 +35,8 @@ class AcpClient(
         }.getOrDefault(false)
     }
 
-    fun alive(): Boolean = proc?.isAlive == true
+    /** ShizukuRemoteProcess.isAlive() 在进程未退出时会抛 IllegalArgumentException（其 exitValue 实现所致），这里兜住。 */
+    fun alive(): Boolean = runCatching { proc?.isAlive == true }.getOrDefault(false)
 
     fun request(method: String, params: JSONObject, cb: (JSONObject?) -> Unit) {
         val id = nextId.getAndIncrement()
@@ -54,7 +54,7 @@ class AcpClient(
 
     fun stop() {
         runCatching { proc?.destroy() }
-        runCatching { ProcessBuilder("/system/bin/su", "-c", "pkill -f 'agy acp'").start().waitFor() }
+        runCatching { RuntimeEnv.exec("pkill -f 'agy acp'", merge = true).waitFor() }
         proc = null
         out = null
         synchronized(lock) { pending.clear() }

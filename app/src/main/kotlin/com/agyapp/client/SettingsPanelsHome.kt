@@ -97,6 +97,151 @@ import kotlin.math.roundToInt
 /** 设置页首页/外观/工作区面板。从 SettingsScreen 的 SettingsPage 分支整段搬出来，布局未改动。 */
 
 /** 设置页「Home」面板 */
+/**
+ * 运行时环境：Root / 免 Root 切换。
+ * Root：/data/local/tmp + su，全功能（跑原生二进制、装插件、改系统）。
+ * 免 Root：App 私有沙箱 + 不调 su，文件/账号/插件管理可用；执行 agent 二进制需 Shizuku。
+ */
+@Composable
+private fun RuntimeModeCard(s: AgySession) {
+    val cs = CouiTheme.colorScheme
+    val ctx = LocalContext.current
+    var rootMode by remember { mutableStateOf(RuntimeEnv.rootMode) }
+
+    fun applyMode(target: Boolean) {
+        RuntimeEnv.setRootMode(ctx, target)
+        rootMode = target
+        s.client?.stop(); s.client = null
+        s.refreshRuntime()
+        s.refreshAccounts()
+        android.widget.Toast.makeText(
+            ctx,
+            if (target) "已切到 Root 环境" else "已切到免 Root 环境",
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    Group(
+        title = "运行时环境",
+        footer = if (rootMode) null else "免 Root 环境执行 agent 需 Shizuku 保持运行",
+    ) {
+        // 开关行：COUI 规范用 Switch 放在 trailing，而不是整行点击
+        Item(
+            title = {
+                Text(
+                    text = if (rootMode) "Root 环境" else "免 Root 环境",
+                    kind = CouiTextKind.ItemTitle,
+                    color = cs.onSurface,
+                )
+            },
+            summary = {
+                Text(
+                    text = if (rootMode)
+                        "数据在 /data/local/tmp，命令以 root 执行"
+                    else
+                        "数据在应用沙箱，不调用 su",
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurfaceVariant,
+                )
+            },
+            trailing = {
+                com.itos.coui.switch.Switch(
+                    checked = rootMode,
+                    onCheckedChange = { applyMode(it) },
+                )
+            },
+        )
+
+        Divider()
+        Item(
+            title = { Text(text = "当前落点", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+            trailing = {
+                Text(
+                    text = if (rootMode) "root" else "沙箱",
+                    kind = CouiTextKind.ItemValue,
+                    color = cs.onSurfaceVariant,
+                )
+            },
+        )
+
+        if (!rootMode) {
+            Divider()
+            Item(
+                title = {
+                    Text(
+                        text = if (ShizukuShell.state == 2) "Shizuku" else "Shizuku 未就绪",
+                        kind = CouiTextKind.ItemTitle,
+                        color = cs.onSurface,
+                    )
+                },
+                summary = {
+                    Text(
+                        text = ShizukuShell.statusText,
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                trailing = {
+                    if (ShizukuShell.state == 2) {
+                        Text(text = "已授权", kind = CouiTextKind.ItemValue, color = cs.accent)
+                    } else {
+                        Text(text = "去授权", kind = CouiTextKind.ItemValue, color = cs.accent)
+                    }
+                },
+                onClick = {
+                    if (ShizukuShell.state != 2) ShizukuShell.requestPermission()
+                    ShizukuShell.refresh()
+                },
+                enabled = ShizukuShell.state != 2,
+            )
+
+            if (ShizukuShell.state == 2) {
+                Divider()
+                var probe by remember { mutableStateOf<String?>(null) }
+                var running by remember { mutableStateOf(false) }
+                Item(
+                    title = {
+                        Text(
+                            text = if (running) "自检中…" else "自检",
+                            kind = CouiTextKind.ItemTitle,
+                            color = cs.onSurface,
+                        )
+                    },
+                    summary = {
+                        Text(
+                            text = probe ?: "用 Shizuku 执行 id 与二进制，验证链路",
+                            kind = CouiTextKind.ItemSummary,
+                            color = if (probe != null) cs.accent else cs.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    onClick = {
+                        if (!running) {
+                            running = true
+                            Thread {
+                                val r = runCatching {
+                                    val p = ShizukuShell.exec(
+                                        "id -u; echo /; ${RuntimeEnv.nativeBin()} --version 2>&1 | head -1",
+                                    )
+                                    val out = p.inputStream.bufferedReader().readText().trim()
+                                    p.waitFor()
+                                    out.replace('\n', ' ')
+                                }.getOrElse { "失败：${it.message}" }
+                                probe = r.take(120)
+                                running = false
+                            }.start()
+                        }
+                    },
+                    enabled = !running,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun HomePanel(
     s: AgySession,
@@ -112,6 +257,9 @@ internal fun HomePanel(
 ) {
     val cs = CouiTheme.colorScheme
     SettingsLazyList(pad) {
+                        item {
+                            RuntimeModeCard(s = s)
+                        }
                         item {
                             AccountStatusAndPingCard(
                                 s = s,

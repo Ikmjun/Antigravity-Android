@@ -19,13 +19,23 @@ android {
     }
 
     signingConfigs {
+        // 开源版：不把任何 keystore/口令写进仓库。
+        // 通过环境变量提供（CI 用 GitHub Secrets 注入）；未提供时回落到 debug 签名，保证能本地构建。
         create("shared") {
-            storeFile = file("/workspace/bingapp/ks.jks")
-            storePassword = "android"
-            keyAlias = "bingproxy"
-            keyPassword = "android"
+            val ksPath = System.getenv("AGY_KEYSTORE") ?: ""
+            if (ksPath.isNotBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("AGY_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("AGY_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("AGY_KEY_PASSWORD") ?: ""
+            }
         }
     }
+
+    // 有外部 keystore 就用 shared，否则用 debug 默认签名（开源仓库裸构建可跑）
+    val releaseSigning = if (System.getenv("AGY_KEYSTORE")?.isNotBlank() == true
+        && file(System.getenv("AGY_KEYSTORE")!!).exists()) signingConfigs.getByName("shared")
+        else signingConfigs.getByName("debug")
 
     buildTypes {
         debug {
@@ -35,7 +45,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("shared")
+            signingConfig = releaseSigning
         }
         // 性能包：和 debug 同一套签名与混淆配置，唯一区别是 debuggable = false。
         // Compose 在 debuggable 下会额外做大量调试记录，这是「装完很卡」的主要来源。
@@ -43,7 +53,8 @@ android {
             initWith(getByName("debug"))
             isDebuggable = false
             matchingFallbacks += listOf("debug")
-            signingConfig = signingConfigs.getByName("shared")
+            signingConfig = releaseSigning
+            versionNameSuffix = "-fast"
         }
     }
 
@@ -89,6 +100,10 @@ dependencies {
 
     // 端侧中文 OCR 兜底（无障碍/VH 均不可用时）
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+
+    // Shizuku：免 root 时用 shell(uid2000) 身份执行 agent 二进制（Android 禁止 app 直接执行 app_data_file 的 ELF）
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 
     testImplementation("junit:junit:4.13.2")
 }

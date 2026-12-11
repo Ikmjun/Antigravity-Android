@@ -46,8 +46,8 @@ internal data class MarketplacePlugin(
 
 internal object PluginMarket {
 
-    private const val HOME = "/data/local/tmp/agy/home"
-    private val marketDir = File("$HOME/.gemini/antigravity-cli/cache/marketplaces")
+    private val HOME: String get() = RuntimeEnv.homeDir()
+    private val marketDir: File get() = File("$HOME/.gemini/antigravity-cli/cache/marketplaces")
 
     /** 市场名字 → 中文显示名 */
     private fun labelOf(dir: String) = when {
@@ -144,6 +144,14 @@ internal object PluginMarket {
             // 运行时装完默认是 disabled，不 enable 等于装了个摆设
             if (code == 0) {
                 runCatching { s.runCliWithCode("plugin enable ${shq(plugin.name)}") }
+                // 装完顺手把 Go 二进制的 /etc/resolv.conf 绝对路径 patch 成相对路径，
+                // 并写一份 $HOME/etc/resolv.conf，否则该插件 auth login 的 token 交换会卡在 DNS。
+                runCatching {
+                    AppCtx.get()?.let { ctx ->
+                        PluginNet.writeResolvConf(ctx)
+                        PluginNet.patchPlugin(ctx, plugin.name)
+                    }
+                }
             }
             val text = out.lines()
                 .filterNot { it.startsWith("ERROR: logging before google.Init") }

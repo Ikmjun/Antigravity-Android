@@ -30,6 +30,9 @@ class AgyApp : Application() {
         super.onCreate()
         // 崩溃兜底：尽早安装（幂等），失败的异常仍会交给系统原 handler
         CrashLogger.install(this)
+        AppCtx.init(this)
+        RuntimeEnv.load(this)
+        runCatching { ShizukuShell.init(this) }
         AppPrefs.init(this)
         SecurityAuditStore.init(this)
         bridge = PhoneBridgeServer(this) {

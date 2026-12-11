@@ -217,8 +217,7 @@ internal fun AgySession.sha512OfPath(path: String): String {
     }
 
     /** 拉官方 manifest，下载 android_arm64 原生包并安装到 /data/local/tmp/agy/bin。 */
-fun AgySession.downloadRuntime() {
-        if (initializing) return
+fun AgySession.downloadRuntime() {        if (initializing) return
         initializing = true
         downloadProgress = 0f
         initLog = "读取版本清单…"
@@ -358,10 +357,11 @@ fun AgySession.downloadRuntime() {
                     failDownload("解包失败：缺少 tar")
                     return@Thread
                 }
+                val agyRoot = RuntimeEnv.agyRoot()
                 val unpackP = execSu(
-                    "mkdir -p /data/local/tmp/agy/bin /data/local/tmp/agy/tmp && " +
-                        "rm -rf /data/local/tmp/agy/tmp/* && " +
-                        "$tarCmd -xzf ${shq(tgz.absolutePath)} -C /data/local/tmp/agy/tmp 2>&1",
+                    "mkdir -p $agyRoot/bin $agyRoot/tmp && " +
+                        "rm -rf $agyRoot/tmp/* && " +
+                        "$tarCmd -xzf ${shq(tgz.absolutePath)} -C $agyRoot/tmp 2>&1",
                 )
                 val unpackOut = unpackP.inputStream.bufferedReader().readText()
                 val unpackCode = unpackP.waitFor()
@@ -371,7 +371,7 @@ fun AgySession.downloadRuntime() {
                 }
 
                 // 5. 解包后校验产物
-                val extracted = "/data/local/tmp/agy/tmp/antigravity"
+                val extracted = "$agyRoot/tmp/antigravity"
                 val sizeP = execSu("if [ -f $extracted ]; then wc -c < $extracted; else echo -1; fi")
                 val binSize = sizeP.inputStream.bufferedReader().readText().trim().toLongOrNull() ?: -1L
                 sizeP.waitFor()
@@ -454,7 +454,8 @@ fun AgySession.initRuntime() = downloadRuntime()
 fun AgySession.refreshRuntime() {
         repairTokenIfNeeded()
         runtimeReady = File(NATIVE).exists()
-        suReady = File("/system/bin/su").exists()
+        // 免 root 环境不需要 su；这里反映「当前环境是否具备执行原生二进制的权限」
+        suReady = RuntimeEnv.canExecNative() && File("/system/bin/su").exists()
         a11yReady = AgyAccessibilityService.isReady()
         bridgePort = PhoneBridgeServer.activePort
         val activeObj = AccountVault.readActiveToken()
@@ -464,17 +465,7 @@ fun AgySession.refreshRuntime() {
     }
 
 
-internal fun AgySession.execSu(cmd: String): Process {
-    var last: java.io.IOException? = null
-    for (path in SU_CANDIDATES) {
-        try {
-            return ProcessBuilder(path, "-c", cmd).redirectErrorStream(true).start()
-        } catch (e: java.io.IOException) {
-            last = e
-        }
-    }
-    throw last ?: java.io.IOException("找不到可执行的 su")
-}
+internal fun AgySession.execSu(cmd: String): Process = RuntimeEnv.exec(cmd)
 
 fun AgySession.ensureWorkspaceDocs(host: String) {
     runCatching {
@@ -485,9 +476,9 @@ fun AgySession.ensureWorkspaceDocs(host: String) {
     }
 }
 
-/** 官方 android_arm64 构建（bionic，可直接在 Android 跑，不需要 chroot）。 */
-internal const val NATIVE = "/data/local/tmp/agy/bin/antigravity"
-internal const val HOME_DIR = "/data/local/tmp/agy/home"
+/** 官方 android_arm64 构建（bionic，可直接在 Android 跑，不需要 chroot）。落点随运行时环境切换。 */
+internal val NATIVE: String get() = RuntimeEnv.nativeBin()
+internal val HOME_DIR: String get() = RuntimeEnv.homeDir()
 internal const val MANIFEST =
     "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/android_arm64.json"
 internal val SU_CANDIDATES = listOf("/system/bin/su", "/debug_ramdisk/su", "/system/xbin/su", "su")

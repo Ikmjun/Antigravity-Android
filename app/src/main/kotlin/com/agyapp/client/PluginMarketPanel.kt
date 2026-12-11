@@ -362,6 +362,7 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
     authPlugin?.let { name ->
         PluginAuthSheet(
             pluginName = name,
+            proxyUrl = s.proxyUrl,
             visibleState = authVisible,
             onDismiss = { authVisible.value = false; reloadInstalled() },
             onFinished = { msg -> message = msg; reloadInstalled() },
