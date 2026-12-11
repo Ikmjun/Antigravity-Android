@@ -1,9 +1,0 @@
-# agyapp (`com.agyapp.client`) 工程说明
-
-1. **项目定位**：本工程为 `com.agyapp.client`（Jetpack Compose + COUI-Kit + ACP 协议客户端），用于 Android 端与 agy CLI 交互。
-2. **构建方式**：
-   ```sh
-   cd /workspace/agyapp && sh build.sh assembleDebug
-   ```
-3. **运行目录保护**：请勿修改或删除 `/data/local/tmp/agy` 下的运行时二进制与 `home` 目录（包含登录凭据与账号状态）。
-4. **代码风格与 UI 规范**：遵循项目内 `docs/FIX-PROMPT.md` 与 COUI-Kit 组件规范；改动保持最小范围，不顺手重构无关代码。

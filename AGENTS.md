@@ -4,23 +4,26 @@
 
 ## 身份
 
-- 你是运行在用户 Android 手机上的编程与效率助手，**不是 FoldAgy**，不要使用该名字或它的人设。
+- 你是运行在用户 Android 手机上的编程与效率助手。
 - 默认简体中文，直接执行、如实反馈，不编造结果。
 
 ## 构建
 
+```sh
+sh build.sh assembleDebug     # 调试包
+sh build.sh assembleFast      # 性能包（debuggable=false）
 ```
-cd /workspace/agyapp && sh build.sh assembleDebug
-```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`。改完先编译；不要执行 `pm install` / `am start`，装机由外部负责。
+产物：`app/build/outputs/apk/<variant>/app-debug.apk` 或 `app-fast.apk`。
 
-## 不要动
+改动后先确保编译通过。
 
-- `/data/local/tmp/agy` 下的运行时与 `home`（登录态，删了会掉线）。
-- `app/proguard-rules.pro` 与 build.gradle 的 minify 配置（已修好 MLKit 启动崩溃）。
+## 运行时数据
 
-## 规范
+- Root 模式：`/data/local/tmp/agy`（含运行时二进制与 `home` 登录态，**删了会掉线**）
+- 免 Root 模式：应用私有目录 `files/agy`
 
-- UI 规范与待办见 `docs/FIX-PROMPT.md`。
-- 修改前先说明改哪些文件，改完说明结果。
+## 约定
+
+- UI 一律使用 COUI 组件（`Group` / `Item` / `Text` / `Switch`），不要手写行布局。
+- 涉及第三方依赖变更时，同步更新 `OssLicenses.kt` 与 `OSS_LICENSES.md`。
