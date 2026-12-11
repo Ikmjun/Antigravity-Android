@@ -7,7 +7,8 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 
 /**
- * 插件 CLI 的网络环境准备（对齐 DroidGravity 的 resolv_redirect + DnsCollector）。
+ * 插件 CLI 的网络环境准备（resolv.conf 相对路径 patch 的思路参考 DroidGravity
+ * `modules/patches/groups/resolv/resolv_redirect.py`，Apache-2.0）。
  *
  * 背景：插件 CLI 是**静态 Go 二进制**，其纯 Go 解析器硬读 "/etc/resolv.conf"，
  * 而 Android 上这个文件不存在（/etc -> 只读 /system/etc），于是退回 ::1:53 报

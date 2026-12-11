@@ -1,0 +1,94 @@
+package com.agyapp.client
+
+/**
+ * 应用使用到的第三方开源组件与其许可证。
+ * 修改依赖时请同步更新这里（build.gradle.kts 与 OSS_LICENSES.md 保持一致）。
+ */
+internal data class OssComponent(
+    val name: String,
+    val version: String,
+    val license: String,
+    val url: String,
+    val note: String = "",
+)
+
+internal object OssLicenses {
+
+    /** 本应用自身的许可证。 */
+    const val APP_LICENSE = "Apache License 2.0"
+    const val APP_LICENSE_URL = "https://www.apache.org/licenses/LICENSE-2.0"
+
+    val components: List<OssComponent> = listOf(
+        OssComponent(
+            name = "AndroidX Core",
+            version = "1.19.1",
+            license = "Apache-2.0",
+            url = "https://developer.android.com/jetpack/androidx",
+        ),
+        OssComponent(
+            name = "AndroidX Activity Compose",
+            version = "1.12.0",
+            license = "Apache-2.0",
+            url = "https://developer.android.com/jetpack/androidx/releases/activity",
+        ),
+        OssComponent(
+            name = "Jetpack Compose（Foundation / Runtime / UI / Animation）",
+            version = "1.13.0",
+            license = "Apache-2.0",
+            url = "https://developer.android.com/jetpack/compose",
+        ),
+        OssComponent(
+            name = "Jetpack Compose Material 3",
+            version = "1.5.0",
+            license = "Apache-2.0",
+            url = "https://developer.android.com/jetpack/compose",
+        ),
+        OssComponent(
+            name = "COUI / COUI Icons（界面组件库）",
+            version = "17.0.0",
+            license = "MPL-2.0",
+            url = "https://github.com/itoseo/COUI-Kit",
+            note = "MPL-2.0：修改其源码文件需以同许可证公开该文件",
+        ),
+        OssComponent(
+            name = "Coil（图片加载，含 SVG 支持）",
+            version = "2.7.0",
+            license = "Apache-2.0",
+            url = "https://github.com/coil-kt/coil",
+        ),
+        OssComponent(
+            name = "ML Kit 中文文本识别",
+            version = "16.0.1",
+            license = "Google APIs Terms / ML Kit Terms",
+            url = "https://developers.google.com/ml-kit/terms",
+            note = "端侧 OCR 兜底；受 Google ML Kit 服务条款约束",
+        ),
+        OssComponent(
+            name = "Shizuku API / Provider",
+            version = "13.1.5",
+            license = "Apache-2.0",
+            url = "https://github.com/RikkaApps/Shizuku-API",
+            note = "免 Root 模式下以 shell 身份执行 agent",
+        ),
+        OssComponent(
+            name = "Kotlin 标准库",
+            version = "随构建工具链",
+            license = "Apache-2.0",
+            url = "https://github.com/JetBrains/kotlin",
+        ),
+        OssComponent(
+            name = "DroidGravity",
+            version = "代码移植（AtomicFileWriter / SensitiveDataRedactor / StreamDrain）",
+            license = "Apache-2.0",
+            url = "https://github.com/dharshan-X/droidgravity",
+            note = "已移植为 Kotlin 实现；resolv.conf 相对路径 patch 思路亦参考该项目",
+        ),
+        OssComponent(
+            name = "Google Antigravity CLI",
+            version = "运行时按需下载，未随应用分发",
+            license = "Google 服务条款",
+            url = "https://antigravity.google/",
+            note = "本应用仅作为客户端，不含其二进制",
+        ),
+    )
+}

@@ -1,0 +1,37 @@
+# NOTICE
+
+agyapp
+Copyright 2026 agyapp contributors
+
+This product includes software developed by third parties, as listed below.
+
+---
+
+## DroidGravity
+
+- Project: DroidGravity (Antigravity for Android)
+- Source: https://github.com/dharshan-X/droidgravity
+- License: Apache License 2.0
+
+Portions of the following source file are derived from DroidGravity's
+`app/src/main/java/com/agy/util` package:
+
+- `app/src/main/kotlin/com/agyapp/client/Utils.kt`
+  - `AtomicFileWriter` — derived from `com.agy.util.AtomicFileWriter`
+  - `SensitiveDataRedactor` — derived from `com.agy.util.SensitiveDataRedactor`
+  - `StreamDrain` — derived from `com.agy.util.StreamDrain`
+
+These components were re-implemented in Kotlin with equivalent behavior.
+Modifications: language port (Java → Kotlin), Android/Kotlin API adaptation,
+and integration with agyapp's runtime environment.
+
+The technique of rewriting the absolute path `/etc/resolv.conf` to a relative
+path in static Go binaries (used by `PluginNet.kt`) was informed by DroidGravity's
+`modules/patches/groups/resolv/resolv_redirect.py`.
+
+---
+
+## Other third-party components
+
+See `OSS_LICENSES.md` and the in-app page
+(Settings → 运行环境与关于 → 开源许可).

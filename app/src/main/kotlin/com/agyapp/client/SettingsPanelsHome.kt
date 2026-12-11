@@ -565,6 +565,17 @@ internal fun HomePanel(
                                     showArrow = true,
                                     onClick = openLogs,
                                 )
+                                Divider()
+                                val ossSheet = remember { mutableStateOf(false) }
+                                SettingItem(
+                                    title = "开源许可",
+                                    value = "${OssLicenses.components.size} 项",
+                                    valueColor = cs.onSurfaceVariant,
+                                    icon = CouiIcons.Outlined.Info,
+                                    showArrow = true,
+                                    onClick = { ossSheet.value = true },
+                                )
+                                OssLicensesSheet(visible = ossSheet)
                             }
                         }
                     }

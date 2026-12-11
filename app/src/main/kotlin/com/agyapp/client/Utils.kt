@@ -8,8 +8,11 @@ import java.util.Locale
 import java.util.regex.Pattern
 
 /**
- * 通用工具三件套，忠实移植自 droidgravity `com.agy.util`（AtomicFileWriter / SensitiveDataRedactor / StreamDrain）。
- * 用 Kotlin 重写，行为与原件一致，便于在 agyapp 里直接复用。
+ * 通用工具三件套，移植自 DroidGravity（https://github.com/dharshan-X/droidgravity）的
+ * `com.agy.util` 包（AtomicFileWriter / SensitiveDataRedactor / StreamDrain）。
+ *
+ * 原项目以 Apache License 2.0 授权；本文件为 Kotlin 改写（语言移植 + 适配），
+ * 许可证沿用 Apache-2.0。完整归属说明见仓库根目录 NOTICE。
  */
 
 /** 原子写：先写同目录临时文件并 fsync，再 rename 覆盖，读者永远看到完整内容。对应 droidgravity AtomicFileWriter。 */
