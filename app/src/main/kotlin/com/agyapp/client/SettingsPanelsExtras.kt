@@ -114,16 +114,14 @@ internal fun ExtensionsPanel(
     val cs = CouiTheme.colorScheme
     var skillsExpanded by remember { mutableStateOf(false) }
     SettingsLazyList(pad) {
-                        item { PluginManagerPanel(s) }
-
+                        // 市场入口放最上面：下面已装列表一长就把它顶出屏幕了
                         item {
-                            Spacer(Modifier.height(8.dp))
                             Group(title = "插件市场") {
                                 Item(
                                     title = { Text(text = "浏览插件市场", kind = CouiTextKind.ItemTitle, color = cs.accent) },
                                     summary = {
                                         Text(
-                                            text = "119 个可安装插件，点一下即装",
+                                            text = "119 个可安装插件，点一下即装；装完点卡片可授权",
                                             kind = CouiTextKind.ItemSummary,
                                             color = cs.onSurfaceVariant,
                                         )
@@ -131,7 +129,10 @@ internal fun ExtensionsPanel(
                                     onClick = { onNavigate(SettingsPage.PluginMarket) },
                                 )
                             }
+                            Spacer(Modifier.height(8.dp))
                         }
+
+                        item { PluginManagerPanel(s) }
 
                         // 内置 Skills：默认收起成一张卡片，点开才列出全部
                         item {
