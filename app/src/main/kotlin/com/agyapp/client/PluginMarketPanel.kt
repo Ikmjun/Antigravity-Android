@@ -75,6 +75,8 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
     var installing by remember { mutableStateOf<String?>(null) }
     var stage by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
+    val authVisible = remember { mutableStateOf(false) }
+    var authPlugin by remember { mutableStateOf<String?>(null) }
 
     // SVG 图标要单独的解码器，否则 77 个 SVG logo 全是空白
     val imageLoader = remember(ctx) {
@@ -306,7 +308,14 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                                     isInstalled = installed.containsKey(p.name),
                                     isInstalling = installing == p.id,
                                     imageLoader = imageLoader,
-                                    onAdd = { startInstall(p) },
+                                    onAdd = {
+                                        if (installed.containsKey(p.name)) {
+                                            authPlugin = p.name
+                                            authVisible.value = true
+                                        } else {
+                                            startInstall(p)
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -348,6 +357,15 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                 }
             }
         }
+    }
+
+    authPlugin?.let { name ->
+        PluginAuthSheet(
+            pluginName = name,
+            visibleState = authVisible,
+            onDismiss = { authVisible.value = false; reloadInstalled() },
+            onFinished = { msg -> message = msg; reloadInstalled() },
+        )
     }
 }
 
@@ -544,7 +562,7 @@ private fun PluginCell(
         when {
             isInstalling -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.4.dp, color = cs.accent)
             isInstalled -> Text(
-                text = "已装",
+                text = "授权",
                 kind = CouiTextKind.GroupFooter,
                 color = cs.accent.copy(alpha = 0.85f),
             )
