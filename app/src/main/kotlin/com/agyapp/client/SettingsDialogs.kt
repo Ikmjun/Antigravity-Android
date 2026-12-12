@@ -390,20 +390,30 @@ internal fun SettingsDialogHost(
 
             if (state.showLoginDialog) {
                 var codeText by remember { mutableStateOf("") }
+                // 登录成功 → 自动收起弹窗（失败时保留，让用户看到原因并重试）
+                LaunchedEffect(s.oauthResult) {
+                    if (s.oauthResult == "登录成功") {
+                        kotlinx.coroutines.delay(600)
+                        state.showLoginDialog = false
+                        s.oauthResult = ""
+                    }
+                }
                 val clip = androidx.compose.ui.platform.LocalClipboardManager.current
                 Dialog(
                     onDismissRequest = { state.showLoginDialog = false },
                     title = "Antigravity 登录",
                     dismissAction = CouiDialogAction("关闭", onClick = { state.showLoginDialog = false }),
                     confirmAction = CouiDialogAction(
-                        text = "提交授权码",
+                        // 提交期间置灰并改文案，避免重复点
+                        text = if (s.oauthSubmitting) "登录中…" else "提交授权码",
                         style = CouiButtonStyle.Primary,
+                        enabled = !s.oauthSubmitting,
                         onClick = {
                             val code = codeText.trim()
-                            if (code.isNotEmpty()) {
-                                s.submitOAuthCode(code)
-                                state.showLoginDialog = false
-                            }
+                            // 关键：提交后**不要关弹窗**。关掉就什么都看不到，
+                            // 用户不知道在等什么、成功没有。这里保持打开、显示转圈，
+                            // 成功后由下面的 LaunchedEffect 自动关闭。
+                            if (code.isNotEmpty()) s.submitOAuthCode(code)
                         },
                     ),
                 ) {
@@ -447,8 +457,28 @@ internal fun SettingsDialogHost(
                                 },
                             )
                         }
-                        if (s.initLog.isNotBlank()) {
-                            Text(
+                        when {
+                            s.oauthSubmitting -> Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = cs.accent,
+                                )
+                                Text(
+                                    text = "正在登录，请稍候…",
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                            s.oauthResult.isNotBlank() -> Text(
+                                text = s.oauthResult,
+                                kind = CouiTextKind.GroupFooter,
+                                color = if (s.oauthResult == "登录成功") cs.accent else CouiDestructive,
+                            )
+                            s.initLog.isNotBlank() -> Text(
                                 text = s.initLog,
                                 kind = CouiTextKind.GroupFooter,
                                 color = cs.onSurfaceVariant,

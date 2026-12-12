@@ -158,6 +158,9 @@ internal fun AgySession.hasValidTokenOnDisk(minMtimeSec: Long = 0L): Boolean {
 fun AgySession.submitOAuthCode(code: String) {
         val c = code.trim()
         if (c.isEmpty()) return
+        if (oauthSubmitting) return
+        oauthSubmitting = true
+        oauthResult = ""
         val submitSec = System.currentTimeMillis() / 1000L - 2L
         Thread {
             runCatching {
@@ -187,11 +190,22 @@ fun AgySession.submitOAuthCode(code: String) {
                 main.post {
                     refreshRuntime()
                     refreshAccounts()
-                    initLog = if (okRef.get()) "登录成功" else "未检测到有效凭据：可能授权码无效或已过期，请重新登录"
-                    runCatching { AccountVault.syncActive(context) }
+                    // oauthSubmitting 由 UI 在 oauthResult 变化后清零，这里先把结果写出来
+                    oauthResult = if (okRef.get()) {
+                        "登录成功"
+                    } else {
+                        "未检测到有效凭据：授权码可能无效或已过期，请重新登录"
+                    }
+                    oauthSubmitting = false
+                    initLog = oauthResult
+                    if (okRef.get()) runCatching { AccountVault.syncActive(context) }
                 }
             }.onFailure {
-                main.post { initLog = "提交授权码失败：${it.message}" }
+                main.post {
+                    oauthSubmitting = false
+                    oauthResult = "提交授权码失败：${it.message}"
+                    initLog = oauthResult
+                }
             }
         }.start()
     }

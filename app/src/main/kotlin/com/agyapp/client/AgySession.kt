@@ -181,6 +181,12 @@ class AgySession(internal val context: Context) {
     var oauthUrl by mutableStateOf("")
         internal set
     var oauthInProgress by mutableStateOf(false)
+
+    /** 已提交授权码、正在等凭据落盘。UI 用它显示转圈并阻止重复提交。 */
+    var oauthSubmitting by mutableStateOf(false)
+
+    /** 提交授权码后的结果提示；成功为 "登录成功"，失败为具体原因。空串表示暂无。 */
+    var oauthResult by mutableStateOf("")
         internal set
     internal var oauthProcess: Process? = null
     internal var oauthThread: Thread? = null

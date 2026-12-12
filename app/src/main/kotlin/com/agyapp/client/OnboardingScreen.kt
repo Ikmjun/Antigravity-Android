@@ -389,14 +389,13 @@ fun OnboardingScreen(
                     title = "Antigravity 登录",
                     dismissAction = CouiDialogAction("关闭", onClick = { showLoginDialog = false }),
                     confirmAction = CouiDialogAction(
-                        text = "提交授权码",
+                        text = if (s.oauthSubmitting) "登录中…" else "提交授权码",
                         style = CouiButtonStyle.Primary,
+                        enabled = !s.oauthSubmitting,
                         onClick = {
                             val code = codeState.text.toString().trim()
-                            if (code.isNotEmpty()) {
-                                s.submitOAuthCode(code)
-                                showLoginDialog = false
-                            }
+                            // 不关弹窗：保持打开、显示转圈，成功后自动收起
+                            if (code.isNotEmpty()) s.submitOAuthCode(code)
                         },
                     ),
                 ) {
@@ -445,7 +444,33 @@ fun OnboardingScreen(
                             state = codeState,
                             placeholder = "授权码输入框（可选）",
                         )
-                        if (s.initLog.isNotEmpty()) {
+                        if (s.oauthSubmitting) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = CouiTheme.colorScheme.accent,
+                                )
+                                Text(
+                                    text = "正在登录，请稍候…",
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else if (s.oauthResult.isNotBlank()) {
+                            Text(
+                                text = s.oauthResult,
+                                kind = CouiTextKind.GroupFooter,
+                                color = if (s.oauthResult == "登录成功") {
+                                    CouiTheme.colorScheme.accent
+                                } else {
+                                    CouiTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        } else if (s.initLog.isNotEmpty()) {
                             Text(
                                 text = s.initLog,
                                 kind = CouiTextKind.GroupFooter,
