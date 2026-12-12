@@ -29,6 +29,14 @@ internal data class MarketplacePlugin(
     val sha256: String,
     val category: String = "",
     val keywords: List<String> = emptyList(),
+    /** 许可证：官方以 Apache-2.0 / BSD-3-Clause 为主，合作方有 Proprietary、GPL 等 */
+    val license: String = "",
+    /** 源码仓库地址（官方 9/28、合作方 80/91 有） */
+    val repository: String = "",
+    /** 官方主页 */
+    val homepage: String = "",
+    /** 官方给的推荐用法：让用户装之前就知道它能干什么 */
+    val suggestedPrompts: List<String> = emptyList(),
 ) {
     val id: String get() = "$marketplace/$name"
 
@@ -37,6 +45,42 @@ internal data class MarketplacePlugin(
         if (name in GOOGLE_WORKSPACE) return "Google Workspace"
         if (category.isNotBlank()) return category
         return if (marketplace == "官方") "Google 官方" else "合作方插件"
+    }
+
+    /**
+     * 许可证的人话解释：装之前先知道这东西能不能放心用。
+     * 数据来自 marketplace.json 的真实 license 字段（官方 28 条里 26 条有，合作方 91 条里大部分有）。
+     */
+    val licenseNote: String get() = when {
+        license.isBlank() -> "许可证未标注"
+        license.equals("Proprietary", ignoreCase = true) -> "专有软件，使用受厂商条款限制"
+        license.startsWith("LicenseRef-", ignoreCase = true) -> "厂商自定义许可证，需查看条款"
+        license.startsWith("GPL", ignoreCase = true) -> "$license：开源，但分发受限"
+        license.startsWith("Apache", ignoreCase = true) || license.startsWith("MIT", ignoreCase = true)
+            || license.startsWith("BSD", ignoreCase = true) -> "$license：宽松开源许可"
+        else -> license
+    }
+
+    /** 是否闭源/专有：这类插件上传数据的行为更值得提醒。 */
+    val isProprietary: Boolean get() =
+        license.equals("Proprietary", ignoreCase = true) || license.startsWith("LicenseRef-", ignoreCase = true)
+
+    /**
+     * 装之前给用户看的一段说明：它能做什么、许可证、源码在不在。
+     * 数据全部来自市场清单，不猜。
+     */
+    fun briefLines(): List<String> = buildList {
+        if (suggestedPrompts.isNotEmpty()) {
+            add("可以用它做：")
+            suggestedPrompts.take(3).forEach { add("· $it") }
+        }
+        add("许可证：$licenseNote")
+        if (repository.isNotBlank()) {
+            add("源码仓库：$repository")
+        } else if (isProprietary) {
+            add("源码：未公开")
+        }
+        add("网络访问：调用时需联网并授权 Google 账号")
     }
 
     private companion object {
@@ -94,6 +138,14 @@ internal object PluginMarket {
                                 val kw = o.optJSONArray("keywords")
                                 if (kw == null) emptyList()
                                 else (0 until kw.length()).mapNotNull { k -> kw.optString(k).takeIf { it.isNotBlank() } }
+                            },
+                            license = o.optString("license"),
+                            repository = o.optString("repository"),
+                            homepage = o.optString("homepage"),
+                            suggestedPrompts = run {
+                                val sp = o.optJSONArray("suggestedPrompts")
+                                if (sp == null) emptyList()
+                                else (0 until sp.length()).mapNotNull { k -> sp.optString(k).takeIf { it.isNotBlank() } }
                             },
                         ),
                     )

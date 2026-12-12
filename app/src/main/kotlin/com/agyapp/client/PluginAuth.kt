@@ -77,6 +77,91 @@ internal object PluginAuth {
             out.contains("failed to obtain credentials", ignoreCase = true)
 
     /**
+     * 授权失败的原因分类。
+     *
+     * 原来所有失败都显示「授权失败 + 最后几行原始输出」，用户看不懂。
+     * 实际失败就那么几类，每一类都有对应动作，这里按特征串归类并给出该怎么处理。
+     */
+    data class AuthFailure(
+        /** 一句话原因 */
+        val title: String,
+        /** 可执行的下一步 */
+        val action: String,
+        /** 归类依据，调试时能看到命中了哪条 */
+        val kind: Kind,
+    ) {
+        enum class Kind { DNS, TLS, CodeExpired, Network, Unknown }
+    }
+
+    /** 把 CLI 的原始输出归类成一个可读的失败原因；识别不出就返回 Unknown。 */
+    fun classifyFailure(raw: String): AuthFailure {
+        val t = raw.lowercase()
+        return when {
+            // DNS：Go 的 resolver 报错，说明 resolv.conf 那条链路没通
+            t.contains("connection refused") ||
+                t.contains("no such host") ||
+                t.contains("server misbehaving") ||
+                t.contains("dial tcp") && t.contains(":53") ||
+                t.contains("lookup oauth2.googleapis.com") ->
+                AuthFailure(
+                    title = "DNS 解析失败：连不上 Google 的登录服务器",
+                    action = "点「修复插件网络」，然后重新授权",
+                    kind = AuthFailure.Kind.DNS,
+                )
+
+            // TLS：VPN 做了 MITM，Go 不认那张证
+            t.contains("x509") ||
+                t.contains("certificate signed by unknown authority") ||
+                t.contains("tls: failed to verify certificate") ->
+                AuthFailure(
+                    title = "证书不被信任：可能开了 VPN 并启用了抓包",
+                    action = "关掉 VPN 的 HTTPS 抓包（MITM），或换成不抓包的模式后重试",
+                    kind = AuthFailure.Kind.TLS,
+                )
+
+            // code 过期 / 已用：手机 127.0.0.1 共享，浏览器跳回时 CLI 已经消费掉了
+            t.contains("invalid_grant") ||
+                t.contains("expired") ||
+                t.contains("code was already redeemed") ->
+                AuthFailure(
+                    title = "授权码已失效或已被使用",
+                    action = "重新点「授权」，在浏览器里完成登录后不要手动粘贴授权码，等它自动完成",
+                    kind = AuthFailure.Kind.CodeExpired,
+                )
+
+            // 其他网络层
+            t.contains("timeout") ||
+                t.contains("deadline exceeded") ||
+                t.contains("network is unreachable") ||
+                t.contains("i/o timeout") ->
+                AuthFailure(
+                    title = "网络超时：连不上登录服务器",
+                    action = "检查网络后重试；如果一直失败，确认代理端口是否可用",
+                    kind = AuthFailure.Kind.Network,
+                )
+
+            else -> AuthFailure(
+                title = "授权失败",
+                action = "可以再试一次；若反复失败，把下面的原始输出反馈出来",
+                kind = AuthFailure.Kind.Unknown,
+            )
+        }
+    }
+
+    /** 把失败整理成给用户看的文本：原因 + 该做什么 + 原始输出（截断）。 */
+    fun failureText(raw: String): String {
+        val f = classifyFailure(raw)
+        val tail = cleanLines(raw)
+        return buildString {
+            append(f.title)
+            append("\n建议：").append(f.action)
+            if (tail.isNotBlank() && f.kind == AuthFailure.Kind.Unknown) {
+                append("\n\n原始输出：\n").append(tail.take(400))
+            }
+        }
+    }
+
+    /**
      * 插件里带的 CLI 可执行文件路径，找不到返回 null。
      * 目录是 `antigravity-cli/bin`（不是 `antigravity/bin`）；老版本写在后者，一起兜住。
      */
@@ -204,10 +289,10 @@ internal object PluginAuth {
             val out = outputSupplier()
             val clean = cleanLines(out)
             when {
-                !done -> "提交后 CLI 没在 30 秒内结束，可能授权码无效"
+                !done -> "提交后 CLI 没在 30 秒内结束。\n建议：重新点「授权」，在浏览器里完成登录后等它自动关闭，不要手动粘贴"
                 proc.exitValue() == 0 && !looksFailure(out) ->
                     "授权成功" + if (clean.isNotEmpty()) "\n$clean" else ""
-                else -> "授权失败" + if (clean.isNotEmpty()) "\n$clean" else ""
+                else -> failureText(out)
             }
         }.getOrElse { "提交失败：${it.message}" }
     }
@@ -315,17 +400,23 @@ internal fun PluginAuthSheet(
         // 两流分开读，避免「同一条流两个 reader 抢数据」，也避免 stderr 写满管道阻塞子进程。
         launch(Dispatchers.IO) {
             val sawFailure = java.util.concurrent.atomic.AtomicBoolean(false)
-            val errTail = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            // 累积整段 stderr（限长）：只留一行没法判断是 DNS、证书还是 code 过期
+            val errTail = java.util.concurrent.atomic.AtomicReference<String>("")
+            val errLines = java.util.Collections.synchronizedList(ArrayList<String>())
             // stderr：单独线程 drain
             val errJob = launch(Dispatchers.IO) {
                 try {
                     p.errorStream.bufferedReader().use { er ->
                         while (true) {
                             val line = er.readLine() ?: break
-                            if (PluginAuth.looksFailure(line)) {
-                                sawFailure.set(true)
-                                errTail.set(SensitiveDataRedactor.redactLine(line.trim()))
+                            val clean = SensitiveDataRedactor.redactLine(line.trim()).orEmpty()
+                            if (clean.isNotBlank()) {
+                                errLines.add(clean)
+                                // 只留最近 40 行，避免长跑进程把内存撑起来
+                                if (errLines.size > 40) errLines.removeAt(0)
+                                errTail.set(errLines.joinToString("\n"))
                             }
+                            if (PluginAuth.looksFailure(clean)) sawFailure.set(true)
                         }
                     }
                 } catch (_: Throwable) {
@@ -360,10 +451,21 @@ internal fun PluginAuthSheet(
                 if (!success) {
                     if (code == 0 && (sawSuccess || PluginAuth.looksSuccess(outBuf.toString()))) {
                         finishSuccess("授权成功")
-                    } else if (sawFailure.get()) {
-                        errTail.get()?.let {
-                            err = it
-                            result = "授权失败：" + it
+                    } else {
+                        val raw = errTail.get().orEmpty()
+                        if (sawFailure.get()) {
+                            val text = PluginAuth.failureText(raw)
+                            err = text
+                            result = text
+                        } else if (code != 0) {
+                            // 进程异常退出但没扫到明确的失败标记：也要给结论，不能静默
+                            val text = if (raw.isBlank()) {
+                                "授权进程异常退出（退出码 $code）\n建议：重新点「授权」再试一次"
+                            } else {
+                                PluginAuth.failureText(raw)
+                            }
+                            err = text
+                            result = text
                         }
                     }
                 }

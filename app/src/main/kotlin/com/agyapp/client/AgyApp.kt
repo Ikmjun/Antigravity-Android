@@ -42,6 +42,8 @@ class AgyApp : Application() {
         Thread({ runCatching { reportPendingCrashes() } }, "agy-crash-report").apply { isDaemon = true }.start()
         // 日志清道夫：CLI 自己不轮转日志（实测 855 个文件 / 22MB），这里每 6 小时最多清一次
         Thread({ runCatching { LogJanitor.maybeRun(this) } }, "agy-log-janitor").apply { isDaemon = true }.start()
+        // 插件二进制备份清理：早期 patch 逻辑会把 .orig 也当待 patch 对象，叠出多层备份
+        Thread({ runCatching { PluginNet.pruneNestedBackups() } }, "agy-plugin-prune").apply { isDaemon = true }.start()
     }
 
     /** 上次运行留下的崩溃记录：只打日志，不弹窗，避免干扰启动流程。 */

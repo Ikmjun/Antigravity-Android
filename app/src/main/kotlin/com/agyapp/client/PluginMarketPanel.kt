@@ -43,6 +43,9 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.SvgDecoder
 import coil.request.ImageRequest
+import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
@@ -77,13 +80,26 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
     var message by remember { mutableStateOf<String?>(null) }
     val authVisible = remember { mutableStateOf(false) }
     var authPlugin by remember { mutableStateOf<String?>(null) }
+    // 插件健康状态：装完之后到底能不能用（可用 / 待授权 / 不可用）
+    var health by remember { mutableStateOf<Map<String, PluginHealth>>(emptyMap()) }
+    var checkingHealth by remember { mutableStateOf(false) }
+    // 装之前的说明弹层：点「添加」先看它能做什么、许可证、源码在不在
+    var detailPlugin by remember { mutableStateOf<MarketplacePlugin?>(null) }
 
-    // SVG 图标要单独的解码器，否则 77 个 SVG logo 全是空白
-    val imageLoader = remember(ctx) {
-        ImageLoader.Builder(ctx)
-            .components { add(SvgDecoder.Factory()) }
-            .crossfade(true)
-            .build()
+    /** 逐个跑健康检查（较慢，全部在 IO 线程；结果按插件名回填）。 */
+    fun runHealthCheck(names: List<String>) {
+        if (names.isEmpty()) return
+        checkingHealth = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                names.associateWith { name ->
+                    PluginHealthCheck.invalidate(name)
+                    runCatching { PluginHealthCheck.check(name, s.proxyUrl) }
+                        .getOrDefault(PluginHealth.Broken("状态检查失败"))
+                }
+            }
+            post { health = health + result; checkingHealth = false }
+        }
     }
 
     fun reloadInstalled() {
@@ -92,7 +108,16 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                 runCatching { parsePluginLines(s.pluginList()) }.getOrDefault(emptyList())
             }
             post { installed = got.associateBy { it.name } }
+            runHealthCheck(got.map { it.name })
         }
+    }
+
+    // SVG 图标要单独的解码器，否则大量 SVG logo 全是空白
+    val imageLoader = remember(ctx) {
+        ImageLoader.Builder(ctx)
+            .components { add(SvgDecoder.Factory()) }
+            .crossfade(true)
+            .build()
     }
 
     LaunchedEffect(Unit) {
@@ -110,6 +135,7 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
         scope.launch {
             val result = PluginMarket.install(s, p) { st -> post { stage = st } }
             post { installing = null; stage = ""; message = result }
+            PluginHealthCheck.invalidate(p.name)
             reloadInstalled()
         }
     }
@@ -313,7 +339,8 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                                             authPlugin = p.name
                                             authVisible.value = true
                                         } else {
-                                            startInstall(p)
+                                            // 先弹说明：装之前就知道它能做什么、许可证、源码在不在
+                                            detailPlugin = p
                                         }
                                     },
                                 )
@@ -337,9 +364,31 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                     )
                 }
             } else {
-                items(installed.values.toList(), key = { "inst_" + it.name }) { entry ->
+                items(
+                    installed.values.sortedBy { health[it.name]?.rank ?: 3 },
+                    key = { "inst_" + it.name },
+                ) { entry ->
                     InstalledRow(
                         entry = entry,
+                        health = health[entry.name],
+                        checking = checkingHealth && health[entry.name] == null,
+                        onFix = {
+                            scope.launch {
+                                val msg = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val ctx2 = AppCtx.get()
+                                        if (ctx2 == null) "修复失败：上下文丢失" else {
+                                            PluginNet.writeResolvConf(ctx2)
+                                            val n = PluginNet.patchPlugin(ctx2, entry.name)
+                                            PluginHealthCheck.invalidate(entry.name)
+                                            if (n) "已修正网络路径并重写 DNS 配置" else "DNS 配置已重写（二进制无需改动）"
+                                        }
+                                    }.getOrElse { "修复失败：${it.message}" }
+                                }
+                                message = msg
+                                runHealthCheck(listOf(entry.name))
+                            }
+                        },
                         onToggle = {
                             scope.launch {
                                 val action = "disable"
@@ -353,6 +402,39 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                                 reloadInstalled()
                             }
                         },
+                    )
+                }
+            }
+        }
+    }
+
+    // 装之前的说明：能做什么、许可证、源码在不在——看过再决定装不装
+    detailPlugin?.let { p ->
+        Dialog(
+            onDismissRequest = { detailPlugin = null },
+            title = p.displayName,
+            dismissAction = CouiDialogAction("取消", style = CouiButtonStyle.Secondary, onClick = { detailPlugin = null }),
+            confirmAction = CouiDialogAction("安装", style = CouiButtonStyle.Primary, onClick = {
+                detailPlugin = null
+                startInstall(p)
+            }),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (p.description.isNotBlank()) {
+                    Text(text = p.description, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                }
+                p.briefLines().forEach { line ->
+                    Text(
+                        text = line,
+                        kind = CouiTextKind.GroupFooter,
+                        color = if (line.startsWith("许可证：") && p.isProprietary) {
+                            CouiDestructive.copy(alpha = 0.85f)
+                        } else cs.onSurfaceVariant,
                     )
                 }
             }
@@ -592,10 +674,23 @@ private fun PluginLogo(url: String, size: androidx.compose.ui.unit.Dp, loader: I
     )
 }
 
-/** 已安装列表的一行 */
+/** 已安装列表的一行；右侧显示健康状态（可用 / 待授权 / 不可用） */
 @Composable
-private fun InstalledRow(entry: PluginEntry, onToggle: () -> Unit, onUninstall: () -> Unit) {
+private fun InstalledRow(
+    entry: PluginEntry,
+    health: PluginHealth?,
+    checking: Boolean,
+    onFix: () -> Unit,
+    onToggle: () -> Unit,
+    onUninstall: () -> Unit,
+) {
     val cs = CouiTheme.colorScheme
+    val statusColor = when (health) {
+        is PluginHealth.Usable -> Color(0xFF1B8033)
+        is PluginHealth.NeedsAuth -> Color(0xFFB26A00)
+        is PluginHealth.Broken -> CouiDestructive
+        null -> cs.onSurfaceVariant
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -611,18 +706,49 @@ private fun InstalledRow(entry: PluginEntry, onToggle: () -> Unit, onUninstall: 
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(text = entry.displayName, kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text = entry.displayName, kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                Spacer(Modifier.width(6.dp))
+                when {
+                    checking -> {
+                        CircularProgressIndicator(Modifier.size(9.dp), strokeWidth = 1.2.dp, color = cs.onSurfaceVariant)
+                        Spacer(Modifier.width(4.dp))
+                        Text(text = "检查中", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                    }
+                    health != null -> {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(statusColor.copy(alpha = 0.12f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        ) {
+                            Text(text = health.label, kind = CouiTextKind.GroupFooter, color = statusColor)
+                        }
+                    }
+                }
+            }
             Text(
-                text = listOfNotNull(
-                    entry.version.takeIf { it.isNotBlank() }?.let { "v$it" },
-                    entry.source.takeIf { it.isNotBlank() },
-                    entry.description.takeIf { it.isNotBlank() },
-                ).joinToString(" · ").ifBlank { "来源未知" },
+                text = health?.detail?.lines()?.firstOrNull()
+                    ?: listOfNotNull(
+                        entry.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+                        entry.source.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ").ifBlank { "来源未知" },
                 kind = CouiTextKind.GroupFooter,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
+                color = if (health is PluginHealth.Broken) statusColor.copy(alpha = 0.9f) else cs.onSurfaceVariant,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        // 不可用时给一个直接可点的修复入口，而不是让用户自己找设置
+        if (health is PluginHealth.Broken) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable { onFix() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text(text = "修复", kind = CouiTextKind.GroupFooter, color = cs.accent)
+            }
         }
         Box(
             Modifier

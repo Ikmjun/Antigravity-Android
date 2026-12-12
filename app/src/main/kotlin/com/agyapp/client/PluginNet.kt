@@ -152,19 +152,101 @@ internal object PluginNet {
         }.getOrDefault(false)
     }
 
-    /** 对某个已安装插件的二进制做 patch（没有二进制则跳过）。 */
+    /**
+     * 对某个已安装插件的二进制做 patch（没有二进制则跳过）。
+     *
+     * 只处理真正的可执行文件，**必须排除 `.orig` 备份**：
+     * `.orig` 本身也是 ELF、也含有原始 "/etc/resolv.conf" 串，一旦被当成待 patch 对象，
+     * 就会再生成一份 `.orig.orig` 备份，下次再叠一层。实测曾累积出几十层
+     * `xxx.orig.orig.orig…`，白白撑大目录。
+     */
     fun patchPlugin(ctx: Context, pluginName: String): Boolean {
         val d = File("$HOME_DIR/.gemini/antigravity/plugin_data/$pluginName/bin")
         if (!d.isDirectory) return false
         var any = false
-        d.listFiles()?.forEach { f -> if (patchBinary(ctx, f)) any = true }
+        d.listFiles()?.filterNot { isBackupName(it.name) }?.forEach { f ->
+            if (patchBinary(ctx, f)) any = true
+        }
         return any
+    }
+
+    /** `.orig`、`.orig.orig`…… 都属于备份，不参与 patch。 */
+    private fun isBackupName(name: String): Boolean = name.contains(".orig")
+
+    /**
+     * 清理历史遗留的多层备份：只保留第一层 `.orig`，其余 `.orig.orig(+)` 删除。
+     * 返回删除的个数。
+     */
+    fun pruneNestedBackups(): Int {
+        var removed = 0
+        binDirs().forEach { d ->
+            d.listFiles()?.forEach { f ->
+                val n = f.name
+                val idx = n.indexOf(".orig.orig")
+                if (idx > 0) {
+                    if (runCatching { su("rm -f ${shq(f.absolutePath)} && echo OK") }.getOrDefault("").contains("OK")) {
+                        removed++
+                    }
+                }
+            }
+        }
+        return removed
+    }
+
+    /**
+     * 诊断该插件的网络前置是否齐备，返回 null 表示没问题；
+     * 否则返回 (问题描述, 处理建议)。
+     *
+     * 两项检查：
+     *  1. 二进制是否已 patch（文件里还有没有原始 "/etc/resolv.conf" 串）
+     *  2. $HOME/etc/resolv.conf 是否存在且有 nameserver
+     *
+     * 用 shell 读：root 模式下这些文件属 root，App 身份读不到。
+     */
+    fun diagnose(pluginName: String): Pair<String, String>? {
+        val binDir = "$HOME_DIR/.gemini/antigravity/plugin_data/$pluginName/bin"
+        val resolv = "$HOME_DIR/etc/resolv.conf"
+
+        // 1) resolv.conf 在不在、有没有 nameserver
+        val resolvOut = su(
+            "if [ -f ${shq(resolv)} ]; then grep -c '^nameserver' ${shq(resolv)} 2>/dev/null; else echo MISSING; fi"
+        ).trim()
+        if (resolvOut.contains("MISSING")) {
+            return "缺少网络配置（resolv.conf 未生成）" to "点「修复插件网络」"
+        }
+        val nsCount = resolvOut.lines().firstOrNull()?.trim()?.toIntOrNull() ?: 0
+        if (nsCount <= 0) {
+            return "网络配置里没有可用的 DNS" to "点「修复插件网络」重新写入"
+        }
+
+        // 2) 二进制 patch 状态：还有原始绝对路径串就说明没 patch
+        // 只看真正的可执行文件：.orig 备份里必然还留着原始串，算进去会永远误报「未 patch」
+        val binOut = su(
+            "if [ -d ${shq(binDir)} ]; then " +
+                "n=0; for f in ${shq(binDir)}/*; do [ -f \"\$f\" ] || continue; " +
+                "case \"\$f\" in *.orig*) continue;; esac; " +
+                "if grep -q -a '/etc/resolv.conf' \"\$f\" 2>/dev/null; then n=\$((n+1)); fi; done; echo \"\$n\"; " +
+                "else echo NODIR; fi"
+        ).trim()
+        if (binOut.contains("NODIR")) {
+            return "插件没有可执行二进制（可能安装不完整）" to "卸载后重新安装"
+        }
+        val unpatched = binOut.lines().lastOrNull()?.trim()?.toIntOrNull() ?: 0
+        if (unpatched > 0) {
+            return "插件二进制还没做网络路径修正" to "点「修复插件网络」"
+        }
+
+        return null
     }
 
     /** 批量 patch 所有已装插件二进制，返回 patch 成功的文件数。 */
     fun patchAllInstalled(ctx: Context): Int {
         var n = 0
-        binDirs().forEach { d -> d.listFiles()?.forEach { f -> if (patchBinary(ctx, f)) n++ } }
+        binDirs().forEach { d ->
+            d.listFiles()?.filterNot { isBackupName(it.name) }?.forEach { f ->
+                if (patchBinary(ctx, f)) n++
+            }
+        }
         return n
     }
 
