@@ -312,6 +312,18 @@ fun AgySession.startOAuthLogin() {
                 }
                 // 每次发起新登录前必须清除旧 active token，避免新登录复用旧凭证
                 AccountVault.prepareForNewLogin()
+                // 关键：CLI 认为自己已登录时，`login` 不会重新给出授权链接
+                //（实测：已登录状态下跑同一条命令，直接输出 Signed in as ... 就结束，
+                //  于是 App 一直等链接直到超时，表现为「添加新账号」永久卡住）。
+                // 所以这里先跑一次 logout，把 CLI 侧的登录状态也清掉，而不只是删文件。
+                runCatching {
+                    val lg = execSu(
+                        "${proxyEnvPrefix()}HOME=$HOME_DIR timeout 20 $NATIVE logout 2>&1",
+                    )
+                    lg.waitFor(22, java.util.concurrent.TimeUnit.SECONDS)
+                    lg.inputStream.bufferedReader().readText()
+                    runCatching { lg.destroy() }
+                }
                 val ptyBin = ptyFile.absolutePath
                 val loginCmd =
                     "mkdir -p $HOME_DIR && ${proxyEnvPrefix()}HOME=$HOME_DIR TERM=xterm-256color NO_BROWSER=true " +
