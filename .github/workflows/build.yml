@@ -73,8 +73,41 @@ jobs:
           retention-days: 30
 
       # 推送 v* tag 时，自动创建 Release 并附上 APK
-      - name: Publish Release
+      # 更新日志来源优先级：
+      #   1) .github/release-notes-<tag>.md —— 手写/预生成好的正文
+      #   2) scripts/release_notes.py 现场生成（按 commit 前缀分类，去掉哈希）
+      #   3) 都没有才回落到 GitHub 自动生成的 commit 列表
+      - name: Prepare release body
         if: startsWith(github.ref, 'refs/tags/v')
+        id: body
+        run: |
+          set -e
+          TAG="${GITHUB_REF#refs/tags/}"
+          FILE=".github/release-notes-${TAG}.md"
+          if [ -f "$FILE" ]; then
+            echo "使用手写日志：$FILE"
+            cp "$FILE" /tmp/body.md
+          else
+            echo "未找到 $FILE，用脚本生成"
+            python3 scripts/release_notes.py --print > /tmp/body.md
+          fi
+          # 空文件就交回 GitHub 自动生成
+          if [ ! -s /tmp/body.md ]; then
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish Release (with body)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.body.outputs.generated == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body_path: /tmp/body.md
+          prerelease: false
+
+      - name: Publish Release (fallback)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.body.outputs.generated != 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
