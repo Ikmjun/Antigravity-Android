@@ -159,7 +159,8 @@ internal object PluginHealthCheck {
      * 文件位置与 AccountVault.ACTIVE_TOKEN 一致。
      */
     private fun isAntigravitySignedIn(): Boolean = runCatching {
-        File(RuntimeEnv.homeDir(), ".gemini/antigravity-cli/antigravity-oauth-token").isFile
+        // 新版 CLI 写 -unified 后缀，两个都认
+        tokenCandidates().any { File(it).isFile }
     }.getOrDefault(false)
 
     /** 批量检查，带一个 60 秒的进程内缓存，避免每次重组都跑一遍 CLI。 */

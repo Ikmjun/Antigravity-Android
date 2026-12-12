@@ -16,10 +16,10 @@ cd "$(dirname "$0")/.."
 
 MODE="${1:-}"
 
-echo "==> 构建前：回收残留构建进程"
-# 只杀构建相关的，不动别的应用
-# 注意：dash 不支持 ${var:0:1} 这种子串展开，用 case 分别处理
-ps -ef 2>/dev/null | grep -E "[G]radleDaemon|[K]otlinCompileDaemon" | awk '{print $2}' | while read -r p; do
+echo "==> 构建前：只回收僵尸编译子进程，保留 Gradle daemon"
+# 关键：不要杀 GradleDaemon / KotlinCompileDaemon。
+# 留着它们才能复用 JVM 与依赖缓存，后续构建约 20 秒；杀掉就退回冷启动的两分钟。
+ps -ef 2>/dev/null | grep -E "[G]radleWorkerMain" | awk '{print $2}' | while read -r p; do
     kill -9 "$p" 2>/dev/null || true
 done
 sleep 1

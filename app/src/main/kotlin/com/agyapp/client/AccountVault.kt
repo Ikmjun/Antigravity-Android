@@ -22,7 +22,24 @@ data class SavedAccount(
 )
 
 object AccountVault {
-    val ACTIVE_TOKEN: String get() = "${HOME_DIR}/.gemini/antigravity-cli/antigravity-oauth-token"
+    /**
+     * 当前 CLI 写出的凭证文件名。
+     *
+     * 2026-12 实测：新版 CLI 写的是 `antigravity-oauth-token-unified`，
+     * 旧版是 `antigravity-oauth-token`。App 之前只认后者，导致「CLI 明明已登录
+     * （login --status 显示 Signed in as ...）但 App 仍显示未登录」。
+     * 两个都认，且优先取当前版本的。
+     */
+    private val TOKEN_CANDIDATES: List<String> get() = listOf(
+        "${HOME_DIR}/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+        "${HOME_DIR}/.gemini/antigravity-cli/antigravity-oauth-token",
+        "${HOME_DIR}/.gemini/antigravity-oauth-token",
+    )
+
+    /** 实际存在的那个凭证文件；都不存在时返回首选路径（写新登录时用）。 */
+    val ACTIVE_TOKEN: String
+        get() = TOKEN_CANDIDATES.firstOrNull { java.io.File(it).isFile } ?: TOKEN_CANDIDATES[0]
+
     private val LEGACY_TOKEN: String get() = "${HOME_DIR}/.gemini/antigravity-oauth-token"
     val VAULT_DIR: String get() = "${RuntimeEnv.agyRoot()}/accounts"
 
@@ -373,8 +390,18 @@ object AccountVault {
     }
 
     /** 每次发起新登录前必须调用，清除旧 active token，避免新登录复用旧凭证。 */
+    /**
+     * 发起新登录前清掉旧凭证，避免复用陈旧 token。
+     *
+     * **注意只删旧文件名**：新版 CLI 的凭证叫 `antigravity-oauth-token-unified`，
+     * 如果连它一起删，就会出现「刚登录成功、再点一次登录就变回未登录」——
+     * 实际是 App 自己把有效凭证删掉了。unified 由 CLI 在重新登录时自行覆盖。
+     */
     fun prepareForNewLogin() {
-        execSu("rm -f ${shq(ACTIVE_TOKEN)} ${shq(LEGACY_TOKEN)}")
+        execSu(
+            "rm -f ${shq("${HOME_DIR}/.gemini/antigravity-cli/antigravity-oauth-token")} " +
+                "${shq(LEGACY_TOKEN)}",
+        )
     }
 
     /**
@@ -394,8 +421,10 @@ object AccountVault {
         }.getOrNull() ?: return
         val home = shq("$agyRoot/home")
         val vault = shq("$agyRoot/accounts")
+        // 两个可能的文件名都要 chmod，避免新版本写出的 -unified 文件权限不对
+        val activeUnified = shq("$agyRoot/home/.gemini/antigravity-cli/antigravity-oauth-token-unified")
         val active = shq("$agyRoot/home/.gemini/antigravity-cli/antigravity-oauth-token")
-        execSu("chown -R $uid:$uid $home 2>/dev/null; chown -R $uid:$uid $vault 2>/dev/null; chmod 600 $active 2>/dev/null; true")
+        execSu("chown -R $uid:$uid $home 2>/dev/null; chown -R $uid:$uid $vault 2>/dev/null; chmod 600 $active 2>/dev/null; chmod 600 $activeUnified 2>/dev/null; true")
     }
 
     /** 删除账号：删 token 文件、头像与元数据；若删的是当前激活账号则同时清掉 ACTIVE_TOKEN。 */

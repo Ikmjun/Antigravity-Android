@@ -30,12 +30,24 @@ import java.util.Date
 import java.util.Locale
 
 // AccountService：多账号仓库、OAuth 登录、Token 校验与修复
-    /** 校验并尝试修复 OAuth token JSON；损坏且无法修复时改名隔离并提示重新登录。 */
+    /**
+ * 所有可能存放 Antigravity 登录凭证的路径，按「当前版本优先」排序。
+ *
+ * 2026-12 实测：新版 CLI 写 `antigravity-oauth-token-unified`，旧版写
+ * `antigravity-oauth-token`。只认旧名会导致 CLI 已登录（login --status 显示
+ * Signed in）但 App 仍判为未登录。
+ */
+internal fun tokenCandidates(): List<String> = listOf(
+    "$HOME_DIR/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+    "$HOME_DIR/.gemini/antigravity-cli/antigravity-oauth-token",
+    "$HOME_DIR/.gemini/antigravity-oauth-token",
+)
+
+/** 校验并尝试修复 OAuth token JSON；损坏且无法修复时改名隔离并提示重新登录。 */
 fun AgySession.repairTokenIfNeeded(): Boolean {
-        val paths = listOf(
-            "$HOME_DIR/.gemini/antigravity-oauth-token",
-            "$HOME_DIR/.gemini/antigravity-cli/antigravity-oauth-token",
-        )
+        // 新版 CLI 写 antigravity-oauth-token-unified，旧版写 antigravity-oauth-token；
+        // 两种都要认，否则「CLI 已登录但 App 认为未登录」。
+        val paths = tokenCandidates()
         var allHealthy = true
         for (path in paths) {
             val f = File(path)
@@ -100,10 +112,7 @@ fun AgySession.verifyAuthWithModels(): Boolean {
 
 
 internal fun AgySession.extractTokenEmail(): String {
-        val candidates = listOf(
-            "$HOME_DIR/.gemini/antigravity-cli/antigravity-oauth-token",
-            "$HOME_DIR/.gemini/antigravity-oauth-token",
-        )
+        val candidates = tokenCandidates()
         for (path in candidates) {
             val raw = runCatching {
                 val cp = execSu("cat ${shq(path)} 2>/dev/null")
@@ -129,10 +138,7 @@ internal fun AgySession.extractTokenEmail(): String {
     }
 
 internal fun AgySession.hasValidTokenOnDisk(minMtimeSec: Long = 0L): Boolean {
-        val candidates = listOf(
-            "$HOME_DIR/.gemini/antigravity-cli/antigravity-oauth-token",
-            "$HOME_DIR/.gemini/antigravity-oauth-token",
-        )
+        val candidates = tokenCandidates()
         return candidates.any { path ->
             val raw = runCatching {
                 val cmd = if (minMtimeSec > 0L) {
@@ -162,14 +168,27 @@ fun AgySession.submitOAuthCode(code: String) {
                 }
                 main.post { initLog = "已提交授权码，正在等待凭据落盘…" }
                 // 快速轮询 token 文件落盘，不等 PTY 慢慢进 TUI 或超时退出
-                repeat(50) {
-                    if (!ptyRunning || oauthProcess !== p) return@Thread
+                val okRef = java.util.concurrent.atomic.AtomicBoolean(false)
+                // 注意：命中后不能 return@Thread，否则下面的刷新和结论都会被跳过，
+                // 用户提交完仍然什么都看不到。
+                for (i in 0 until 50) {
+                    if (!ptyRunning || oauthProcess !== p) break
                     Thread.sleep(300L)
                     if (hasValidTokenOnDisk(submitSec)) {
                         ptyRunning = false
                         runCatching { p?.destroy() }
-                        return@Thread
+                        okRef.set(true)
+                        break
                     }
+                }
+                // 轮询结束：无论成功、失败还是超时，都必须刷新账号状态并给出结论。
+                // 之前这里只是静默 return，用户提交完什么都看不到，
+                // 要自己再点一次「重新检查」才知道到底成没成。
+                main.post {
+                    refreshRuntime()
+                    refreshAccounts()
+                    initLog = if (okRef.get()) "登录成功" else "未检测到有效凭据：可能授权码无效或已过期，请重新登录"
+                    runCatching { AccountVault.syncActive(context) }
                 }
             }.onFailure {
                 main.post { initLog = "提交授权码失败：${it.message}" }
