@@ -56,8 +56,16 @@ internal object AccountSync {
             // 通配符不能放进引号里，所以路径引号只包目录、* 露在外。
             append("for f in ${shq("$src/accounts")}/*.token; do ")
             append("[ -f " + DQ + "\$f" + DQ + " ] && cp -f " + DQ + "\$f" + DQ + " ${shq("$dst/accounts")}/ 2>/dev/null; done; ")
-            // 当前登录态以源环境为准（用户正在用的那份）
-            append("if [ -f ${shq(srcActive)} ]; then cp -f ${shq(srcActive)} ${shq(dstActive)}; fi; ")
+            // 当前登录态以源环境为准（用户正在用的那份）。
+            // 源环境没有激活 token 时（例如刚被清理或从未 activate），
+            // 用账号凭证里最新的一份补建，否则切过去会显示「未登录」。
+            append("if [ -f ${shq(srcActive)} ]; then cp -f ${shq(srcActive)} ${shq(dstActive)}; ")
+            append("elif [ ! -f ${shq(dstActive)} ]; then ")
+            append("latest=\"\"; for f in ${shq("$src/accounts")}/*.token; do ")
+            append("[ -f " + DQ + "\$f" + DQ + " ] || continue; ")
+            append("if [ -z " + DQ + "\$latest" + DQ + " ] || [ " + DQ + "\$f" + DQ + " -nt " + DQ + "\$latest" + DQ + " ]; then latest=" + DQ + "\$f" + DQ + "; fi; ")
+            append("done; [ -n " + DQ + "\$latest" + DQ + " ] && cp -f " + DQ + "\$latest" + DQ + " ${shq(dstActive)}; ")
+            append("fi; ")
             append("chmod 600 ${shq(dstActive)} 2>/dev/null; ")
             append("echo DONE")
         }
