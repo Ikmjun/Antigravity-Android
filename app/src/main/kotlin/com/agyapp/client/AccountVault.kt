@@ -139,7 +139,7 @@ object AccountVault {
         return accountIdFromEmail(email) ?: tokenHash(token)
     }
 
-    fun load(ctx: Context): List<SavedAccount> {
+    fun load(ctx: Context, purge: Boolean = true): List<SavedAccount> {
         val f = File(ctx.filesDir, "accounts.json")
         if (!f.exists()) return emptyList()
         val raw = runCatching {
@@ -182,15 +182,52 @@ object AccountVault {
                 // 把旧 token 文件改名到新 id，保证以后按新 id 能切回/删除
                 val oldTok = "$VAULT_DIR/${acc.id}.token"
                 val newTok = "$VAULT_DIR/$newId.token"
+                // 注意：这里不能用 java.io.File 判断。VAULT_DIR 在 /data/local/tmp/agy 下、属主 root:root 0600，
+                // App 进程的 File.exists() 恒为 false，会导致只改元数据、token 文件不改名 → 该账号切不动。
                 runCatching {
-                    if (File(oldTok).exists() && !File(newTok).exists()) execSu("mv -f ${shq(oldTok)} ${shq(newTok)}")
+                    val probe = execSu(
+                        "if [ -f ${shq(oldTok)} ] && [ ! -f ${shq(newTok)} ]; then " +
+                            "mv -f ${shq(oldTok)} ${shq(newTok)} && echo MOVED; else echo SKIP; fi",
+                    ).second
+                    if (probe.contains("MOVED")) Unit
                 }
                 fixed = acc.copy(id = newId)
             }
             cleaned.add(fixed)
         }
+        // 对账：VAULT_DIR 里未登记的 token 文件一律视为残留并删除。
+        // 这类文件是历史 bug（root 目录用 java.io.File 判断失效）留下的，列表里看不到也删不掉。
+        // syncActive 刚 cp 出新 token 还没写元数据，那条路径要传 purge=false。
+        if (purge) runCatching { purgeOrphanTokens(cleaned) }
+
         if (migrated) runCatching { save(ctx, cleaned) }
         return cleaned
+    }
+
+    /**
+     * 删除 VAULT_DIR 下没有 accounts.json 条目的 token 文件。
+     * 注意：这些文件属主是 root:root 0600，App 身份读不到，必须走 execSu。
+     */
+    private fun purgeOrphanTokens(known: List<SavedAccount>) {
+        val listed = runCatching {
+            execSu("ls -1 ${shq(VAULT_DIR)} 2>/dev/null | grep '\\.token$'").second
+        }.getOrDefault("")
+        if (listed.isBlank()) return
+
+        val knownIds = known.map { it.id }.toHashSet()
+        val orphans = listed.lineSequence()
+            .map { it.trim() }
+            .filter { it.endsWith(".token") }
+            .map { it.removeSuffix(".token") }
+            .filter { it.isNotBlank() && it !in knownIds }
+            .toList()
+        if (orphans.isEmpty()) return
+
+        // 已登录态（ACTIVE_TOKEN）对应的账号不能删，否则会把当前会话弄失效
+        val activeId = runCatching { activeAccountId() }.getOrNull()
+        orphans.filter { it != activeId }.forEach { id ->
+            runCatching { execSu("rm -f ${shq("$VAULT_DIR/$id.token")}") }
+        }
     }
 
     fun save(ctx: Context, list: List<SavedAccount>) {
@@ -296,7 +333,8 @@ object AccountVault {
         }
 
         val now = System.currentTimeMillis()
-        val existing = load(ctx)
+        // purge=false：此刻 <id>.token 刚 cp 出来，元数据还没落，不能让对账把它当残留删掉
+        val existing = load(ctx, purge = false)
         // 按邮箱去重：同一账号永远只保留一条（保留最新一次 token / 头像 / 时间）。
         val prev = existing.firstOrNull { it.id == id }
             ?: existing.firstOrNull { it.email.isNotBlank() && email.isNotBlank() && it.email.equals(email, ignoreCase = true) }
@@ -346,12 +384,18 @@ object AccountVault {
      */
     fun fixTokenPerms() {
         val ctx = AppCtx.get() ?: return
+        fixPermsUnder(ctx, RuntimeEnv.agyRoot())
+    }
+
+    /** 把指定 agyRoot 下的 home 与 accounts 让回 App uid（跨环境同步后目标目录由 root 写出）。 */
+    fun fixPermsUnder(ctx: Context, agyRoot: String) {
         val uid = runCatching {
             ctx.packageManager.getApplicationInfo(ctx.packageName, 0).uid
         }.getOrNull() ?: return
-        val home = shq("${RuntimeEnv.agyRoot()}/home")
-        val vault = shq(VAULT_DIR)
-        execSu("chown -R $uid:$uid $home 2>/dev/null; chown -R $uid:$uid $vault 2>/dev/null; chmod 600 ${shq(ACTIVE_TOKEN)} 2>/dev/null; true")
+        val home = shq("$agyRoot/home")
+        val vault = shq("$agyRoot/accounts")
+        val active = shq("$agyRoot/home/.gemini/antigravity-cli/antigravity-oauth-token")
+        execSu("chown -R $uid:$uid $home 2>/dev/null; chown -R $uid:$uid $vault 2>/dev/null; chmod 600 $active 2>/dev/null; true")
     }
 
     /** 删除账号：删 token 文件、头像与元数据；若删的是当前激活账号则同时清掉 ACTIVE_TOKEN。 */

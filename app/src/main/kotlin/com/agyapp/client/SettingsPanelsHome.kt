@@ -109,16 +109,20 @@ private fun RuntimeModeCard(s: AgySession) {
     var rootMode by remember { mutableStateOf(RuntimeEnv.rootMode) }
 
     fun applyMode(target: Boolean) {
+        // 切换前先把当前环境的账号搬到目标环境，否则切过去就是「未登录」
+        val moved = runCatching { AccountSync.syncBeforeSwitch(ctx, target) }.getOrDefault(0)
         RuntimeEnv.setRootMode(ctx, target)
         rootMode = target
         s.client?.stop(); s.client = null
         s.refreshRuntime()
         s.refreshAccounts()
-        android.widget.Toast.makeText(
-            ctx,
-            if (target) "已切到 Root 环境" else "已切到免 Root 环境",
-            android.widget.Toast.LENGTH_SHORT,
-        ).show()
+        val where = if (target) "Root 环境" else "免 Root 环境"
+        val msg = when {
+            moved > 0 -> "已切到$where，同步了 $moved 个账号"
+            AccountSync.countTargetAccounts() > 0 -> "已切到$where"
+            else -> "已切到$where（尚无账号，需登录一次）"
+        }
+        android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     Group(
