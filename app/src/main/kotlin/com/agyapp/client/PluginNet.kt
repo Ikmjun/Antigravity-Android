@@ -295,35 +295,56 @@ internal object PluginNet {
     }
 
     /**
-     * Google 的「受限权限范围」：需要开发者通过第三方安全评估才能申请，
-     * 未通过时授权页会直接 403 restricted_client。Gmail 全套、Drive 全盘读写等都在此列。
+     * 已知会因 Google 受限权限（Restricted Scopes）而**必然授权失败**的插件。
      *
-     * 目前只列 **实测确认** 会 403 的：Gmail 全套。Drive 类虽按文档也属受限，
-     * 但本机 gcalendar 二进制里含 drive.* 辅助串却并未触发 403，说明
-     * 「字符串里出现」不等于「真的申请」。为避免误报，不把 drive 计入；
-     * 真遇到时由运行期 classifyFailure 按服务端真实报错归类。
+     * 数据来源不是猜，是 2026-12 逐个实测：对每个插件跑
+     * `auth login --client-id <fake>`，从它生成的授权链接里读 scope 参数。
+     *
+     *   gmail    → gmail.readonly / gmail.send / gmail.compose / gmail.modify
+     *   gdocs    → documents + drive
+     *   gdrive   → drive
+     *   gsheets  → spreadsheets + drive
+     *   gslides  → presentations + documents + drive
+     *   gcalendar→ 仅 calendar 系列，不含 drive          → 可用
+     *
+     * 为什么不扫二进制：实测 gdocs 的 ELF 里**找不到**完整的 `drive` 字符串
+     * （它实际申请的 scope 是运行时拼的），扫描会漏判。按名字判定才准。
      */
-    private val RESTRICTED_SCOPE_PREFIXES = listOf(
-        // Gmail 全套：实测 Antigravity 官方客户端申请这套必然 403 restricted_client
-        // （2026-12 实机复现：Unregistered scope(s) —— readonly / send / compose / modify）
-        "gmail.readonly", "gmail.send", "gmail.compose", "gmail.modify",
-        "gmail.metadata", "gmail.labels",
-        "https://mail.google.com/",
+    private val RESTRICTED_PLUGINS = mapOf(
+        "gmail" to "gmail.*",
+        "gdocs" to "documents + drive",
+        "gdrive" to "drive",
+        "gsheets" to "spreadsheets + drive",
+        "gslides" to "presentations + documents + drive",
     )
 
     /**
-     * 该插件是否申请了受限权限；返回命中的前缀列表，空表示没命中。
-     *
-     * 注意：Go 二进制的字符串表没有分隔符，抓出来常是 "gmail.readonlyhttps" 这种
-     * 尾巴粘着下一条的形态。所以这里用「以某前缀开头」判断，不做全等比较。
+     * 该插件是否属于已知无法授权的受限插件。
+     * 返回命中的权限说明（如 "drive"）；不在名单里返回 null。
+     */
+    fun restrictedReason(pluginName: String): String? = RESTRICTED_PLUGINS[pluginName.lowercase()]
+
+    /**
+     * 仍保留二进制扫描，作为名单之外的兜底：万一以后有插件把受限 scope 写死在
+     * 二进制里（gmail 就是这种），也能识别出来。
      */
     fun restrictedScopes(pluginName: String): List<String> {
         val declared = declaredScopes(pluginName)
         if (declared.isEmpty()) return emptyList()
-        return RESTRICTED_SCOPE_PREFIXES.filter { p ->
+        val byPrefix = RESTRICTED_SCOPE_PREFIXES.filter { p ->
             declared.any { sc -> sc == p || sc.startsWith(p) }
-        }.distinct()
+        }
+        val byExact = RESTRICTED_SCOPE_EXACT.filter { e -> declared.any { sc -> sc == e } }
+        return (byPrefix + byExact).distinct()
     }
+
+    private val RESTRICTED_SCOPE_PREFIXES = listOf(
+        "gmail.readonly", "gmail.send", "gmail.compose", "gmail.modify",
+        "gmail.metadata", "gmail.labels",
+    )
+
+    /** 全等匹配：只有整个 Drive 全盘才算受限，drive.file / drive.appdata 不算。 */
+    private val RESTRICTED_SCOPE_EXACT = listOf("drive", "https://mail.google.com/")
 
     private fun regionMatch(b: ByteArray, i: Int): Boolean {
         if (i + TARGET.size > b.size) return false

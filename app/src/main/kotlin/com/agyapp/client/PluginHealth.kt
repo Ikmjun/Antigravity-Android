@@ -85,10 +85,13 @@ internal object PluginHealthCheck {
         // 3) 权限范围：申请了 Google 受限 scope 的插件，官方客户端没资格申请，
         //    授权页必然 403 restricted_client。这是服务端拒绝，本机修不了，要提前讲清楚，
         //    别让用户反复点「授权」白折腾。
-        val blocked = PluginNet.restrictedScopes(pluginName)
-        if (blocked.isNotEmpty()) {
+        // 先查实测名单（准），再退回二进制扫描（兜底）
+        val known = PluginNet.restrictedReason(pluginName)
+        val scanned = if (known == null) PluginNet.restrictedScopes(pluginName) else emptyList()
+        if (known != null || scanned.isNotEmpty()) {
+            val what = known ?: scanned.joinToString("、")
             return PluginHealth.Blocked(
-                reason = "Google 拒绝了这个插件申请的权限（${blocked.joinToString("、")}）。\n" +
+                reason = "Google 拒绝了这个插件申请的权限（$what）。\n" +
                     "这些属于 Google 的受限权限范围，官方客户端没有申请资格，重新授权也不会成功。",
             )
         }

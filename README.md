@@ -59,6 +59,44 @@ export AGY_KEY_PASSWORD=****
 
 - 免 Root 执行依赖 Shizuku 常驻；设备重启后需重新启动 Shizuku
 - 两种运行时环境的登录态相互独立
+- **部分 Google Workspace 插件无法授权**（见下一节）
+
+## 关于 Gmail / Drive 等 Google 插件
+
+插件市场里的 **gmail、gdocs、gdrive、gsheets、gslides** 这 5 个插件，在第三方客户端上**无法完成授权**，点授权会看到 Google 返回：
+
+```
+Unregistered scope(s): ...
+403: restricted_client
+```
+
+### 原因
+
+这些插件申请的 `gmail.*` 与 `drive` 权限属于 Google 的 **Restricted Scopes（受限作用域）**。要用这类权限，开发者必须：
+
+1. 使用自己注册的 OAuth 客户端（不能用官方客户端的）
+2. 通过 Google 指定的第三方安全评估（CASA），费用高、有年审
+
+Antigravity 官方客户端没有做这件事，所以它申请这组权限时会被 Google 直接拒绝。**这与设备、网络、代理、DNS 都无关**，换平台也不会好——实测 Android / macOS / Windows 三个平台的插件 CLI 使用的是同一个 OAuth 客户端 ID。
+
+### 影响范围
+
+| 插件 | 能否使用 | 原因 |
+|---|---|---|
+| **gcalendar** Google 日历 | ✅ 可以 | 权限不属于受限范围 |
+| gmail | ❌ 无法授权 | `gmail.*` 受限 |
+| gdocs / gdrive / gsheets / gslides | ❌ 无法授权 | 依赖 `drive` 受限权限 |
+| 其余非 Google 插件 | ✅ 一般可用 | 不涉及受限权限 |
+
+App 的插件页会自动检测并标注这三档状态（可用 / 待授权 / 无法授权），遇到受限权限的插件会直接说明原因，**不会让人反复去点授权**。
+
+### 想用 Gmail 怎么办
+
+- 手机上直接使用 Gmail 官方 App
+- 或者通过 Zapier 这类托管 MCP 插件间接操作邮件（授权由 Zapier 完成，它已通过 Google 审核）
+- 自己建 Google 项目走测试模式也可以，但只适合个人使用，测试令牌会定期失效
+
+> 换言之：**这是 Google 的政策限制，不是本 App 的缺陷，也无法在客户端侧绕过。**
 
 ## License
 
