@@ -18,6 +18,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,8 +69,11 @@ class MainActivity : ComponentActivity() {
                     onboardingDone = true
                 }
             } else {
+                // 显式 fillMaxSize：AnimatedContent 过渡时会按内容尺寸测量，子页面里是 LazyColumn
+                // （聊天正文 / 抽屉）时可能拿到无界高度而崩在 checkScrollableContainerConstraints。
                 AnimatedContent(
                     targetState = showSettings,
+                    modifier = Modifier.fillMaxSize(),
                     // 按 COUI 导航规范：前进 300ms FastOutSlowIn、返回 300ms easeOutCubic，整屏位移
                     transitionSpec = {
                         if (targetState) {

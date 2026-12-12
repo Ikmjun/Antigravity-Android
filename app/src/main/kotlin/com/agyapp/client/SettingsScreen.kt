@@ -207,8 +207,12 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                 )
             },
         ) { pad ->
+            // AnimatedContent 默认会按内容尺寸测量，过渡期间可能把子节点放到无界高度下，
+            // 里面是 LazyColumn（SettingsLazyList）就会崩在 checkScrollableContainerConstraints。
+            // 显式 fillMaxSize 给它一个有界约束，同时让页面撑满。
             AnimatedContent(
                 targetState = page,
+                modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
                     val enteringSubPage = targetState != SettingsPage.Home
                     // COUI 导航规范：前进 300ms FastOutSlowIn、返回 300ms easeOutCubic

@@ -40,6 +40,8 @@ class AgyApp : Application() {
         }
         // 读文件、上报上次崩溃：不该占启动关键路径
         Thread({ runCatching { reportPendingCrashes() } }, "agy-crash-report").apply { isDaemon = true }.start()
+        // 日志清道夫：CLI 自己不轮转日志（实测 855 个文件 / 22MB），这里每 6 小时最多清一次
+        Thread({ runCatching { LogJanitor.maybeRun(this) } }, "agy-log-janitor").apply { isDaemon = true }.start()
     }
 
     /** 上次运行留下的崩溃记录：只打日志，不弹窗，避免干扰启动流程。 */
