@@ -279,7 +279,9 @@ fun AgySession.startOAuthLogin() {
                 oauthProcess = p
                 ptyRunning = true
                 val ansiRe = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
-                val urlRe = Regex("""https://accounts\.google\.com/o/oauth2/[^\s"'<>]+""")
+                // 排除 BEL(\u0007)、ESC(\u001b)、DEL 等控制字符：
+                // 实测 CLI 输出里 URL 后面紧跟 \u0007 和 ANSI 序列，不排除会把它们吞进链接里
+                val urlRe = Regex("""https://accounts\.google\.com/o/oauth2/[^\s"'<>\u0000-\u001f\u007f]+""")
                 val accBuf = StringBuilder()
                 var sentEnter = false
                 val opened = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -288,7 +290,7 @@ fun AgySession.startOAuthLogin() {
                 var readErr: Throwable? = null
                 val timeoutThread = Thread {
                     try {
-                        Thread.sleep(15_000L)
+                        Thread.sleep(25_000L)
                         if (!opened.get()) {
                             timedOut.set(true)
                             ptyRunning = false
@@ -310,10 +312,20 @@ fun AgySession.startOAuthLogin() {
                             sawKeyringErr = true
                             repairTokenIfNeeded()
                         }
-                        if (!sentEnter && (text.contains("Google OAuth") || text.contains("Sign in"))) {
+                        // 交互式 TUI 第一步是「选择登录方式」菜单，实测长这样：
+                        //   Select login method:
+                        //    > 1. Continue with Google
+                        //      2. Use enterprise SSO
+                        // 原来的匹配串写的是 "Google OAuth" / "Sign in"，两个都命中不了，
+                        // 于是回车永远不发送，15 秒后超时——这就是登录一直卡住的真正原因。
+                        val atLoginMenu = text.contains("Continue with Google", ignoreCase = true) ||
+                            text.contains("Select login method", ignoreCase = true)
+                        if (!sentEnter && atLoginMenu) {
                             sentEnter = true
                             runCatching {
+                                // 默认光标已在第 1 项（Continue with Google），直接回车即可
                                 p.outputStream.write("\r".toByteArray())
+                                p.outputStream.write("\n".toByteArray())
                                 p.outputStream.flush()
                             }
                         }
@@ -385,7 +397,7 @@ fun AgySession.startOAuthLogin() {
                     main.post {
                         refreshRuntime()
                         initLog = when {
-                            timedOut.get() -> "授权失败：获取登录链接超时（15 秒），请重试"
+                            timedOut.get() -> "授权失败：获取登录链接超时（25 秒），请重试"
                             readErr != null -> "授权失败：${readErr.message}"
                             opened.get() -> "授权失败：未检测到有效登录凭据，请重试"
                             else -> "授权失败：CLI 异常退出，未获取到登录链接"
