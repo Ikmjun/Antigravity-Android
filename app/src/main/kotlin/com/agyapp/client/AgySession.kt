@@ -282,7 +282,7 @@ class AgySession(internal val context: Context) {
             }
             out
         } finally {
-            // ShizukuRemoteProcess.isAlive() 会抛 IllegalArgumentException，必须包裹
+            // 这是本地 su 进程，isAlive 不会抛；包裹只是防止收尾阶段再抛别的异常盖掉返回值
             runCatching { if (p.isAlive) p.destroyForcibly() }
         }
     } ?: ""
