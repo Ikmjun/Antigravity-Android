@@ -350,23 +350,47 @@ internal fun MemoryPanel(
     SettingsLazyList(pad) {
                         item {
                             Group(
-                                title = "长期记忆库（${s.memories.size}）",
-                                footer = "长期记忆会在每次对话中自动注入，帮助助手记住你的偏好与常用背景。",
+                                title = "长期记忆",
+                                footer = "核心区每次对话都会注入；细节区留在文件里，助手需要时自己读。",
                             ) {
                                 SettingItem(
-                                    title = "添加长期记忆",
+                                    title = "启用记忆注入",
+                                    value = if (s.memoryEnabled) "已开启" else "已关闭",
+                                    valueColor = if (s.memoryEnabled) cs.accent else cs.onSurfaceVariant,
+                                    onClick = { dlg.toggleMemoryEnabled(s) },
+                                )
+                                SettingItem(
+                                    title = "注入字数上限",
+                                    value = "${s.memoryBudget} 字",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { dlg.editMemoryBudget = true },
+                                )
+                                SettingItem(
+                                    title = "记忆文件",
+                                    value = "${s.memoryTotalChars} 字${s.coreCharsLabel}",
+                                    valueColor = cs.onSurfaceVariant,
+                                    onClick = { dlg.editMemoryFile = true },
+                                )
+                                SettingItem(
+                                    title = "快速追加一条",
                                     value = "新增",
                                     valueColor = cs.accent,
                                     onClick = { dlg.newMemory = true },
                                 )
-                                s.memories.forEach { mem ->
-                                    Divider()
-                                    SettingItem(
-                                        title = mem.content,
-                                        value = "删除",
-                                        valueColor = CouiDestructive,
-                                        onClick = { s.removeMemory(mem.id) },
-                                    )
+                            }
+                        }
+                        if (s.memories.isNotEmpty()) {
+                            item {
+                                Group(title = "核心区条目（${s.memories.size}）") {
+                                    s.memories.forEach { mem ->
+                                        Divider()
+                                        SettingItem(
+                                            title = mem.content,
+                                            value = "删除",
+                                            valueColor = CouiDestructive,
+                                            onClick = { s.removeMemory(mem.id) },
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -14,19 +14,38 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
     if (session.turns.isEmpty()) {
         maybeUpdateAutoTitle(session, prompt)
     }
+    // 角色设定只在首轮带一次：它是稳定的人设，重复注入没有信息增量。
     val personaPrompt = if (isFirstTurn) currentPersona().prompt.trim() else ""
-    val acpPrompt = if (isFirstTurn && prompt.isNotBlank() && (personaPrompt.isNotEmpty() || memories.isNotEmpty())) {
+    // 长期记忆：**每轮都注入核心区**，并按预算截断。
+    //
+    // 两层设计（对齐成熟 Agent 客户端的做法）：
+    //  · 核心区（MEMORY.md 里 `# 核心记忆` 那段）——每次全量注入，放最常用的稳定事实；
+    //  · 细节区（其余内容）——不占 prompt，改为告诉 Agent 文件在哪，需要时自己读。
+    //
+    // 之前只在首轮注入（isFirstTurn），做长任务（实测有 127 步的会话）时到中后段
+    // AI 早就"忘了"开头的学号、姓名、格式要求，只能反复重说。
+    val coreText = if (memoryEnabled) {
+        runCatching { MemoryStore.coreSection(context, memoryBudget) }.getOrDefault("")
+    } else ""
+    val memFile = runCatching { MemoryStore.file(context).absolutePath }.getOrDefault("")
+
+    val acpPrompt = if (prompt.isNotBlank() && (personaPrompt.isNotEmpty() || coreText.isNotEmpty())) {
         buildString {
             if (personaPrompt.isNotEmpty()) {
                 append("[角色设定] ")
                 append(personaPrompt)
                 append("\n\n")
             }
-            if (memories.isNotEmpty()) {
-                val summary = memories.take(5).joinToString("\n") { "- ${it.content}" }
-                append("[长期记忆]\n")
-                append(summary)
-                append("\n\n")
+            if (coreText.isNotEmpty()) {
+                append("[长期记忆·核心]\n")
+                append(coreText)
+                append("\n")
+                // 告诉 Agent 细节在哪、怎么读——这是"按需读取"能成立的前提
+                if (memFile.isNotEmpty()) {
+                    append("[记忆文件] 完整记忆（含更细的记录）在 ")
+                    append(memFile)
+                    append("，需要时自行读取；有新发现值得长期记住的内容，可在核心区追加。\n\n")
+                }
             }
             append(prompt)
         }

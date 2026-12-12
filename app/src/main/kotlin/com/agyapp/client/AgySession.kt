@@ -246,7 +246,21 @@ class AgySession(internal val context: Context) {
     // Skills、定时任务与长期记忆
     var skillList by mutableStateOf<List<Pair<String, Boolean>>>(emptyList())
     var cronTasks by mutableStateOf<List<CronTask>>(emptyList())
+    /** 记忆整份 Markdown 文本（唯一真实来源在 MEMORY.md，这里只是 UI 用的副本） */
+    var memoryText by mutableStateOf("")
+    /** 核心区字数（UI 展示） */
+    var memoryCoreChars by mutableStateOf(0)
+    /** 整份字数 */
+    var memoryTotalChars by mutableStateOf(0)
+    /** 是否启用记忆注入 */
+    var memoryEnabled by mutableStateOf(true)
+    /** 注入字数预算 */
+    var memoryBudget by mutableStateOf(MemoryStore.DEFAULT_BUDGET_CHARS)
+    /** 记忆条数（按核心区里的 "- " 行估算，用于列表展示） */
     var memories by mutableStateOf<List<MemoryItem>>(emptyList())
+
+    /** UI 副标题用：核心区多少字 */
+    val coreCharsLabel: String get() = "（核心 ${memoryCoreChars}）"
     var personas by mutableStateOf<List<Persona>>(emptyList())
     var activePersonaId by mutableStateOf("default")
 
@@ -362,12 +376,15 @@ class AgySession(internal val context: Context) {
         }
         ioPool.execute {
             val cronLoaded = runCatching { CronScheduler.loadTasksFromDisk(context) }.getOrDefault(emptyList())
-            val mem = runCatching { MemoryStore.load(context) }.getOrDefault(emptyList())
+            runCatching { MemoryStore.ensureInitialized(context) }
+            val memText = runCatching { MemoryStore.read(context) }.getOrDefault("")
+            val memCore = runCatching { MemoryStore.coreSection(context) }.getOrDefault("")
             val per = runCatching { PersonaStore.load(context) }.getOrDefault(emptyList())
             val savedPersonaId = prefs.getString("active_persona_id", "default") ?: "default"
             main.post {
                 cronTasks = cronLoaded
-                memories = mem
+                refreshMemoryState()
+                loadMemoryPrefs()
                 personas = per
                 activePersonaId = if (per.any { it.id == savedPersonaId }) savedPersonaId else "default"
             }
@@ -930,16 +947,70 @@ class AgySession(internal val context: Context) {
         VirtualDisplayManager.setPaused(virtualDisplayPaused)
     }
 
-    fun addMemory(text: String) {
-        val cleaned = text.trim()
-        if (cleaned.isEmpty()) return
-        memories = listOf(MemoryItem(UUID.randomUUID().toString(), cleaned)) + memories
-        MemoryStore.save(context, memories)
+    /** 从内存副本重新计算 UI 状态（条数、字数）。 */
+    /** 从偏好里读回记忆开关与预算。 */
+    fun loadMemoryPrefs() {
+        val sp = context.getSharedPreferences("agy_settings", android.content.Context.MODE_PRIVATE)
+        memoryEnabled = sp.getBoolean("memory_enabled", true)
+        memoryBudget = sp.getInt("memory_budget", MemoryStore.DEFAULT_BUDGET_CHARS)
+            .coerceIn(MemoryStore.MIN_BUDGET_CHARS, MemoryStore.MAX_BUDGET_CHARS)
     }
 
+    fun applyMemoryEnabled(v: Boolean) {
+        memoryEnabled = v
+        context.getSharedPreferences("agy_settings", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("memory_enabled", v).apply()
+    }
+
+    fun applyMemoryBudget(v: Int) {
+        memoryBudget = v.coerceIn(MemoryStore.MIN_BUDGET_CHARS, MemoryStore.MAX_BUDGET_CHARS)
+        context.getSharedPreferences("agy_settings", android.content.Context.MODE_PRIVATE)
+            .edit().putInt("memory_budget", memoryBudget).apply()
+    }
+
+    fun refreshMemoryState() {
+        val text = runCatching { MemoryStore.read(context) }.getOrDefault("")
+        memoryText = text
+        memoryTotalChars = text.length
+        memoryCoreChars = runCatching { MemoryStore.coreCharCount(context) }.getOrDefault(0)
+        memories = parseMemoryLines(text)
+    }
+
+    /** 把核心区里的 "- xxx" 行解析成列表项，仅用于 UI 展示。 */
+    private fun parseMemoryLines(text: String): List<MemoryItem> {
+        val core = runCatching { MemoryStore.coreSection(context, Int.MAX_VALUE) }.getOrDefault("")
+        return core.lines()
+            .map { it.trim() }
+            .filter { it.startsWith("- ") && it.length > 2 }
+            .mapIndexed { i, line ->
+                MemoryItem(id = "line_$i", content = line.removePrefix("- ").trim())
+            }
+    }
+
+    /** 追加一条到核心区。 */
+    fun addMemory(text: String) {
+        if (text.trim().isEmpty()) return
+        runCatching { MemoryStore.appendToCore(context, text) }
+        refreshMemoryState()
+    }
+
+    /** 删除某条（按内容匹配，Markdown 里没有稳定 id）。 */
     fun removeMemory(id: String) {
-        memories = memories.filterNot { it.id == id }
-        MemoryStore.save(context, memories)
+        val target = memories.firstOrNull { it.id == id } ?: return
+        runCatching {
+            val full = MemoryStore.read(context)
+            val updated = full.lines()
+                .filterNot { it.trim() == "- ${target.content}" }
+                .joinToString("\n")
+            MemoryStore.write(context, updated)
+        }
+        refreshMemoryState()
+    }
+
+    /** 整体保存编辑后的 Markdown。 */
+    fun saveMemoryText(text: String) {
+        runCatching { MemoryStore.write(context, text) }
+        refreshMemoryState()
     }
 
     fun addWorkspace(label: String, host: String) {

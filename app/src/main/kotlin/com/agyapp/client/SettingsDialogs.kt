@@ -114,6 +114,13 @@ internal class SettingsDialogState {
     var pickModelDialog by mutableStateOf(false)
     var editOrchestrator by mutableStateOf(false)
     var newMemory by mutableStateOf(false)
+    var editMemoryFile by mutableStateOf(false)
+    var editMemoryBudget by mutableStateOf(false)
+
+    /** 记忆开关：关了就完全不注入。 */
+    fun toggleMemoryEnabled(session: AgySession) {
+        session.applyMemoryEnabled(!session.memoryEnabled)
+    }
     var newPersona by mutableStateOf(false)
     var newCron by mutableStateOf(false)
     var logPreview by mutableStateOf<String?>(null)
@@ -229,6 +236,37 @@ internal fun SettingsDialogHost(
                             state.newMemory = false
                         },
                     ),
+                )
+            }
+
+            if (state.editMemoryBudget) {
+                val budgetState = rememberTextFieldState(s.memoryBudget.toString())
+                InputDialog(
+                    state = budgetState,
+                    onDismissRequest = { state.editMemoryBudget = false },
+                    title = "注入字数上限",
+                    placeholder = "例如 8000（范围 ${MemoryStore.MIN_BUDGET_CHARS}–${MemoryStore.MAX_BUDGET_CHARS}）",
+                    dismissAction = CouiDialogAction("取消", onClick = { state.editMemoryBudget = false }),
+                    confirmAction = CouiDialogAction(
+                        text = "保存",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            budgetState.text.toString().trim().toIntOrNull()?.let { s.applyMemoryBudget(it) }
+                            state.editMemoryBudget = false
+                        },
+                    ),
+                )
+            }
+
+            if (state.editMemoryFile) {
+                // 整份 Markdown 直接可编辑：预览与修改是同一个界面
+                MemoryEditorDialog(
+                    initial = s.memoryText,
+                    onDismiss = { state.editMemoryFile = false },
+                    onSave = { text ->
+                        s.saveMemoryText(text)
+                        state.editMemoryFile = false
+                    },
                 )
             }
 
@@ -537,4 +575,75 @@ internal fun SettingsDialogHost(
                     )
                 }
             }
+}
+
+/**
+ * 记忆文件编辑器。
+ *
+ * 直接编辑整份 MEMORY.md：既能看全貌，也能改任何一段。
+ * 比"一条条列表 + 删除按钮"强的地方在于，用户可以把相关内容自己归到
+ * `# 核心记忆` 或 `## 自动记录` 下面，而不是被程序切成互不相干的碎句。
+ */
+@Composable
+private fun MemoryEditorDialog(
+    initial: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val state = rememberTextFieldState(initial)
+    val text = state.text.toString()
+    val coreLen = run {
+        // 简单统计：核心区标题之后到下一个一级标题之前的字符数
+        val idx = text.indexOf("# 核心记忆")
+        if (idx < 0) 0 else {
+            val rest = text.substring(idx)
+            val end = rest.drop(1).indexOf("\n# ").let { if (it < 0) rest.length else it + 1 }
+            rest.take(end).length
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        title = "记忆文件",
+        dismissAction = CouiDialogAction("取消", onClick = onDismiss),
+        confirmAction = CouiDialogAction("保存", style = CouiButtonStyle.Primary, onClick = {
+            onSave(text)
+        }),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+        ) {
+            Text(
+                text = "${text.length} 字 · 核心区 $coreLen 字",
+                kind = CouiTextKind.GroupFooter,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+            androidx.compose.foundation.text.BasicTextField(
+                value = text,
+                onValueChange = { new -> state.edit { replace(0, length, new) } },
+                textStyle = androidx.compose.ui.text.TextStyle(
+                    color = cs.onSurface,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 160.dp, max = 380.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp),
+                decorationBox = { inner ->
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(cs.onSurface.copy(alpha = 0.04f), RoundedCornerShape(10.dp))
+                            .padding(8.dp),
+                    ) { inner() }
+                },
+            )
+        }
+    }
 }
