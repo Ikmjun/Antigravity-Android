@@ -196,6 +196,10 @@ internal object PluginMarket {
             // 运行时装完默认是 disabled，不 enable 等于装了个摆设
             if (code == 0) {
                 runCatching { s.runCliWithCode("plugin enable ${shq(plugin.name)}") }
+                // 远程 MCP 类插件（zapier / cloudflare 等，没有 CLI 二进制）：
+                // 装完必须把它的 mcp_config.json 里的 serverUrl 注册进 CLI，
+                // 否则会话里看不到这个插件，点「授权」也没有任何反应。
+                runCatching { McpPluginBridge.register(s, plugin.name) }
                 // 装完顺手把 Go 二进制的 /etc/resolv.conf 绝对路径 patch 成相对路径，
                 // 并写一份 $HOME/etc/resolv.conf，否则该插件 auth login 的 token 交换会卡在 DNS。
                 runCatching {

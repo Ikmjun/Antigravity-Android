@@ -412,10 +412,12 @@ internal fun AgySession.ensureSession(session: Session): String? {
         val cwdPath = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
         val extra = JSONArray()
         workspaces.map { it.host }.distinct().filter { it != cwdPath }.forEach { extra.put(it) }
+        // mcpServers 必须是 JSON Object（CLI 会校验 "must be a JSON object"），
+        // 此前写死空数组 → 插件市场里装的 MCP 插件在会话里根本不可见。
         val base = JSONObject()
             .put("cwd", cwdPath)
             .put("additionalDirectories", extra)
-            .put("mcpServers", JSONArray())
+            .put("mcpServers", McpPluginBridge.registeredServers())
         val method = if (session.agyId != null) "session/load" else "session/new"
         session.agyId?.let { base.put("sessionId", it) }
         var resp = rpc(method, base, 20000)

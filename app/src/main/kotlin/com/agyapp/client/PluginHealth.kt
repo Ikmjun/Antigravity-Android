@@ -30,12 +30,20 @@ internal sealed class PluginHealth {
      */
     data class Blocked(val reason: String) : PluginHealth()
 
+    /**
+     * 远程 MCP 插件（zapier / cloudflare / whenever 等）。
+     * 这类插件没有本机 CLI，授权由命令行侧对接远端服务器完成，
+     * 所以不能按「可用/待授权」评价，只能说明它已接入、在对话里使用。
+     */
+    data class RemoteMcp(val servers: List<String>) : PluginHealth()
+
     /** 短标签：直接贴在列表行里。 */
     val label: String get() = when (this) {
         is Usable -> "可用"
         is NeedsAuth -> "待授权"
         is Broken -> "不可用"
         is Blocked -> "无法授权"
+        is RemoteMcp -> "远程服务"
     }
 
     /** 一行说明：展开或用 toast 展示。 */
@@ -44,6 +52,7 @@ internal sealed class PluginHealth {
         is NeedsAuth -> "已就绪，只差 Google 账号授权"
         is Broken -> if (fix.isBlank()) reason else "$reason\n建议：$fix"
         is Blocked -> reason
+        is RemoteMcp -> "已接入：${servers.joinToString("、")}。直接在对话里让 Agent 调用即可，首次使用会引导你登录"
     }
 
     /** 排序权重：可用 > 待授权 > 不可用，列表里把能用的排前面。 */
@@ -52,6 +61,7 @@ internal sealed class PluginHealth {
         is NeedsAuth -> 1
         is Broken -> 2
         is Blocked -> 3
+        is RemoteMcp -> 1
     }
 }
 
@@ -63,6 +73,33 @@ internal object PluginHealthCheck {
      * @param proxyUrl 用户配置的代理，透传给 CLI 环境
      */
     fun check(pluginName: String, proxyUrl: String): PluginHealth {
+        // 0) 远程 MCP 依赖 Antigravity 账号登录：
+        //    CLI 日志明确写着 "Not reloading plugin MCP servers: cannot get the signed-in user"，
+        //    没登录时它根本不加载插件 MCP，表现为「装了插件但完全没反应」。
+        if (McpPluginBridge.isRemoteMcp(pluginName) && !isAntigravitySignedIn()) {
+            return PluginHealth.Broken(
+                reason = "尚未登录 Antigravity 账号，插件 MCP 服务不会被加载",
+                fix = "先在设置里完成 Antigravity 账号登录",
+            )
+        }
+
+        // 0.1) 远程 MCP 类插件（zapier / cloudflare / whenever 等）没有 CLI 二进制，
+        //    它的「授权」由 CLI 侧对 MCP 服务器做 OAuth，不是本机的 auth login。
+        //    这里判断依据是插件目录里有没有 mcp_config.json 的 serverUrl。
+        if (McpPluginBridge.isRemoteMcp(pluginName)) {
+            val servers = McpPluginBridge.serversOf(pluginName).map { it.first }
+            val registered = McpPluginBridge.registeredServers()
+            val missing = servers.filter { !registered.has(it) }
+            return if (missing.isEmpty()) {
+                PluginHealth.RemoteMcp(servers)
+            } else {
+                PluginHealth.Broken(
+                    reason = "远程 MCP 服务没有注册到命令行（${missing.joinToString("、")}）",
+                    fix = "点「修复」重新注册",
+                )
+            }
+        }
+
         // 1) CLI 可执行文件在不在
         val cli = PluginAuth.cliPath(pluginName)
             ?: return PluginHealth.Broken(
@@ -115,6 +152,15 @@ internal object PluginHealthCheck {
             else -> PluginHealth.NeedsAuth
         }
     }
+
+    /**
+     * Antigravity 账号是否已登录。
+     * 只看 token 文件在不在——比起进程跑 `login --status` 快，且不阻塞 UI。
+     * 文件位置与 AccountVault.ACTIVE_TOKEN 一致。
+     */
+    private fun isAntigravitySignedIn(): Boolean = runCatching {
+        File(RuntimeEnv.homeDir(), ".gemini/antigravity-cli/antigravity-oauth-token").isFile
+    }.getOrDefault(false)
 
     /** 批量检查，带一个 60 秒的进程内缓存，避免每次重组都跑一遍 CLI。 */
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, PluginHealth>>()

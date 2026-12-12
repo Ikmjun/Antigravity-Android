@@ -691,6 +691,8 @@ private fun InstalledRow(
         is PluginHealth.Broken -> CouiDestructive
         // 无法授权是服务端拒绝，跟本机无关，用中性灰表达「没救了但别当故障」
         is PluginHealth.Blocked -> cs.onSurfaceVariant
+        // 远程 MCP 已接入，用主色表达「它是好的」
+        is PluginHealth.RemoteMcp -> cs.accent
         null -> cs.onSurfaceVariant
     }
     Row(
