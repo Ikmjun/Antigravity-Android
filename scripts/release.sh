@@ -4,12 +4,23 @@
 #   sh scripts/release.sh v0.2.2             交互确认后打 tag 并推送
 #   sh scripts/release.sh v0.2.2 --dry-run   只生成日志草稿，不碰 git
 #   sh scripts/release.sh v0.2.2 --yes       跳过确认
+#   sh scripts/release.sh v0.2.2 --force     覆盖已存在的草稿（会丢人工改写，慎用）
 #
 # 前提：工作区干净、已登录远端。推送需要凭据（token），没配会在这里停住并提示。
 set -eu
 
 TAG="${1:-}"
-MODE="${2:-}"
+shift || true
+MODE=""
+FORCE=""
+for arg in "$@"; do
+    case "$arg" in
+        --force)   FORCE=1 ;;
+        --dry-run) MODE="--dry-run" ;;
+        --yes)     MODE="--yes" ;;
+        *) echo "未知参数: $arg" >&2; exit 1 ;;
+    esac
+done
 if [ -z "$TAG" ]; then
     echo "用法: sh scripts/release.sh v0.2.2 [--dry-run|--yes]" >&2
     exit 1
@@ -35,11 +46,14 @@ if [ -n "$(git status --porcelain)" ] && [ "$MODE" != "--dry-run" ]; then
     exit 1
 fi
 
-# 3) 生成草稿（存在就覆盖，方便反复调）
-echo "==> 生成更新日志 .github/release-notes-$TAG.md"
-python3 scripts/release_notes.py "$TAG"
-
+# 3) 生成草稿。已存在就不动它 —— 人工改过的版本不能被机器覆盖掉
 NOTES=".github/release-notes-$TAG.md"
+if [ -f "$NOTES" ] && [ -z "$FORCE" ]; then
+    echo "==> $NOTES 已存在，保留人工版本（要重新生成请加 --force）"
+else
+    echo "==> 生成更新日志 $NOTES"
+    python3 scripts/release_notes.py "$TAG"
+fi
 
 if [ "$MODE" = "--dry-run" ]; then
     echo
