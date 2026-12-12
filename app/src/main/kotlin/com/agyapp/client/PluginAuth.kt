@@ -90,13 +90,27 @@ internal object PluginAuth {
         /** 归类依据，调试时能看到命中了哪条 */
         val kind: Kind,
     ) {
-        enum class Kind { DNS, TLS, CodeExpired, Network, Unknown }
+        enum class Kind { ScopeRestricted, DNS, TLS, CodeExpired, Network, Unknown }
     }
 
     /** 把 CLI 的原始输出归类成一个可读的失败原因；识别不出就返回 Unknown。 */
     fun classifyFailure(raw: String): AuthFailure {
         val t = raw.lowercase()
         return when {
+            // 权限范围未注册 / 客户端被限制：服务端直接拒绝，和本机网络、证书全都无关。
+            // 典型是 Gmail 的 4 个 Restricted Scope（readonly/send/compose/modify）：
+            // Antigravity 官方没做 Google 的安全评估，所以任何用户授权都会 403。
+            t.contains("restricted_client") ||
+                t.contains("unregistered scope") ||
+                t.contains("access_denied") && t.contains("scope") ||
+                t.contains("invalid_scope") ->
+                AuthFailure(
+                    title = "Google 拒绝了这个插件申请的权限",
+                    action = "这不是网络或账号问题，重试也没用。该插件需要的权限属于 Google 的受限范围，" +
+                        "官方客户端没有申请资格。只能等插件方解决，或换用不需要这些权限的插件",
+                    kind = AuthFailure.Kind.ScopeRestricted,
+                )
+
             // DNS：Go 的 resolver 报错，说明 resolv.conf 那条链路没通
             t.contains("connection refused") ||
                 t.contains("no such host") ||

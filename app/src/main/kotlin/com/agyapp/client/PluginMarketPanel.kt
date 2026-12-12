@@ -689,6 +689,8 @@ private fun InstalledRow(
         is PluginHealth.Usable -> Color(0xFF1B8033)
         is PluginHealth.NeedsAuth -> Color(0xFFB26A00)
         is PluginHealth.Broken -> CouiDestructive
+        // 无法授权是服务端拒绝，跟本机无关，用中性灰表达「没救了但别当故障」
+        is PluginHealth.Blocked -> cs.onSurfaceVariant
         null -> cs.onSurfaceVariant
     }
     Row(

@@ -250,6 +250,81 @@ internal object PluginNet {
         return n
     }
 
+    /**
+     * 读出插件二进制里硬编码的 Google 权限范围（Gmail 那类会写死在字符串表里）。
+     * 只做只读扫描，不修改文件。返回去重后的 scope 列表。
+     */
+    fun declaredScopes(pluginName: String): List<String> {
+        val d = File("$HOME_DIR/.gemini/antigravity/plugin_data/$pluginName/bin")
+        if (!d.isDirectory) return emptyList()
+        val out = LinkedHashSet<String>()
+        d.listFiles()?.filterNot { isBackupName(it.name) }?.forEach { f ->
+            runCatching {
+                val bytes = f.readBytes()
+                // 直接在字节里找 "www.googleapis.com/auth/xxx" 形态
+                val needle = "www.googleapis.com/auth/".toByteArray()
+                var i = 0
+                while (i <= bytes.size - needle.size) {
+                    var hit = true
+                    for (k in needle.indices) {
+                        if (bytes[i + k] != needle[k]) { hit = false; break }
+                    }
+                    if (hit) {
+                        val start = i + needle.size
+                        var end = start
+                        // Go 的字符串表是连续存放的，scope 后面常直接粘着下一条字符串
+                        // （如 "drive.readonlyContent-Type:"）。只接受合法 scope 字符，
+                        // 遇到非法字符就截断，避免把垃圾带进判断。
+                        while (end < bytes.size && end - start < 64) {
+                            val c = bytes[end].toInt().toChar()
+                            val ok = c.isLetterOrDigit() || c == '.' || c == '_' || c == '-'
+                            if (!ok) break
+                            end++
+                        }
+                        if (end > start) {
+                            val sc = String(bytes, start, end - start, Charsets.US_ASCII)
+                            // 至少带一个点才算 scope（排除 "first"、"Show" 这类词）
+                            if (sc.contains('.')) out.add(sc)
+                        }
+                        i = if (end > start) end else i + 1
+                    } else i++
+                }
+            }
+        }
+        return out.toList()
+    }
+
+    /**
+     * Google 的「受限权限范围」：需要开发者通过第三方安全评估才能申请，
+     * 未通过时授权页会直接 403 restricted_client。Gmail 全套、Drive 全盘读写等都在此列。
+     *
+     * 目前只列 **实测确认** 会 403 的：Gmail 全套。Drive 类虽按文档也属受限，
+     * 但本机 gcalendar 二进制里含 drive.* 辅助串却并未触发 403，说明
+     * 「字符串里出现」不等于「真的申请」。为避免误报，不把 drive 计入；
+     * 真遇到时由运行期 classifyFailure 按服务端真实报错归类。
+     */
+    private val RESTRICTED_SCOPE_PREFIXES = listOf(
+        // Gmail 全套：实测 Antigravity 官方客户端申请这套必然 403 restricted_client
+        // （2026-12 实机复现：Unregistered scope(s) —— readonly / send / compose / modify）
+        "gmail.readonly", "gmail.send", "gmail.compose", "gmail.modify",
+        "gmail.metadata", "gmail.labels",
+        "https://mail.google.com/",
+    )
+
+    /**
+     * 该插件是否申请了受限权限；返回命中的前缀列表，空表示没命中。
+     *
+     * 注意：Go 二进制的字符串表没有分隔符，抓出来常是 "gmail.readonlyhttps" 这种
+     * 尾巴粘着下一条的形态。所以这里用「以某前缀开头」判断，不做全等比较。
+     */
+    fun restrictedScopes(pluginName: String): List<String> {
+        val declared = declaredScopes(pluginName)
+        if (declared.isEmpty()) return emptyList()
+        return RESTRICTED_SCOPE_PREFIXES.filter { p ->
+            declared.any { sc -> sc == p || sc.startsWith(p) }
+        }.distinct()
+    }
+
     private fun regionMatch(b: ByteArray, i: Int): Boolean {
         if (i + TARGET.size > b.size) return false
         for (k in TARGET.indices) if (b[i + k] != TARGET[k]) return false

@@ -24,11 +24,18 @@ internal sealed class PluginHealth {
     /** 不可用，[reason] 是给人看的一句话，[fix] 是可执行的处理建议。 */
     data class Broken(val reason: String, val fix: String = "") : PluginHealth()
 
+    /**
+     * 权限不被 Google 放行：服务端拒绝，跟本机网络/证书无关，重试也没用。
+     * 单独成档是为了不与 [Broken]（本机能修）混在一起，避免给用户「点修复就能好」的错觉。
+     */
+    data class Blocked(val reason: String) : PluginHealth()
+
     /** 短标签：直接贴在列表行里。 */
     val label: String get() = when (this) {
         is Usable -> "可用"
         is NeedsAuth -> "待授权"
         is Broken -> "不可用"
+        is Blocked -> "无法授权"
     }
 
     /** 一行说明：展开或用 toast 展示。 */
@@ -36,6 +43,7 @@ internal sealed class PluginHealth {
         is Usable -> if (account.isBlank()) "已登录，可以正常调用" else "已登录：$account"
         is NeedsAuth -> "已就绪，只差 Google 账号授权"
         is Broken -> if (fix.isBlank()) reason else "$reason\n建议：$fix"
+        is Blocked -> reason
     }
 
     /** 排序权重：可用 > 待授权 > 不可用，列表里把能用的排前面。 */
@@ -43,6 +51,7 @@ internal sealed class PluginHealth {
         is Usable -> 0
         is NeedsAuth -> 1
         is Broken -> 2
+        is Blocked -> 3
     }
 }
 
@@ -73,7 +82,18 @@ internal object PluginHealthCheck {
             return PluginHealth.Broken(reason = netIssue.first, fix = netIssue.second)
         }
 
-        // 3) 授权状态
+        // 3) 权限范围：申请了 Google 受限 scope 的插件，官方客户端没资格申请，
+        //    授权页必然 403 restricted_client。这是服务端拒绝，本机修不了，要提前讲清楚，
+        //    别让用户反复点「授权」白折腾。
+        val blocked = PluginNet.restrictedScopes(pluginName)
+        if (blocked.isNotEmpty()) {
+            return PluginHealth.Blocked(
+                reason = "Google 拒绝了这个插件申请的权限（${blocked.joinToString("、")}）。\n" +
+                    "这些属于 Google 的受限权限范围，官方客户端没有申请资格，重新授权也不会成功。",
+            )
+        }
+
+        // 4) 授权状态
         val status = PluginAuth.status(pluginName, proxyUrl)
         return when {
             PluginAuth.statusSaysLoggedIn(status) -> {
