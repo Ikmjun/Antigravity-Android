@@ -269,8 +269,21 @@ fun AgySession.importFoldAgyAuth() {
     }
 
 fun AgySession.startOAuthLogin() {
-        if (oauthInProgress) return
+        // 防重入，但不能因为上一次残留状态把用户永久锁死：
+        // 上次登录失败/超时后若 oauthInProgress 没复位，这里会直接 return，
+        // 表现为「弹窗一直卡在正在获取登录链接」。
+        if (oauthInProgress) {
+            val t = oauthThread
+            // 旧线程已经结束 → 状态是脏的，强制复位继续
+            if (t != null && t.isAlive) return
+            oauthInProgress = false
+            oauthThread = null
+            oauthProcess = null
+        }
         oauthInProgress = true
+        oauthResult = ""
+        oauthSubmitting = false
+        // 必须先取出旧进程再置空，否则 prevProcess 恒为 null，旧 PTY 永远不被清理
         val prevProcess = oauthProcess
         val prevThread = oauthThread
         oauthProcess = null
@@ -285,7 +298,8 @@ fun AgySession.startOAuthLogin() {
                     runCatching { prevProcess.destroy() }
                 }
                 if (prevThread != null && prevThread !== Thread.currentThread()) {
-                    runCatching { prevThread.join(500) }
+                    // 最多等 300ms；旧线程若还阻塞在 read() 上也不能拖住这次登录
+                    runCatching { prevThread.join(300) }
                 }
                 main.post {
                     oauthUrl = ""
@@ -416,6 +430,11 @@ fun AgySession.startOAuthLogin() {
                 val tokenObj = AccountVault.readActiveToken()
                 if (tokenObj != null) {
                     val saved = AccountVault.syncActive(context, proxyUrl)
+                    // 登录成功后把 PTY 进程收掉：否则它会一直挂着，
+                    // 下一次「添加新账号」清理旧进程时可能被 drag 住。
+                    runCatching { oauthProcess?.destroy() }
+                    oauthProcess = null
+                    ptyRunning = false
                     main.post {
                         oauthUrl = ""
                         refreshRuntime()
