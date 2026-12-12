@@ -336,8 +336,16 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                                     imageLoader = imageLoader,
                                     onAdd = {
                                         if (installed.containsKey(p.name)) {
-                                            authPlugin = p.name
-                                            authVisible.value = true
+                                            // 远程 MCP 插件没有本机 CLI，开 PluginAuthSheet 只会显示
+                                            // 「找不到 CLI」——那是给 Google 那类带二进制的插件用的。
+                                            // 这里直接说明它该怎么用，别让用户以为是坏了。
+                                            if (McpPluginBridge.isRemoteMcp(p.name)) {
+                                                message = "${p.displayName} 已接入。直接在对话里让 Agent 使用即可，" +
+                                                    "首次调用时会在对话中发起登录。"
+                                            } else {
+                                                authPlugin = p.name
+                                                authVisible.value = true
+                                            }
                                         } else {
                                             // 先弹说明：装之前就知道它能做什么、许可证、源码在不在
                                             detailPlugin = p
@@ -354,6 +362,43 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
 
         // ── 已安装 ──
         if (tab == 1) {
+            if (installed.isNotEmpty()) {
+                item(key = "inst_header") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (checkingHealth) "正在检查状态…" else {
+                                val ok = health.values.count { it is PluginHealth.Usable }
+                                val bad = health.values.count { it is PluginHealth.Broken || it is PluginHealth.Blocked }
+                                "$ok 可用 · $bad 异常"
+                            },
+                            kind = CouiTextKind.GroupFooter,
+                            color = cs.onSurfaceVariant,
+                        )
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = !checkingHealth) {
+                                    // 手动重查：用户改过网络、登录过账号之后，不必退出重进
+                                    PluginHealthCheck.invalidate()
+                                    runHealthCheck(installed.keys.toList())
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "重新检查",
+                                kind = CouiTextKind.GroupFooter,
+                                color = if (checkingHealth) cs.onSurfaceVariant else cs.accent,
+                            )
+                        }
+                    }
+                }
+            }
             if (installed.isEmpty()) {
                 item {
                     Text(
@@ -398,7 +443,14 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                         },
                         onUninstall = {
                             scope.launch {
-                                withContext(Dispatchers.IO) { s.pluginAction("uninstall", entry.name) }
+                                withContext(Dispatchers.IO) {
+                                    // 先摘掉它注册的 MCP 服务器，再卸载插件。
+                                    // 否则 mcp_config.json 里会残留一条指向已卸载服务器的配置，
+                                    // 之后每次建会话 CLI 都会尝试连它，白白拖慢启动。
+                                    runCatching { McpPluginBridge.unregister(s, entry.name) }
+                                    s.pluginAction("uninstall", entry.name)
+                                }
+                                PluginHealthCheck.invalidate(entry.name)
                                 reloadInstalled()
                             }
                         },
