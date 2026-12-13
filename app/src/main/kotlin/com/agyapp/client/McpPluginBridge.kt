@@ -1,5 +1,6 @@
 package com.agyapp.client
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -79,17 +80,21 @@ internal object McpPluginBridge {
      * 已注册的 MCP 服务器，读 CLI 的配置文件。
      * 用于 ACP 会话创建时把服务器挂进去（此前写死空数组，导致插件在会话里不可见）。
      */
-    fun registeredServers(): JSONObject = runCatching {
+    fun registeredServers(): JSONArray = runCatching {
         val f = File(RuntimeEnv.homeDir(), ".gemini/config/mcp_config.json")
-        if (!f.isFile) return JSONObject()
+        if (!f.isFile) return JSONArray()
         val root = JSONObject(f.readText())
-        val servers = root.optJSONObject("mcpServers") ?: return JSONObject()
-        val out = JSONObject()
+        // 注意：**配置文件**里 mcpServers 是对象（name -> config），
+        // 但 **ACP session/new 的 mcpServers 参数是数组**（[]schema.MCPServerConfig）。
+        // 之前误把两者当成同一种格式，传对象给 session/new 会直接报
+        // "cannot unmarshal object into Go struct field ... of type []schema.MCPServerConfig"，
+        // 导致会话建不起来、模型列表也为空。这里做对象→数组的转换。
+        val servers = root.optJSONObject("mcpServers") ?: return JSONArray()
+        val out = JSONArray()
         servers.keys().forEach { key ->
             val s = servers.optJSONObject(key) ?: return@forEach
-            // disabled 的不要带进会话
             if (s.optBoolean("disabled", false)) return@forEach
-            val entry = JSONObject()
+            val entry = JSONObject().put("name", key)
             val url = s.optString("serverUrl").ifBlank { s.optString("url") }
             if (url.isNotBlank()) {
                 entry.put("url", url)
@@ -101,10 +106,10 @@ internal object McpPluginBridge {
                 s.optJSONArray("args")?.let { entry.put("args", it) }
                 s.optJSONObject("env")?.let { entry.put("env", it) }
             }
-            out.put(key, entry)
+            out.put(entry)
         }
         out
-    }.getOrDefault(JSONObject())
+    }.getOrDefault(JSONArray())
 
     private fun shq(x: String) = "'" + x.replace("'", "'\\''") + "'"
 

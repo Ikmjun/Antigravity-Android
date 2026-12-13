@@ -88,8 +88,15 @@ internal object PluginHealthCheck {
         //    这里判断依据是插件目录里有没有 mcp_config.json 的 serverUrl。
         if (McpPluginBridge.isRemoteMcp(pluginName)) {
             val servers = McpPluginBridge.serversOf(pluginName).map { it.first }
-            val registered = McpPluginBridge.registeredServers()
-            val missing = servers.filter { !registered.has(it) }
+            // registeredServers() 返回数组（ACP 要求数组格式），按 name 字段比对
+            val registeredArr = McpPluginBridge.registeredServers()
+            val registeredNames = buildSet {
+                for (i in 0 until registeredArr.length()) {
+                    registeredArr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
+                        ?.let { add(it) }
+                }
+            }
+            val missing = servers.filter { it !in registeredNames }
             return if (missing.isEmpty()) {
                 PluginHealth.RemoteMcp(servers)
             } else {
