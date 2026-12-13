@@ -103,7 +103,17 @@ fun AccountStatusAndPingCard(
         tokenStatus = withContext(Dispatchers.IO) { AccountVault.readTokenStatus() }
     }
 
-    Group(title = "账号管理") {
+    Group(
+        title = "账号管理",
+        // 凭证失效时说明原因：原先这段文案在「工作区」页的账号块里，整合后移到这里
+        footer = when (s.credentialState) {
+            CredentialState.Expired ->
+                "${s.credentialEmail.ifBlank { "当前账号" }} 的登录凭据已失效且无法自动续期，请重新登录。"
+            CredentialState.Corrupt ->
+                "${s.credentialEmail.ifBlank { "当前账号" }} 的凭据文件已损坏，请重新登录。"
+            else -> null
+        },
+    ) {
         // 当前账号概览：头像走 icon 槽，状态走 trailing 的 ItemValue
         Item(
             icon = { AccountAvatar(account = activeAcc, size = 40.dp) },

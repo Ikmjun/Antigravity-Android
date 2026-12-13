@@ -175,9 +175,6 @@ class AgySession(internal val context: Context) {
         internal set
     var initLog by mutableStateOf("")
         internal set
-    var showMigrateWarning by mutableStateOf(false)
-        internal set
-    fun dismissMigrateWarning() { showMigrateWarning = false }
     var oauthUrl by mutableStateOf("")
         internal set
     var oauthInProgress by mutableStateOf(false)

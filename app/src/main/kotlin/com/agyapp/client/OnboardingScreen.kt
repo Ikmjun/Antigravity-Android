@@ -422,26 +422,16 @@ fun OnboardingScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                text = "粘贴授权码",
-                                onClick = {
-                                    val txt = clip.getText()?.text?.trim().orEmpty()
-                                    if (txt.isNotEmpty()) {
-                                        codeState.edit { replace(0, length, txt) }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            Button(
-                                text = "迁移（一次性）",
-                                onClick = {
-                                    s.importFoldAgyAuth()
-                                    showLoginDialog = false
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                        Button(
+                            text = "粘贴授权码",
+                            onClick = {
+                                val txt = clip.getText()?.text?.trim().orEmpty()
+                                if (txt.isNotEmpty()) {
+                                    codeState.edit { replace(0, length, txt) }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                         UnderlinedTextField(
                             modifier = Modifier.fillMaxWidth(),
                             state = codeState,
@@ -473,19 +463,6 @@ fun OnboardingScreen(
                         }
                     }
                 }
-            }
-
-            if (s.showMigrateWarning) {
-                Dialog(
-                    onDismissRequest = { s.dismissMigrateWarning() },
-                    title = "一次性迁移提醒",
-                    message = "仅用于一次性迁移，之后不要与 FoldAgy 共用同一 token（refresh token 旋转会导致互踢或写坏 JSON）；确定后请让 FoldAgy 重新登录。",
-                    confirmAction = CouiDialogAction(
-                        text = "我知道了",
-                        style = CouiButtonStyle.Primary,
-                        onClick = { s.dismissMigrateWarning() },
-                    ),
-                )
             }
 
             if (editProxy) {

@@ -161,19 +161,6 @@ internal fun SettingsDialogHost(
                 }
             }
 
-            if (s.showMigrateWarning) {
-                Dialog(
-                    onDismissRequest = { s.dismissMigrateWarning() },
-                    title = "一次性迁移提醒",
-                    message = "仅用于一次性迁移，之后不要与 FoldAgy 共用同一 token（refresh token 旋转会导致互踢或写坏 JSON）；确定后请让 FoldAgy 重新登录。",
-                    confirmAction = CouiDialogAction(
-                        text = "我知道了",
-                        style = CouiButtonStyle.Primary,
-                        onClick = { s.dismissMigrateWarning() },
-                    ),
-                )
-            }
-
             if (state.editProxy) {
                 val proxyState = rememberTextFieldState(s.proxyUrl)
                 InputDialog(

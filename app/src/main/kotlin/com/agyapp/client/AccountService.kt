@@ -110,7 +110,6 @@ fun AgySession.verifyAuthWithModels(): Boolean {
         return low.contains("gemini") || low.contains("claude")
     }
 
-
 internal fun AgySession.extractTokenEmail(): String {
         val candidates = tokenCandidates()
         for (path in candidates) {
@@ -215,64 +214,6 @@ fun AgySession.submitOAuthCode(code: String) {
                     oauthResult = "提交授权码失败：${it.message}"
                     initLog = oauthResult
                 }
-            }
-        }.start()
-    }
-
-fun AgySession.importFoldAgyAuth() {
-        Thread {
-            main.post { initLog = "正在导入本机 FoldAgy 凭据…" }
-            val src = "/data/local/tmp/fold_agy/home/.gemini/antigravity-cli/antigravity-oauth-token"
-            val dstCli = "$HOME_DIR/.gemini/antigravity-cli/antigravity-oauth-token"
-            val dstRoot = "$HOME_DIR/.gemini/antigravity-oauth-token"
-            val srcState = "/data/local/tmp/fold_agy/home/.gemini/antigravity-cli/jetski_state.pbtxt"
-            val dstState = "$HOME_DIR/.gemini/antigravity-cli/jetski_state.pbtxt"
-            val cmd =
-                "if [ ! -f ${shq(src)} ]; then echo NO_SRC; exit 0; fi; " +
-                    "mkdir -p ${shq("$HOME_DIR/.gemini/antigravity-cli")} || { echo FAIL:cp; exit 1; }; " +
-                    "cp -f ${shq(src)} ${shq(dstCli)} && " +
-                    "cp -f ${shq(src)} ${shq(dstRoot)} && " +
-                    "chmod 644 ${shq(dstCli)} ${shq(dstRoot)} || { echo FAIL:cp; exit 1; }; " +
-                    "if [ -f ${shq(srcState)} ]; then cp -f ${shq(srcState)} ${shq(dstState)}; fi; " +
-                    "echo OK"
-            val p = execSu(cmd)
-            val out = p.inputStream.bufferedReader().readText().trim()
-            p.waitFor()
-            if (out.contains("NO_SRC")) {
-                main.post {
-                    refreshRuntime()
-                    initLog = "未找到本机 FoldAgy 凭据（NO_SRC）"
-                }
-                return@Thread
-            }
-            if (!out.contains("OK") || out.contains("FAIL:cp")) {
-                main.post {
-                    refreshRuntime()
-                    initLog = "导入凭据失败（FAIL:cp）"
-                }
-                return@Thread
-            }
-            val tokenText = runCatching {
-                val f = File(dstCli)
-                if (f.canRead()) f.readText()
-                else {
-                    val rp = execSu("cat ${shq(dstCli)} 2>/dev/null")
-                    rp.inputStream.bufferedReader().readText().also { rp.waitFor() }
-                }
-            }.getOrDefault("")
-            val jsonOk = tokenText.isNotBlank() && runCatching { JSONObject(tokenText) }.isSuccess
-            if (!jsonOk) {
-                runCatching { execSu("rm -f ${shq(dstCli)} ${shq(dstRoot)}").waitFor() }
-                main.post {
-                    refreshRuntime()
-                    initLog = "导入凭据失败：凭据 JSON 无效（FAIL:json）"
-                }
-                return@Thread
-            }
-            main.post {
-                showMigrateWarning = true
-                refreshRuntime()
-                initLog = "已导入凭据（一次性迁移）"
             }
         }.start()
     }
@@ -495,7 +436,6 @@ fun AgySession.startOAuthLogin() {
         oauthThread = worker
         worker.start()
     }
-
 
 fun AgySession.refreshAccounts() {
         Thread {
