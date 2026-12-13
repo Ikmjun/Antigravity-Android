@@ -358,3 +358,97 @@ fun RecentErrorsCard() {
         )
     }
 }
+
+/**
+ * 进程体检与手动清理（COUI 原生 Group/Item，不做定时任务、不做常驻服务）。
+ */
+@Composable
+fun ProcessHealthCard() {
+    val ctx = LocalContext.current
+    val cs = CouiTheme.colorScheme
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val scope = rememberCoroutineScope()
+    var list by remember { mutableStateOf<List<PtyProcessInfo>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var resultHint by remember { mutableStateOf<String?>(null) }
+
+    fun reload() {
+        loading = true
+        scope.launch {
+            list = withContext(Dispatchers.IO) { PtyJanitor.inspect(ctx) }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) { reload() }
+
+    val staleCount = list.count { it.stale }
+    Group(title = "进程体检（${list.size} 个相关，${staleCount} 个失效）") {
+        if (loading) {
+            Item(
+                title = { Text(text = "正在扫描 PTY / CLI 进程…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            )
+        } else if (list.isEmpty()) {
+            Item(
+                title = { Text(text = "当前无残留 PTY / CLI 进程", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            )
+        } else {
+            list.take(12).forEachIndexed { idx, p ->
+                if (idx > 0) Divider()
+                val mins = p.ageSec / 60
+                val ageStr = if (mins >= 60) "${mins / 60}小时${mins % 60}分" else "${mins}分${p.ageSec % 60}秒"
+                Item(
+                    title = {
+                        Text(
+                            text = "PID ${p.pid} · 运行 $ageStr" + if (p.stale) " · 失效" else "",
+                            kind = CouiTextKind.ItemTitle,
+                            color = if (p.stale) ThemeTokens.danger(isDark) else cs.onSurface,
+                        )
+                    },
+                    summary = {
+                        Text(
+                            text = if (p.staleReason.isNotEmpty()) "${p.staleReason} | ${p.cmdline}" else p.cmdline,
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+        }
+        resultHint?.let { hint ->
+            Divider()
+            Item(
+                title = { Text(text = hint, kind = CouiTextKind.ItemSummary, color = cs.accent) },
+            )
+        }
+        Divider()
+        Item(
+            title = {
+                Text(
+                    text = "一键清理失效进程",
+                    kind = CouiTextKind.ItemTitle,
+                    color = if (staleCount > 0) ThemeTokens.danger(isDark) else cs.accent,
+                )
+            },
+            summary = { Text(text = "仅清理失效 PTY/孤儿进程，不影响正常 ACP", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            onClick = {
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        val regKilled = PtyJanitor.cleanRegistry(ctx)
+                        val staleRes = PtyJanitor.cleanStale(ctx)
+                        regKilled + staleRes.killed.size
+                    }
+                    resultHint = if (res > 0) "已清理 $res 个失效进程" else "无需清理，当前无失效进程"
+                    reload()
+                }
+            },
+        )
+        Divider()
+        Item(
+            title = { Text(text = "重新扫描", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+            onClick = { reload() },
+        )
+    }
+}

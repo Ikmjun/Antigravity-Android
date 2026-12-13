@@ -485,5 +485,8 @@ internal fun RuntimePanel(
                                 }
                             }
                         }
+                        item {
+                            ProcessHealthCard()
+                        }
                     }
 }
