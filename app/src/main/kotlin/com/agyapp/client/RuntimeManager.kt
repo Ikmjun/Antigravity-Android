@@ -86,7 +86,7 @@ data class QuotaDetail(
     val geminiWeeklyReset: String = "",
 )
 
-private fun parseIsoUtcMillis(iso: String): Long? {
+internal fun parseIsoUtcMillis(iso: String): Long? {
     val clean = iso.trim()
     if (clean.isEmpty()) return null
     return runCatching {
@@ -97,7 +97,7 @@ private fun parseIsoUtcMillis(iso: String): Long? {
     }.getOrNull()
 }
 
-private fun formatResetRelative(iso: String): String {
+internal fun formatResetRelative(iso: String): String {
     val target = parseIsoUtcMillis(iso) ?: return ""
     val diffMs = target - System.currentTimeMillis()
     if (diffMs <= 60_000L) return "即将重置"
@@ -111,7 +111,7 @@ private fun formatResetRelative(iso: String): String {
     }
 }
 
-private fun formatResetAbsolute(iso: String): String {
+internal fun formatResetAbsolute(iso: String): String {
     val target = parseIsoUtcMillis(iso) ?: return ""
     val fmt = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
     return "${fmt.format(java.util.Date(target))} 重置"

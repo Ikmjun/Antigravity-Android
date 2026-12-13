@@ -453,11 +453,15 @@ fun AgySession.refreshAccounts() {
         }.start()
     }
 
-    /** 保留当前账号并准备登录一个新 Google 账号。 */
+    /** 保留当前账号并准备登录一个新 Google 账号；若当前凭据意外缺失则自动从库恢复。 */
 fun AgySession.addNewAccount() {
         Thread {
-            AccountVault.syncActive(context, proxyUrl)
+            val synced = AccountVault.syncActive(context, proxyUrl)
+            val prevId = synced?.id ?: AccountVault.activeAccountId()
             AccountVault.prepareForNewLogin()
+            if (prevId != null) {
+                AccountVault.restoreIfMissing(context, prevId)
+            }
             main.post {
                 refreshAccounts()
                 startOAuthLogin()

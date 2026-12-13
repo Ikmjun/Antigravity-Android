@@ -243,55 +243,6 @@ fun AccountStatusAndPingCard(
 }
 
 /**
- * 安全拦截审计日志（COUI 原生 Group）。
- */
-@Composable
-fun SecurityAuditCard() {
-    val ctx = LocalContext.current
-    val cs = CouiTheme.colorScheme
-    var logs by remember { mutableStateOf(SecurityAuditStore.load(ctx)) }
-    val fmt = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()) }
-
-    Group(title = "安全拦截审计日志（${logs.size}）") {
-        if (logs.isEmpty()) {
-            Item(
-                title = { Text(text = "暂无安全拦截记录", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
-            )
-        } else {
-            logs.take(15).forEachIndexed { idx, entry ->
-                if (idx > 0) Divider()
-                Item(
-                    title = {
-                        Text(
-                            text = "${fmt.format(Date(entry.timestamp))} · ${entry.type}",
-                            kind = CouiTextKind.ItemTitle,
-                            color = cs.onSurface,
-                        )
-                    },
-                    summary = {
-                        Text(
-                            text = entry.detail,
-                            kind = CouiTextKind.ItemSummary,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
-            }
-            Divider()
-            Item(
-                title = { Text(text = "清空审计日志", kind = CouiTextKind.ItemTitle, color = cs.accent) },
-                onClick = {
-                    SecurityAuditStore.clear(ctx)
-                    logs = emptyList()
-                },
-            )
-        }
-    }
-}
-
-/**
  * 定时任务（Cron）最近执行历史（COUI 原生 Group）。
  */
 @Composable

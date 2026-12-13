@@ -287,8 +287,6 @@ internal fun PermissionsPanel(
                             }
                         }
                         item {
-                            SecurityAuditCard()
-                            Spacer(Modifier.height(12.dp))
                             RecentErrorsCard()
                         }
                     }

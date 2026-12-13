@@ -34,7 +34,6 @@ class AgyApp : Application() {
         RuntimeEnv.load(this)
         runCatching { ShizukuShell.init(this) }
         AppPrefs.init(this)
-        SecurityAuditStore.init(this)
         bridge = PhoneBridgeServer(this) {
             session.refreshRuntime()
         }

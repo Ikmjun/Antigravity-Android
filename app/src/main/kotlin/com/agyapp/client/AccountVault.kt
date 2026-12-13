@@ -404,6 +404,13 @@ object AccountVault {
         )
     }
 
+    /** 若当前无有效凭据，尝试从凭据库自动恢复指定账号，防止新增登录中断导致丢号。 */
+    fun restoreIfMissing(ctx: Context, fallbackId: String?): Boolean {
+        if (readActiveToken() != null) return true
+        val targetId = fallbackId ?: load(ctx).firstOrNull()?.id ?: return false
+        return switchTo(ctx, targetId)
+    }
+
     /**
      * 修正 token 文件属主与权限。
      * 免 root 模式下登录由 Shizuku(root) 执行，写出的 token 常是 root:root 0600，

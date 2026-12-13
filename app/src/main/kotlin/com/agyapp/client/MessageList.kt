@@ -101,6 +101,7 @@ internal fun TurnRow(
     showRegenerate: Boolean,
     onRegenerate: () -> Unit,
     onOpenModelPicker: () -> Unit,
+    onOpenSettings: () -> Unit = {},
 ) {
     if (turn.role != Role.User && turn.tools.isEmpty() && turn.imagePaths.isEmpty() && turn.imagePath == null) {
         val trimmed = turn.text.trim()
@@ -615,6 +616,26 @@ internal fun TurnRow(
                     kind = CouiTextKind.GroupFooter,
                     color = cs.onSurfaceVariant,
                 )
+            }
+        }
+
+        val isQuotaOrSessionError = !turn.running && turn.role == Role.Agent && run {
+            val hay = turn.text.lowercase()
+            hay.contains("quota") || hay.contains("429") || hay.contains("rate limit") ||
+                hay.contains("exhausted") || hay.contains("额度") || hay.contains("限流") ||
+                hay.contains("会话建立失败") || hay.contains("sign in") || hay.contains("未登录")
+        }
+        if (isQuotaOrSessionError) {
+            Row(
+                modifier = Modifier.padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MessageActionChip(icon = CouiIcons.Outlined.WandSpark, label = "切换模型", tint = cs.accent, onClick = onOpenModelPicker)
+                MessageActionChip(icon = CouiIcons.Outlined.LayoutSpliced, label = "切换账号", tint = cs.accent, onClick = onOpenSettings)
+                if (showRegenerate) {
+                    MessageActionChip(icon = CouiIcons.Outlined.WandSpark, label = "重试", onClick = onRegenerate)
+                }
             }
         }
 
