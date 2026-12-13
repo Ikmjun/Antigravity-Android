@@ -162,6 +162,8 @@ fun AgySession.submitOAuthCode(code: String) {
         oauthSubmitting = true
         oauthResult = ""
         val submitSec = System.currentTimeMillis() / 1000L - 2L
+        // 本次提交的时刻：失败时只看这之后写入的日志，确保拿到的是本次的拒绝原因
+        val submitAtSec = System.currentTimeMillis() / 1000L
         Thread {
             runCatching {
                 val p = oauthProcess
@@ -194,7 +196,14 @@ fun AgySession.submitOAuthCode(code: String) {
                     oauthResult = if (okRef.get()) {
                         "登录成功"
                     } else {
-                        "未检测到有效凭据：授权码可能无效或已过期，请重新登录"
+                        // 优先用 Google 给出的资格拒绝原因（如「账号不符合 Antigravity
+                        // 使用资格」），它比笼统的「未检测到凭据」有用得多。
+                        val refusal = runCatching { LoginRefusalReader.read(submitAtSec) }.getOrNull()
+                        if (!refusal.isNullOrBlank()) {
+                            "登录失败：$refusal"
+                        } else {
+                            "未检测到有效凭据：授权码可能无效或已过期，请重新登录"
+                        }
                     }
                     oauthSubmitting = false
                     initLog = oauthResult
@@ -460,12 +469,19 @@ fun AgySession.startOAuthLogin() {
                 } else {
                     main.post {
                         refreshRuntime()
-                        initLog = when {
-                            timedOut.get() -> "授权失败：获取登录链接超时（25 秒），请重试"
-                            readErr != null -> "授权失败：${readErr.message}"
-                            opened.get() -> "授权失败：未检测到有效登录凭据，请重试"
-                            else -> "授权失败：CLI 异常退出，未获取到登录链接"
+                        // 同样优先给出 Google 的资格拒绝原因
+                        val refusal = runCatching { LoginRefusalReader.read() }.getOrNull()
+                        if (!refusal.isNullOrBlank()) {
+                            oauthResult = "登录失败：$refusal"
+                        } else {
+                            oauthResult = when {
+                                timedOut.get() -> "授权失败：获取登录链接超时（25 秒），请重试"
+                                readErr != null -> "授权失败：${readErr.message}"
+                                opened.get() -> "授权失败：未检测到有效登录凭据，请重试"
+                                else -> "授权失败：CLI 异常退出，未获取到登录链接"
+                            }
                         }
+                        initLog = oauthResult
                     }
                 }
             } catch (t: Throwable) {
