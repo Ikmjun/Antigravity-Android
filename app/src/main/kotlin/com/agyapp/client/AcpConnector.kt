@@ -371,6 +371,8 @@ fun AgySession.warmupAcp() {
     @Synchronized
 internal fun AgySession.ensureClient(): Boolean {
         if (client?.alive() == true) return true
+        // 启动 ACP 前修正 token 属主/权限，防止非 root 进程读不到 root 属主的 unified token 导致 Authentication required
+        runCatching { AccountVault.fixTokenPerms() }
         val c = AcpClient(
             onServer = { onServerMessage(it) },
             onExit = { msg ->
@@ -410,6 +412,7 @@ internal fun AgySession.ensureClient(): Boolean {
             client = null
             return false
         }
+        android.util.Log.i("agy", "[ACP.initialize] $init")
         main.post { acpState = "已连接" }
         return true
     }
@@ -427,6 +430,7 @@ internal fun AgySession.ensureSession(session: Session): String? {
             .put("mcpServers", McpPluginBridge.registeredServers())
         val method = if (session.agyId != null) "session/load" else "session/new"
         session.agyId?.let { base.put("sessionId", it) }
+        android.util.Log.i("agy", "[ACP.$method.req] $base")
         var resp = rpc(method, base, 20000)
         if (resp == null && method == "session/load") {
             // 原会话在 CLI 侧已失效：清掉死指针，改用新建，避免永远 load 失败
@@ -437,19 +441,33 @@ internal fun AgySession.ensureSession(session: Session): String? {
             main.post { acpState = "原会话已失效，已重建" }
             resp = rpc("session/new", base, 20000)
         }
+        val firstErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
+        if (firstErr.contains("Authentication required", ignoreCase = true)) {
+            android.util.Log.w("agy", "[ACP.auth] 检测到 Authentication required，修正 token 权限并重建 ACP 重试")
+            runCatching { AccountVault.fixTokenPerms() }
+            runCatching { client?.stop() }
+            client = null
+            if (ensureClient()) {
+                resp = rpc("session/new", base, 20000)
+            }
+        }
         if (resp == null) {
             lastSessionFailure = "会话请求超时：$method 在 20 秒内没有返回"
             main.post { acpState = "会话请求超时（$method）" }
+            if (models.isEmpty()) ioPool.execute { runCatching { loadModels() } }
             return null
         }
         val res = resp.optJSONObject("result") ?: run {
             val msg = resp.optJSONObject("error")?.optString("message").orEmpty()
-            lastSessionFailure = if (msg.isEmpty()) {
-                "服务端没有返回会话数据（响应缺少 result 字段）"
-            } else {
-                "服务端返回错误：$msg"
+            android.util.Log.w("agy", "[ACP.session.err] $resp")
+            lastSessionFailure = when {
+                msg.contains("Authentication required", ignoreCase = true) ->
+                    "ACP 认证失败：服务端返回 $msg（请检查登录凭据权限或重新登录）"
+                msg.isNotEmpty() -> "服务端返回错误：$msg"
+                else -> "服务端没有返回会话数据（响应缺少 result 字段）"
             }
-            main.post { acpState = "会话建立失败：$msg" }
+            main.post { acpState = if (msg.isNotEmpty()) "会话建立失败：$msg" else "会话建立失败" }
+            if (models.isEmpty()) ioPool.execute { runCatching { loadModels() } }
             return null
         }
         val sid = res.optString("sessionId").ifEmpty {
@@ -460,9 +478,25 @@ internal fun AgySession.ensureSession(session: Session): String? {
         session.agyId = sid
         res.optJSONObject("models")?.optJSONArray("availableModels")?.let { arr ->
             val list = mutableListOf<String>()
-            for (i in 0 until arr.length()) list.add(arr.getJSONObject(i).optString("modelId"))
-            main.post { if (models.isEmpty()) models.addAll(list) }
+            val names = mutableMapOf<String, String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val mid = obj.optString("modelId")
+                val dname = obj.optString("name")
+                if (mid.isNotEmpty()) {
+                    list.add(mid)
+                    if (dname.isNotEmpty()) names[mid] = dname
+                }
+            }
+            main.post {
+                if (names.isNotEmpty()) modelDisplayNames.putAll(names)
+                if (list.isNotEmpty()) {
+                    models.clear()
+                    models.addAll(list)
+                }
+            }
         }
+        if (models.isEmpty()) ioPool.execute { runCatching { loadModels() } }
         val wanted = session.model ?: model
         if (wanted.isNotEmpty()) {
             client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))

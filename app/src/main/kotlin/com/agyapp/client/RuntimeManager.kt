@@ -38,17 +38,37 @@ fun AgySession.loadVersion() {
         if (out.isNotEmpty()) main.post { version = out.lines().first() }
     }
 
+/** 解析 `<native> models` stdout（`<id>\t<Display Name>` 两列），忽略日志/提示行，不抛异常。 */
+internal fun parseModelsOutput(stdout: String): List<Pair<String, String>> {
+    if (stdout.isBlank()) return emptyList()
+    val out = ArrayList<Pair<String, String>>()
+    val seen = HashSet<String>()
+    for (rawLine in stdout.lineSequence()) {
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith("Fetching") || line.startsWith("ERROR:") || line.startsWith("Error:")) continue
+        val tabIdx = line.indexOf('\t')
+        val id = (if (tabIdx >= 0) line.substring(0, tabIdx) else line).trim()
+        if (!id.contains('-') || id.contains(' ') || !seen.add(id)) continue
+        val displayName = if (tabIdx >= 0) line.substring(tabIdx + 1).trim() else ""
+        out.add(id to displayName)
+    }
+    return out
+}
+
 fun AgySession.loadModels() {
         val out = runCatching {
             val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE models")
             p.inputStream.bufferedReader().readText().also { p.waitFor() }
         }.getOrNull().orEmpty()
-        val list = out.lineSequence().map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("Fetching") }
-            .map { it.substringBefore('\t').trim() }
-            .filter { it.contains('-') && !it.contains(' ') }
-            .toList()
-        if (list.isNotEmpty() && models.isEmpty()) main.post { models.addAll(list) }
+        val parsed = parseModelsOutput(out)
+        if (parsed.isNotEmpty()) {
+            main.post {
+                parsed.forEach { (id, name) ->
+                    if (name.isNotEmpty()) modelDisplayNames[id] = name
+                }
+                if (models.isEmpty()) models.addAll(parsed.map { it.first })
+            }
+        }
     }
 
     /** 导出会话表到共享存储，方便备份/换机。 */

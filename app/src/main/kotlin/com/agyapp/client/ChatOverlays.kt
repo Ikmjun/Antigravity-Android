@@ -214,6 +214,11 @@ internal fun ChatOverlayHost(
                 )
             }
 
+            androidx.compose.runtime.LaunchedEffect(modelPickerState.value) {
+                if (modelPickerState.value && s.models.size <= 1) {
+                    Thread { runCatching { s.loadModels() } }.start()
+                }
+            }
             ModelPickerSheet(
                 visible = modelPickerState,
                 models = (if (s.models.isNotEmpty()) s.models.toList() else listOf(s.model))

@@ -409,7 +409,7 @@ internal fun WelcomeEmptyState(s: AgySession, modifier: Modifier, onPickPrompt: 
                         append(s.acpState)
                     }
                     withStyle(SpanStyle(color = cs.onSurfaceVariant)) {
-                        append(" · ${formatModelLabel(s.model)}")
+                        append(" · ${formatModelLabel(s.model, s.modelDisplayNames)}")
                     }
                 }
             }

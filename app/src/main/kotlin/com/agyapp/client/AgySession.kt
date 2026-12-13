@@ -192,6 +192,7 @@ class AgySession(internal val context: Context) {
     var model by mutableStateOf("gemini-4-neon-high")
         internal set
     val models = mutableStateListOf<String>()
+    val modelDisplayNames = androidx.compose.runtime.mutableStateMapOf<String, String>()
     var pendingPerm by mutableStateOf<PermRequest?>(null)
         internal set
     val mcpServers = mutableStateListOf<String>()

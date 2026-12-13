@@ -119,7 +119,7 @@ internal fun ContextStatsCard(s: AgySession, onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ContextStatRow("Token 用量", "${s.contextUsed / 1000}k / ${limit / 1000}k", if (warn) barColor else cs.onSurface)
-                ContextStatRow("当前模型", formatModelLabel(s.model), cs.onSurface)
+                ContextStatRow("当前模型", formatModelLabel(s.model, s.modelDisplayNames), cs.onSurface)
                 ContextStatRow("工作区", s.work.label, cs.onSurface)
                 ContextStatRow("消息轮数", "${s.turns.size} 条（${userRounds} 轮）", cs.onSurface)
             }

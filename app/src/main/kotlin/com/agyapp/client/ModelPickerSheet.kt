@@ -279,7 +279,8 @@ internal fun modelSortKey(id: String): Int {
     return family + tier
 }
 
-internal fun formatModelLabel(id: String): String {
+internal fun formatModelLabel(id: String, displayNames: Map<String, String> = emptyMap()): String {
+    displayNames[id]?.takeIf { it.isNotBlank() }?.let { return it }
     val clean = id.removePrefix("gemini-4-").removePrefix("gemini-")
     val tierMap = mapOf(
         "low" to "低思考",
@@ -290,10 +291,10 @@ internal fun formatModelLabel(id: String): String {
     val parts = clean.split("-")
     val last = parts.lastOrNull()?.lowercase()
     return if (parts.size >= 2 && last in tierMap) {
-        val name = parts.dropLast(1).joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+        val name = joinModelFamilyParts(parts.dropLast(1))
         "$name · ${tierMap[last]}"
     } else {
-        clean.split("-").joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+        joinModelFamilyParts(parts)
     }
 }
 
