@@ -66,7 +66,44 @@ internal object LoginRefusalReader {
             }
         }
 
-        return best?.takeIf { it.isNotBlank() }
+        return best?.takeIf { it.isNotBlank() }?.let { localize(it) }
+    }
+
+    /**
+     * 把 Google 返回的英文拒绝原因转成中文。
+     *
+     * 这些文案在日志里是固定几句，可以直接映射；映射不到时保留原文，
+     * 但前面加一句中文说明，避免用户只看到英文不知道发生了什么。
+     */
+    private fun localize(raw: String): String {
+        val t = raw.lowercase()
+
+        // 账号无资格（最常见）：地区不支持 / 未完成验证 / 组织账号
+        if (t.contains("not eligible") || t.contains("verify your account")) {
+            return buildString {
+                append("这个 Google 账号没有使用 Antigravity 的资格，无法登录。\n\n")
+                append("常见原因：\n")
+                append("· 账号所在地区暂不支持 Antigravity\n")
+                append("· 账号未完成身份验证（手机号 / 年龄验证等）\n")
+                append("· 账号属于组织或学校托管账号，而非个人账号\n\n")
+                append("换一个正常的个人 Google 账号登录即可。")
+            }
+        }
+
+        // 组织策略禁用
+        if (t.contains("admin") && (t.contains("disabled") || t.contains("policy")) ||
+            t.contains("blocked by your administrator")
+        ) {
+            return "这个账号被组织管理员禁止使用 Antigravity。\n\n请换用个人 Google 账号登录。"
+        }
+
+        // 地区限制
+        if (t.contains("not available in your") || t.contains("country") || t.contains("region")) {
+            return "当前地区暂不支持 Antigravity。\n\n请换用其他地区注册的 Google 账号。"
+        }
+
+        // 其他：保留原文，但加一句中文引导
+        return "登录被 Google 拒绝：\n\n$raw"
     }
 
     /** 从一行里抠出 refusal="..." 的内容，处理转义与截断。 */

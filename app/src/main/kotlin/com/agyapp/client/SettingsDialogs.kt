@@ -464,6 +464,12 @@ internal fun SettingsDialogHost(
                                 text = s.oauthResult,
                                 kind = CouiTextKind.GroupFooter,
                                 color = if (s.oauthResult == "登录成功") cs.accent else CouiDestructive,
+                                // 失败原因可能有好几行（含常见原因清单），
+                                // 限高后内部可滚动，避免把弹窗撑出屏幕
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 180.dp)
+                                    .verticalScroll(rememberScrollState()),
                             )
                             s.initLog.isNotBlank() -> Text(
                                 text = s.initLog,
