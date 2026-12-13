@@ -670,6 +670,8 @@ internal object VirtualDisplayController {
         val detail: String,
     )
 
+    private val sharedShellSupervisor = RootShellProcess()
+
     private fun moveVirtualTaskToMainDisplay(
         context: Context,
         displayId: Int,
@@ -714,7 +716,7 @@ internal object VirtualDisplayController {
                 .put("display_id", displayId)
                 .put("package_name", packageName)
                 .toString() + "\n"
-            val supervisor = RootShellProcess(rootAvailable = rootAvailable)
+            val supervisor = sharedShellSupervisor
             val proc = supervisor.startShellProcess("root", cmd, mergeStderr = true)
             if (proc != null) {
                 val bridgeResult = try {
@@ -732,7 +734,6 @@ internal object VirtualDisplayController {
                         errorType = throwable.safeLogType(),
                     )
                 } finally {
-                    supervisor.beginClosing()
                     if (proc.isAlive) supervisor.terminateAndReap(proc) else supervisor.reapProcess(proc)
                     supervisor.unregisterProcess(proc)
                 }

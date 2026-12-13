@@ -111,6 +111,8 @@
         <provider
             android:name=".virtualdisplay.VirtualDisplaySurfaceProvider"
             android:authorities="${applicationId}.vdisp"
-            android:exported="false" />
+            android:exported="true"
+            android:grantUriPermissions="false"
+            android:permission="android.permission.MANAGE_ACCESSIBILITY" />
     </application>
 </manifest>
