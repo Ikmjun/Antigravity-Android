@@ -272,6 +272,9 @@ internal fun HomePanel(
                                     dlg.showLoginDialog = true
                                     s.addNewAccount()
                                 },
+                                onRequestDeleteAccount = { acc ->
+                                    dlg.deleteAccountTarget = acc
+                                },
                             )
                         }
                         item {

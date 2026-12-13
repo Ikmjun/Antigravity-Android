@@ -564,12 +564,13 @@ internal fun SettingsDialogHost(
 
             state.deleteAccountTarget?.let { acc ->
                 val label = acc.email.ifBlank { acc.displayName.ifBlank { acc.id } }
+                val isCurrent = acc.id == s.activeAccountId
                 Dialog(
                     onDismissRequest = { state.deleteAccountTarget = null },
-                    title = "删除已保存账号",
+                    title = if (isCurrent) "退出当前账号" else "删除已保存账号",
                     dismissAction = CouiDialogAction("取消", onClick = { state.deleteAccountTarget = null }),
                     confirmAction = CouiDialogAction(
-                        text = "删除",
+                        text = if (isCurrent) "退出登录" else "删除",
                         style = CouiButtonStyle.Primary,
                         onClick = {
                             s.removeAccount(acc.id)
@@ -578,7 +579,11 @@ internal fun SettingsDialogHost(
                     ),
                 ) {
                     Text(
-                        text = "确定删除账号 $label 吗？若删除的是当前激活账号，登录状态将变为未登录。",
+                        text = if (isCurrent) {
+                            "确定退出并删除当前账号 $label 吗？退出后登录状态将变为未登录，需要重新登录才能继续使用。"
+                        } else {
+                            "确定删除已保存账号 $label 吗？该操作不会影响当前正在使用的账号。"
+                        },
                         kind = CouiTextKind.ItemSummary,
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),

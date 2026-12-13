@@ -158,10 +158,11 @@ object AccountVault {
 
     fun load(ctx: Context, purge: Boolean = true): List<SavedAccount> {
         val f = File(ctx.filesDir, "accounts.json")
+        // accounts.json 不存在视为新装/重装，直接跳过对账，绝不清理 /data/local/tmp/agy/accounts 下的 .token
         if (!f.exists()) return emptyList()
-        val raw = runCatching {
+        val raw: List<SavedAccount> = try {
             val arr = JSONArray(f.readText())
-            buildList {
+            buildList<SavedAccount> {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val id = o.optString("id")
@@ -178,7 +179,14 @@ object AccountVault {
                     )
                 }
             }
-        }.getOrDefault(emptyList())
+        } catch (e: Throwable) {
+            val backupName = "accounts.json.corrupt-${System.currentTimeMillis()}"
+            val backedUp = runCatching { f.renameTo(File(ctx.filesDir, backupName)) }.getOrDefault(false)
+            val msg = "accounts.json 解析失败（已备份=$backedUp -> $backupName）：${e.message}"
+            android.util.Log.w("agy", "[AccountVault.load] $msg", e)
+            ErrorLogStore.record("AccountVault.load", msg)
+            return emptyList()
+        }
 
         // 迁移：按邮箱去重（保留 lastUsedAt 最新），并把旧 id（access 哈希）重算成 email 哈希。
         var migrated = false
@@ -222,12 +230,12 @@ object AccountVault {
     }
 
     /**
-     * 删除 VAULT_DIR 下没有 accounts.json 条目的 token 文件。
+     * 只清理 VAULT_DIR 下 mtime 早于 7 天且从未在 accounts.json 登记过的孤儿 .token 文件。
      * 注意：这些文件属主是 root:root 0600，App 身份读不到，必须走 execSu。
      */
     private fun purgeOrphanTokens(known: List<SavedAccount>) {
         val listed = runCatching {
-            execSu("ls -1 ${shq(VAULT_DIR)} 2>/dev/null | grep '\\.token$'").second
+            execSu("find ${shq(VAULT_DIR)} -maxdepth 1 -type f -name '*.token' -mtime +7 -exec basename {} \\; 2>/dev/null").second
         }.getOrDefault("")
         if (listed.isBlank()) return
 

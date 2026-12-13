@@ -86,6 +86,8 @@ fun AccountStatusAndPingCard(
     s: AgySession,
     /** 「添加新账号」的落点由宿主决定：设置页要同时把「Antigravity 登录」弹窗打开。 */
     onAddAccount: () -> Unit = { s.addNewAccount() },
+    /** 「退出登录 / 删除」二次确认弹窗由宿主接管。 */
+    onRequestDeleteAccount: (SavedAccount) -> Unit = { s.removeAccount(it.id) },
 ) {
     val cs = CouiTheme.colorScheme
     val isDark = androidx.compose.foundation.isSystemInDarkTheme()
@@ -143,7 +145,7 @@ fun AccountStatusAndPingCard(
                         kind = CouiTextKind.ItemValue,
                         color = ThemeTokens.danger(isDark),
                         modifier = Modifier
-                            .clickable { s.removeAccount(activeAcc.id) }
+                            .clickable { onRequestDeleteAccount(activeAcc) }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                 }
@@ -181,7 +183,7 @@ fun AccountStatusAndPingCard(
                                 kind = CouiTextKind.ItemValue,
                                 color = ThemeTokens.danger(isDark),
                                 modifier = Modifier
-                                    .clickable { s.removeAccount(acc.id) }
+                                    .clickable { onRequestDeleteAccount(acc) }
                                     .padding(horizontal = 6.dp, vertical = 4.dp),
                             )
                         }
