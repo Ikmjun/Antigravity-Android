@@ -109,6 +109,7 @@ internal enum class SettingsPage(val title: String) {
     Runtime("运行环境与备份"),
     LinuxEnv("Linux 环境"),
     Agents("子代理"),
+    About("关于应用"),
 }
 
 @Composable
@@ -322,6 +323,8 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
                     SettingsPage.Agents -> SettingsLazyList(pad) {
                         item { AgentsListPanel(s) }
                     }
+
+                    SettingsPage.About -> AboutPanel(pad)
                 }
             }
 
