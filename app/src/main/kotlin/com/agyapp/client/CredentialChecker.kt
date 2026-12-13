@@ -52,7 +52,17 @@ internal object CredentialChecker {
         }
         val expiryMs = parseIsoMillis(expiryText) ?: return CredentialState.Corrupt
         val remain = expiryMs - System.currentTimeMillis()
-        return if (remain > EXPIRE_MARGIN_MS) CredentialState.Valid else CredentialState.Expired
+        if (remain > EXPIRE_MARGIN_MS) return CredentialState.Valid
+
+        // access_token 过期**不等于**登录失效。
+        // Google 的访问令牌只有 1 小时有效期，这是正常设计；只要文件里还带着
+        // refresh_token，CLI 就会在下次请求时自动换取新的访问令牌，用户无感知。
+        // 之前这里只看 expiry，一过期就判「已登录变未登录」，属于误报
+        //（正是这次把原本正常的登录状态显示成了过期）。
+        // 只有「已过期且没有刷新令牌」才真的需要重新登录。
+        val hasRefresh = obj.optString("refresh_token").isNotBlank() ||
+            obj.optJSONObject("token")?.optString("refresh_token")?.isNotBlank() == true
+        return if (hasRefresh) CredentialState.Valid else CredentialState.Expired
     }
 
     /** 凭证属于哪个邮箱（用于提示里点名）。 */
