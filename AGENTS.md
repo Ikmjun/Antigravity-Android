@@ -77,3 +77,8 @@ sh scripts/build_mem.sh       # 带内存回收与耗时统计，日常用这个
   需要占满整行的控件（如分段控件）**不要放进 summary**，会被 trailing 挤窄。
 - 不要用截图推断布局或据此写代码；从代码、无障碍节点坐标、配置与数据入手。
 - 涉及第三方依赖变更时，同步更新 `OssLicenses.kt` 与 `OSS_LICENSES.md`。
+
+## PTY 进程清理机制说明
+
+- `jniLibs/arm64-v8a/libagypty.so` 仓库内无源码，当前未修改二进制，**没有** `PR_SET_PDEATHSIG` 随父退出能力。
+- 实际方案为 `{agyRoot}/pty_registry` 注册表登记 + 登录结束/App 启动时扫描补杀（见 `PtyJanitor.kt`）；已知边界：仅登录流程的 PTY 会被登记，异常断电或强杀时注册表可能残留无效 PID，需下次启动或设置 → 运行环境与备份 → 「进程体检」手动清理。

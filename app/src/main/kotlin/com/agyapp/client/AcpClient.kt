@@ -19,6 +19,8 @@ class AcpClient(
 ) {
     private var proc: Process? = null
     private var out: BufferedWriter? = null
+    @Volatile
+    private var pidFilePath: String? = null
     private val nextId = AtomicInteger(1)
     private val pending = HashMap<Int, (JSONObject?) -> Unit>()
     private val lock = Any()
@@ -26,8 +28,12 @@ class AcpClient(
     fun start(command: String): Boolean {
         stop()
         return runCatching {
+            val pf = "${RuntimeEnv.agyRoot()}/acp_client_${System.nanoTime()}.pid"
+            pidFilePath = pf
+            // 仅记录本次 client 启动的精确 PID，后续 stop() 只杀该 PID 及其后代，绝不宽匹配误杀其他进程
+            val wrapped = "echo \$\$ > '${pf.replace("'", "'\\''")}'; $command"
             // 走统一运行时：root 用 su，免 root 用 Shizuku（shell/root 身份），并合并 stderr。
-            val p = RuntimeEnv.exec(command, merge = true)
+            val p = RuntimeEnv.exec(wrapped, merge = true)
             proc = p
             out = BufferedWriter(OutputStreamWriter(p.outputStream, Charsets.UTF_8))
             Thread { readLoop(p) }.start()
@@ -74,8 +80,39 @@ class AcpClient(
     }
 
     fun stop() {
+        val pf = pidFilePath
+        pidFilePath = null
+        val targetPid = if (!pf.isNullOrEmpty()) {
+            runCatching {
+                val p = RuntimeEnv.exec("cat '${pf.replace("'", "'\\''")}' 2>/dev/null; rm -f '${pf.replace("'", "'\\''")}'", merge = false)
+                val txt = p.inputStream.bufferedReader().readText().trim()
+                p.waitFor()
+                txt.lineSequence().firstOrNull()?.trim()?.toIntOrNull() ?: -1
+            }.getOrDefault(-1)
+        } else {
+            -1
+        }
         runCatching { proc?.destroy() }
-        runCatching { RuntimeEnv.exec("pkill -f 'agy acp'", merge = true).waitFor() }
+        if (targetPid > 1) {
+            runCatching {
+                // 精确沿 ppid 链收集 targetPid 及其后代，先 TERM，500ms 后再 KILL 补刀
+                val killScript = """
+                    collect_tree() {
+                      local root=${'$'}1
+                      local kids=${'$'}(ps -A -o pid,ppid 2>/dev/null | awk -v p="${'$'}root" '${'$'}2==p{print ${'$'}1}')
+                      for k in ${'$'}kids; do
+                        collect_tree "${'$'}k"
+                      done
+                      echo "${'$'}root"
+                    }
+                    TREE=${'$'}(collect_tree $targetPid)
+                    for pid in ${'$'}TREE; do kill -TERM "${'$'}pid" 2>/dev/null || true; done
+                    sleep 0.5
+                    for pid in ${'$'}TREE; do [ -d "/proc/${'$'}pid" ] && kill -9 "${'$'}pid" 2>/dev/null || true; done
+                """.trimIndent()
+                RuntimeEnv.exec(killScript, merge = true).waitFor()
+            }
+        }
         proc = null
         out = null
         synchronized(lock) { pending.clear() }

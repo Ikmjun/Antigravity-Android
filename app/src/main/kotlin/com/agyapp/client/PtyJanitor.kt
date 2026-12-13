@@ -21,7 +21,12 @@ internal data class PtyCleanResult(
 
 /**
  * 失效 PTY / 孤儿进程清理与体检器。
- * 严格遵循白名单规则，只清理已失效的 libagypty / 非 ACP 孤儿进程，绝不误杀正常 ACP。
+ *
+ * 真实机制说明（无 PR_SET_PDEATHSIG）：
+ * - `libagypty.so` 仓库内无源码且 chroot 无 gcc/clang，二进制本身未修改，不具备内核级随父退出能力；
+ * - 实际通过 `{agyRoot}/pty_registry` 在登录启动时主动登记 PTY PID，并在登录结束与 App 启动时扫描补杀；
+ * - 已知边界：只有登录流程的 PTY 会写入注册表，若发生异常断电/强杀，注册表可能残留无效 PID，需等下次启动或设置页「进程体检」清理。
+ * - 严格遵循白名单规则，只清理已失效的 libagypty / 非 ACP 孤儿进程，绝不误杀正常 ACP。
  */
 internal object PtyJanitor {
 
