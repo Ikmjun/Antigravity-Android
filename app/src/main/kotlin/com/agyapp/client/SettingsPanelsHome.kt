@@ -748,15 +748,33 @@ internal fun WorkspacePanel(
                         }
 
                         item {
-                            Group(title = "OAuth 账号管理") {
+                            Group(
+                                title = "OAuth 账号管理",
+                                // 凭证过期时在组底部说明原因，避免只看到一句「未登录」不知为何
+                                footer = when (s.credentialState) {
+                                    CredentialState.Expired, CredentialState.Corrupt ->
+                                        "${s.credentialEmail.ifBlank { "当前账号" }} 的登录凭据已失效。" +
+                                            "Google 的访问令牌只有 1 小时有效期，到期后需要连上 Google 自动续期；" +
+                                            "续期失败通常是网络无法访问 Google 服务器，请检查网络或代理后重新登录。"
+                                    else -> null
+                                },
+                            ) {
                                 SettingItem(
                                     title = "OAuth 登录状态",
                                     value = when {
                                         s.oauthInProgress -> "登录中…"
+                                        // 过期/损坏用红字点明，不再笼统地说「未登录」
+                                        s.credentialState == CredentialState.Expired -> "登录已过期"
+                                        s.credentialState == CredentialState.Corrupt -> "凭证损坏"
                                         s.authReady -> "已登录（重新授权）"
                                         else -> "未登录（点此登录）"
                                     },
-                                    valueColor = if (s.authReady) cs.onSurfaceVariant else cs.accent,
+                                    valueColor = when {
+                                        s.authReady -> cs.onSurfaceVariant
+                                        s.credentialState == CredentialState.Expired ||
+                                            s.credentialState == CredentialState.Corrupt -> CouiDestructive
+                                        else -> cs.accent
+                                    },
                                     onClick = {
                                         dlg.showLoginDialog = true
                                         if (!s.oauthInProgress) s.startOAuthLogin()

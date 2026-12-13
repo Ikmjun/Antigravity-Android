@@ -208,6 +208,18 @@ class AgySession(internal val context: Context) {
     var contextLimit by mutableStateOf(1_000_000)
         internal set
     var authReady by mutableStateOf(false)
+
+    /** 凭证状态：区分「有效 / 已过期 / 损坏 / 未登录」，用于界面给出准确提示。 */
+    internal var credentialState by mutableStateOf(CredentialState.Missing)
+
+    /** 该凭证对应的邮箱（提示里点名用）。 */
+    var credentialEmail by mutableStateOf("")
+
+    /** 用户关掉「过期提示」后不再打扰（本次运行内）。 */
+    var credentialNoticeDismissed by mutableStateOf(false)
+
+    /** 是否显示「凭证已过期」弹窗。 */
+    var showCredentialNotice by mutableStateOf(false)
         internal set
     val savedAccounts = mutableStateListOf<SavedAccount>()
     var activeAccountId by mutableStateOf<String?>(null)
@@ -621,6 +633,14 @@ class AgySession(internal val context: Context) {
         val text = prompt.trim()
         if (text.isEmpty() && images.isEmpty()) return
         val session = current() ?: return
+        // 凭证已失效时发消息必然失败，先把原因弹出来（方案 C），
+        // 用户关掉后本次运行不再重复打扰。
+        if (!credentialNoticeDismissed &&
+            (credentialState == CredentialState.Expired || credentialState == CredentialState.Corrupt)
+        ) {
+            credentialNoticeDismissed = true
+            showCredentialNotice = true
+        }
         if (runs.containsKey(session.id)) {
             waiting.getOrPut(session.id) { mutableListOf() }.add(text to images)
             return

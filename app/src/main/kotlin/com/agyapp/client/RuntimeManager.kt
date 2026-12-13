@@ -459,7 +459,12 @@ fun AgySession.refreshRuntime() {
         a11yReady = AgyAccessibilityService.isReady()
         bridgePort = PhoneBridgeServer.activePort
         val activeObj = AccountVault.readActiveToken()
-        authReady = activeObj != null
+        // 不只看文件在不在：access_token 只有 1 小时有效期，
+        // 过期后若连不上 Google 就无法自动续期，此时文件仍在但实际不可用。
+        credentialState = CredentialChecker.check()
+        credentialEmail = if (credentialState != CredentialState.Missing) CredentialChecker.email() else ""
+        // authReady 代表「真的能用」，过期不算就绪
+        authReady = activeObj != null && credentialState == CredentialState.Valid
         activeAccountId = if (activeObj != null) AccountVault.activeAccountId() else null
         recordingFlow = AgyAccessibilityService.recording
     }

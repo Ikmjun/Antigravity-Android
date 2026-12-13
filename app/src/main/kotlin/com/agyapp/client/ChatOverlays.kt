@@ -308,6 +308,31 @@ internal fun ChatOverlayHost(
                 )
             }
 
+            // 方案 C：凭证已过期时，用户一发消息就弹一次说明（每次运行只弹一次）
+            if (s.showCredentialNotice) {
+                val who = s.credentialEmail.ifBlank { "当前账号" }
+                Dialog(
+                    onDismissRequest = { s.showCredentialNotice = false },
+                    title = "登录已过期",
+                    message = buildString {
+                        append(who).append(" 的登录凭据已失效。\n\n")
+                        append("Google 的访问令牌只有 1 小时有效期，到期后客户端需要连上 ")
+                        append("oauth2.googleapis.com 自动续期。续期失败通常是这台设备无法访问 ")
+                        append("Google 服务器（网络或代理问题）。\n\n")
+                        append("到设置里重新登录一次即可恢复。")
+                    },
+                    dismissAction = CouiDialogAction("知道了", onClick = { s.showCredentialNotice = false }),
+                    confirmAction = CouiDialogAction(
+                        text = "去重新登录",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            s.showCredentialNotice = false
+                            s.startOAuthLogin()
+                        },
+                    ),
+                )
+            }
+
             if (state.showPersonaSheet) {
                 SingleChoiceDialog(
                     visible = true,
