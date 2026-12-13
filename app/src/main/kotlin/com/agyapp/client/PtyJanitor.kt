@@ -31,6 +31,69 @@ internal object PtyJanitor {
     private const val MIN_AGE_SEC = 60L
     private const val CLK_TCK = 100L
 
+    fun registryPath(): String = "${RuntimeEnv.agyRoot()}/pty_registry"
+
+    fun cleanRegistry(ctx: Context): Int {
+        val reg = registryPath()
+        val raw = runCatching {
+            val p = RuntimeEnv.exec("cat ${shq(reg)} 2>/dev/null || true", merge = false)
+            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        }.getOrNull().orEmpty()
+        val pids = raw.lineSequence().mapNotNull { it.trim().toIntOrNull() }.distinct().toList()
+        if (pids.isEmpty()) return 0
+
+        val keep = ArrayList<Int>()
+        val killed = ArrayList<Int>()
+        for (pid in pids) {
+            val check = runCatching {
+                val p = RuntimeEnv.exec(
+                    "if [ -d /proc/$pid ]; then " +
+                        "ppid=\$(awk '/^PPid:/{print \$2}' /proc/$pid/status 2>/dev/null); " +
+                        "cmd=\$(tr '\\0' ' ' < /proc/$pid/cmdline 2>/dev/null); " +
+                        "printf '%s\t%s' \"\$ppid\" \"\$cmd\"; " +
+                        "fi",
+                    merge = false,
+                )
+                p.inputStream.bufferedReader().readText().also { p.waitFor() }
+            }.getOrNull().orEmpty()
+            if (check.isBlank()) continue // 进程已退出，自动从注册表剔除
+            val ppid = check.substringBefore('\t').toIntOrNull() ?: -1
+            val cmd = check.substringAfter('\t', "")
+            val firstBin = cmd.substringBefore(' ').trim()
+            val binMissing = firstBin.startsWith("/") && !File(firstBin).exists()
+            if (ppid == 1 || binMissing) {
+                killProcessTree(pid)
+                killed.add(pid)
+            } else {
+                keep.add(pid)
+            }
+        }
+        runCatching {
+            val content = keep.joinToString("\n")
+            if (content.isEmpty()) {
+                RuntimeEnv.exec("rm -f ${shq(reg)}", merge = true).waitFor()
+            } else {
+                RuntimeEnv.exec("printf '%s\\n' ${shq(content)} > ${shq(reg)}", merge = true).waitFor()
+            }
+        }
+        if (killed.isNotEmpty()) {
+            val msg = "注册表清理 ${killed.size} 个孤儿 PTY 进程树：${killed.joinToString(",")}"
+            Log.i(TAG, msg)
+            ErrorLogStore.record("PtyJanitor", msg)
+        }
+        return killed.size
+    }
+
+    fun killProcessTree(pid: Int) {
+        if (pid <= 1) return
+        runCatching {
+            RuntimeEnv.exec(
+                "for c in \$(ps -A -o pid,ppid 2>/dev/null | awk -v p=$pid '\$2==p{print \$1}'); do kill -9 \$c 2>/dev/null; done; kill -9 $pid 2>/dev/null || true",
+                merge = true,
+            ).waitFor()
+        }
+    }
+
     fun isEnabled(ctx: Context): Boolean =
         ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
 
@@ -42,6 +105,7 @@ internal object PtyJanitor {
     fun runOnStartup(ctx: Context) {
         runCatching {
             if (!isEnabled(ctx)) return
+            cleanRegistry(ctx)
             cleanStale(ctx)
         }
     }

@@ -276,8 +276,9 @@ fun AgySession.startOAuthLogin() {
                     runCatching { lg.destroy() }
                 }
                 val ptyBin = ptyFile.absolutePath
+                val regPath = PtyJanitor.registryPath()
                 val loginCmd =
-                    "mkdir -p $HOME_DIR && ${proxyEnvPrefix()}HOME=$HOME_DIR TERM=xterm-256color NO_BROWSER=true " +
+                    "mkdir -p $HOME_DIR && echo \$\$ >> ${shq(regPath)} && ${proxyEnvPrefix()}HOME=$HOME_DIR TERM=xterm-256color NO_BROWSER=true " +
                         "exec ${shq(ptyBin)} $NATIVE 2>&1"
                 // 免 root 时 App 身份无法 exec 沙箱内的 antigravity，必须交给 Shizuku(shell/root) 执行；
                 // 此时保留 stderr 合并，因为 PTY 输出本身就是一条混合流。
@@ -433,6 +434,7 @@ fun AgySession.startOAuthLogin() {
                 main.post { initLog = "登录启动失败：${t.message}" }
             } finally {
                 ptyRunning = false
+                runCatching { PtyJanitor.cleanRegistry(context) }
                 if (oauthThread === Thread.currentThread()) oauthThread = null
                 main.post { oauthInProgress = false }
             }
