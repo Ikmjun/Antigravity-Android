@@ -109,4 +109,5 @@ dependencies {
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.2")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

@@ -50,6 +50,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -249,45 +253,26 @@ internal fun VirtualDisplayOverlayCard(s: AgySession, onDismiss: () -> Unit) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                AndroidView(
-                    factory = { viewCtx ->
-                        TextureView(viewCtx).apply {
-                            isOpaque = false
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(
-                                    surfaceTexture: SurfaceTexture,
-                                    width: Int,
-                                    height: Int,
-                                ) {
-                                    surfaceTexture.setDefaultBufferSize(
-                                        VirtualDisplayManager.width,
-                                        VirtualDisplayManager.height,
-                                    )
-                                    val surface = Surface(surfaceTexture)
-                                    boundSurface = surface
-                                    VirtualDisplayManager.attachPreviewSurface(surface)
-                                }
-
-                                override fun onSurfaceTextureSizeChanged(
-                                    surfaceTexture: SurfaceTexture,
-                                    width: Int,
-                                    height: Int,
-                                ) = Unit
-
-                                override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                                    val surf = boundSurface
-                                    boundSurface = null
-                                    VirtualDisplayManager.detachPreviewSurface(surf)
-                                    runCatching { surf?.release() }
-                                    return true
-                                }
-
-                                override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                val vdSnap by VirtualDisplayManager.snapshots.collectAsState()
+                DisposableEffect(Unit) {
+                    VirtualDisplayManager.setStageExpanded(true)
+                    onDispose { VirtualDisplayManager.setStageExpanded(false) }
+                }
+                val preview = vdSnap.frame
+                if (preview != null) {
+                    Image(
+                        bitmap = preview,
+                        contentDescription = "虚拟屏画面",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        text = if (vdSnap.active) "等待虚拟屏首帧…" else "虚拟屏未启动",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
 
                 StageTouchEffectOverlay(
                     effect = touchEffect,

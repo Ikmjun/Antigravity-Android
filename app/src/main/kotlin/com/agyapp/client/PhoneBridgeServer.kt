@@ -317,6 +317,31 @@ class PhoneBridgeServer(
                 }
             }
 
+            "/vdisplay/tap" -> {
+                val x = query["x"]?.toFloatOrNull()
+                val y = query["y"]?.toFloatOrNull()
+                val longPress = query["long"] == "1"
+                val displayId = VirtualDisplayManager.currentDisplayId()
+                val ok = if (x != null && y != null && displayId > 0) {
+                    val dur = if (longPress) 650L else 55L
+                    AgyAccessibilityService.current()?.gestureTap(x, y, durationMs = dur, displayId = displayId)?.ok == true
+                } else false
+                200 to if (ok) "OK" else "TAP_UNSUPPORTED"
+            }
+
+            "/vdisplay/swipe" -> {
+                val x1 = query["x1"]?.toFloatOrNull()
+                val y1 = query["y1"]?.toFloatOrNull()
+                val x2 = query["x2"]?.toFloatOrNull()
+                val y2 = query["y2"]?.toFloatOrNull()
+                val dur = query["dur"]?.toLongOrNull() ?: 320L
+                val displayId = VirtualDisplayManager.currentDisplayId()
+                val ok = if (x1 != null && y1 != null && x2 != null && y2 != null && displayId > 0) {
+                    AgyAccessibilityService.current()?.gestureSwipe(x1, y1, x2, y2, durationMs = dur, displayId = displayId)?.ok == true
+                } else false
+                200 to if (ok) "OK" else "TAP_UNSUPPORTED"
+            }
+
             else -> 404 to "NOT_FOUND"
         }
     }

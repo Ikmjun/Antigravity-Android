@@ -248,16 +248,25 @@ wait_ui_change() {
 
 cmd_tap() {
     enforce_financial_guard
-    local prev vd
+    local prev vd res rc
     prev=${'$'}(bridge_call GET "/ui_sig" "" 2>/dev/null)
     vd=${'$'}(vdisp_id)
     if [ -n "${'$'}vd" ]; then
-        input -d "${'$'}vd" tap "${'$'}1" "${'$'}2"
+        res=${'$'}(bridge_call GET "/vdisplay/tap?x=${'$'}1&y=${'$'}2&long=0" "" 2>/dev/null)
+        if [ "${'$'}res" != "OK" ]; then
+            echo "TAP_UNSUPPORTED"
+            return 1
+        fi
     else
         bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
         sleep 0.03
         input tap "${'$'}1" "${'$'}2"
+        rc=${'$'}?
         bridge_call GET "/overlay/show" "" >/dev/null 2>&1
+        if [ "${'$'}rc" -ne 0 ]; then
+            echo "TAP_UNSUPPORTED"
+            return "${'$'}rc"
+        fi
         bridge_call GET "/fx/tap?x=${'$'}1&y=${'$'}2" "" >/dev/null 2>&1 &
     fi
     echo "TAPPED (${'$'}1, ${'$'}2)"
@@ -361,27 +370,51 @@ cmd_send() {
 cmd_longpress() {
     enforce_financial_guard
     local dur="${'$'}{3:-700}"
-    bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
-    sleep 0.05
-    bridge_call GET "/fx/longpress?x=${'$'}1&y=${'$'}2&dur=${'$'}dur" "" >/dev/null 2>&1 &
-    input swipe "${'$'}1" "${'$'}2" "${'$'}1" "${'$'}2" "${'$'}dur"
-    bridge_call GET "/overlay/show" "" >/dev/null 2>&1
+    local vd res rc
+    vd=${'$'}(vdisp_id)
+    if [ -n "${'$'}vd" ]; then
+        res=${'$'}(bridge_call GET "/vdisplay/tap?x=${'$'}1&y=${'$'}2&long=1" "" 2>/dev/null)
+        if [ "${'$'}res" != "OK" ]; then
+            echo "TAP_UNSUPPORTED"
+            return 1
+        fi
+    else
+        bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
+        sleep 0.05
+        bridge_call GET "/fx/longpress?x=${'$'}1&y=${'$'}2&dur=${'$'}dur" "" >/dev/null 2>&1 &
+        input swipe "${'$'}1" "${'$'}2" "${'$'}1" "${'$'}2" "${'$'}dur"
+        rc=${'$'}?
+        bridge_call GET "/overlay/show" "" >/dev/null 2>&1
+        if [ "${'$'}rc" -ne 0 ]; then
+            echo "TAP_UNSUPPORTED"
+            return "${'$'}rc"
+        fi
+    fi
     echo "LONG_PRESSED (${'$'}1, ${'$'}2) ${'$'}dur ms"
 }
 
 cmd_swipe() {
     enforce_financial_guard
     local dur="${'$'}{5:-320}"
-    local vd
+    local vd res rc
     vd=${'$'}(vdisp_id)
     if [ -n "${'$'}vd" ]; then
-        input -d "${'$'}vd" swipe "${'$'}1" "${'$'}2" "${'$'}3" "${'$'}4" "${'$'}dur"
+        res=${'$'}(bridge_call GET "/vdisplay/swipe?x1=${'$'}1&y1=${'$'}2&x2=${'$'}3&y2=${'$'}4&dur=${'$'}dur" "" 2>/dev/null)
+        if [ "${'$'}res" != "OK" ]; then
+            echo "TAP_UNSUPPORTED"
+            return 1
+        fi
     else
         bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
         sleep 0.05
         bridge_call GET "/fx/swipe?x1=${'$'}1&y1=${'$'}2&x2=${'$'}3&y2=${'$'}4&dur=${'$'}dur" "" >/dev/null 2>&1 &
         input swipe "${'$'}1" "${'$'}2" "${'$'}3" "${'$'}4" "${'$'}dur"
+        rc=${'$'}?
         bridge_call GET "/overlay/show" "" >/dev/null 2>&1
+        if [ "${'$'}rc" -ne 0 ]; then
+            echo "TAP_UNSUPPORTED"
+            return "${'$'}rc"
+        fi
     fi
     echo "SWIPED (${'$'}1,${'$'}2)->(${'$'}3,${'$'}4) ${'$'}dur ms"
 }
