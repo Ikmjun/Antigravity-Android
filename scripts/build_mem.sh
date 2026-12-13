@@ -1,24 +1,23 @@
 #!/usr/bin/env bash
 # 构建助手：为内存紧张的小内存手机做的封装。
 #
-#   sh scripts/build_mem.sh            构建 debug 包（默认增量）
+#   sh scripts/build_mem.sh            构建 debug 包（默认增量），构建完自动停 daemon
 #   sh scripts/build_mem.sh clean      先清缓存再构建
+#   sh scripts/build_mem.sh keep       构建完保留 daemon（连续多次构建时用，省一分钟冷启动）
 #
 # 为什么需要它：
 #   1. 这台机器 15 GB 内存，系统 Swap 常年在 6 GB，构建峰值再加 3 GB 就会触发
 #      系统杀后台进程（表现为桌面/系统界面重载）。构建前先回收残留进程能避开。
-#   2. 保留 Gradle daemon 可以把「起 JVM + 加载依赖」的一分钟省掉，
-#      后续构建只需 30~50 秒；但 daemon 会常驻，所以构建完可以选择停掉。
-#
-# 不加 --no-daemon：那会把每次构建都变成冷启动，固定多花一分钟。
+#   2. Gradle daemon 常驻约 1.6 GB、Kotlin 编译 daemon 常驻约 650 MB，
+#      两个加起来 2.3 GB。长时间不构建时就是白占内存，会挤压别的 App
+#      （FoldAgy 的会话被系统内存回收挂起，表现成"自动暂停"）。
+#      所以默认"构建完就停"；只有明确要连续构建时才用 keep 保留。
 set -eu
 cd "$(dirname "$0")/.."
 
 MODE="${1:-}"
 
-echo "==> 构建前：只回收僵尸编译子进程，保留 Gradle daemon"
-# 关键：不要杀 GradleDaemon / KotlinCompileDaemon。
-# 留着它们才能复用 JVM 与依赖缓存，后续构建约 20 秒；杀掉就退回冷启动的两分钟。
+echo "==> 构建前：回收僵尸编译子进程"
 ps -ef 2>/dev/null | grep -E "[G]radleWorkerMain" | awk '{print $2}' | while read -r p; do
     kill -9 "$p" 2>/dev/null || true
 done
@@ -38,10 +37,23 @@ sh build.sh --offline $TASK 2>&1 | grep -E "^e: |error:|BUILD|warning: " || true
 END=$(date +%s)
 echo "==> 耗时 $((END - START)) 秒"
 
-FREE_AFTER=$(free -m | awk '/^Mem:/{print $7}')
-echo "    构建后可用内存：${FREE_AFTER} MB"
-
 APK="app/build/outputs/apk/debug/app-debug.apk"
 if [ -f "$APK" ]; then
     echo "    产物：$APK ($(du -h "$APK" | cut -f1))"
 fi
+
+# --- 构建结束：默认停掉 daemon 回收内存 ---
+if [ "$MODE" != "keep" ]; then
+    echo "==> 停止 Gradle / Kotlin daemon，回收常驻内存"
+    ( sh build.sh --offline --stop >/dev/null 2>&1 || true )
+    # --stop 只管 Gradle daemon；Kotlin 编译 daemon 是它带起来的独立 JVM，要单独收
+    ps -ef 2>/dev/null | grep -E "[K]otlinCompileDaemon" | awk '{print $2}' | while read -r p; do
+        kill -9 "$p" 2>/dev/null || true
+    done
+    sleep 2
+else
+    echo "==> keep 模式：保留 daemon（Gradle ~1.6G + Kotlin ~650M 会常驻）"
+fi
+
+FREE_AFTER=$(free -m | awk '/^Mem:/{print $7}')
+echo "    结束后可用内存：${FREE_AFTER} MB"
