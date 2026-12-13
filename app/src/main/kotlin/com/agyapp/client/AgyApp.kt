@@ -43,6 +43,8 @@ class AgyApp : Application() {
         Thread({ runCatching { LogJanitor.maybeRun(this) } }, "agy-log-janitor").apply { isDaemon = true }.start()
         // 插件二进制备份清理：早期 patch 逻辑会把 .orig 也当待 patch 对象，叠出多层备份
         Thread({ runCatching { PluginNet.pruneNestedBackups() } }, "agy-plugin-prune").apply { isDaemon = true }.start()
+        // 失效 PTY 孤儿清理：后台一次性执行，不拖慢冷启动
+        Thread({ runCatching { PtyJanitor.runOnStartup(this) } }, "agy-pty-janitor").apply { isDaemon = true }.start()
     }
 
     /** 上次运行留下的崩溃记录：只打日志，不弹窗，避免干扰启动流程。 */
