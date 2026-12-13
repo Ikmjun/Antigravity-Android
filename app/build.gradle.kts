@@ -11,8 +11,8 @@ android {
         applicationId = "com.agyapp.client"
         minSdk = 33
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.2.3"
+        versionCode = 5
+        versionName = "0.2.4"
         ndk {
             abiFilters += "arm64-v8a"
         }
