@@ -458,21 +458,8 @@ internal fun SettingsDialogHost(
                             )
                         }
                         when {
-                            s.oauthSubmitting -> Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 1.6.dp,
-                                    color = cs.accent,
-                                )
-                                Text(
-                                    text = "正在登录，请稍候…",
-                                    kind = CouiTextKind.GroupFooter,
-                                    color = cs.onSurfaceVariant,
-                                )
-                            }
+                            // 登录中只靠按钮上的「登录中…」表达，不再额外占一行文字
+                            s.oauthSubmitting -> Unit
                             s.oauthResult.isNotBlank() -> Text(
                                 text = s.oauthResult,
                                 kind = CouiTextKind.GroupFooter,

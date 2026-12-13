@@ -445,21 +445,8 @@ fun OnboardingScreen(
                             placeholder = "授权码输入框（可选）",
                         )
                         if (s.oauthSubmitting) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 1.6.dp,
-                                    color = CouiTheme.colorScheme.accent,
-                                )
-                                Text(
-                                    text = "正在登录，请稍候…",
-                                    kind = CouiTextKind.GroupFooter,
-                                    color = CouiTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            // 与设置页一致：登录中只由按钮「登录中…」表达
+                            Unit
                         } else if (s.oauthResult.isNotBlank()) {
                             Text(
                                 text = s.oauthResult,
