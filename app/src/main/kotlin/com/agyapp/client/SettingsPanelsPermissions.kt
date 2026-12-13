@@ -218,6 +218,9 @@ internal fun PermissionsPanel(
                                 }
                                 if (Build.VERSION.SDK_INT >= 34) {
                                     val permIndex = permModes.indexOf(s.toolPermission).let { if (it < 0) 0 else it }
+                                    // 标题行 + 占满整行的分段控件。
+                                    // 不要塞进 Item 的 summary：那里会被 trailing 挤窄，
+                                    // 分段控件只占左边一段，右侧文字悬空（已还原为此布局）。
                                     Column(
                                         Modifier
                                             .fillMaxWidth()

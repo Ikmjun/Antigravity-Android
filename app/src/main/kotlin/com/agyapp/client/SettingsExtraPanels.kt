@@ -347,73 +347,63 @@ fun RecentErrorsCard() {
     var entries by remember { mutableStateOf(ErrorLogStore.load()) }
     val fmt = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(cs.surface, androidx.compose.foundation.shape.RoundedCornerShape(ThemeTokens.radii.chip))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "最近错误（${entries.size}/50）",
-                kind = CouiTextKind.ItemTitle,
-                color = cs.onSurface,
+    // 与其他设置块保持一致：标题走 Group、内容走 Item/Divider。
+    // 此前这里自绘了背景、标题与内边距，与上面的「安全拦截审计日志」视觉不统一。
+    Group(title = "最近错误（${entries.size}/50）") {
+        if (entries.isEmpty()) {
+            Item(
+                title = {
+                    Text(
+                        text = "暂无异常记录",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                    )
+                },
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "刷新",
-                    kind = CouiTextKind.ItemSummary,
-                    color = cs.accent,
-                    modifier = Modifier.clickable { entries = ErrorLogStore.load() },
+        } else {
+            entries.take(20).forEachIndexed { idx, e ->
+                if (idx > 0) Divider()
+                Item(
+                    title = {
+                        Text(
+                            text = "${fmt.format(Date(e.timestamp))}  [${e.tag}]",
+                            kind = CouiTextKind.ItemTitle,
+                            color = ThemeTokens.warning(isDark),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    summary = {
+                        Text(
+                            text = e.message,
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
+            }
+        }
+        Divider()
+        Item(
+            title = { Text(text = "刷新", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+            trailing = {
                 if (entries.isNotEmpty()) {
                     Text(
                         text = "清空",
-                        kind = CouiTextKind.ItemSummary,
+                        kind = CouiTextKind.ItemValue,
                         color = ThemeTokens.danger(isDark),
-                        modifier = Modifier.clickable {
-                            ErrorLogStore.clear()
-                            entries = emptyList()
-                        },
+                        modifier = Modifier
+                            .clickable {
+                                ErrorLogStore.clear()
+                                entries = emptyList()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                     )
                 }
-            }
-        }
-        if (entries.isEmpty()) {
-            Text(
-                text = "暂无异常记录",
-                kind = CouiTextKind.ItemSummary,
-                color = cs.onSurfaceVariant,
-            )
-        } else {
-            entries.take(20).forEach { e ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(cs.background, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = "${fmt.format(Date(e.timestamp))}  [${e.tag}]",
-                        kind = CouiTextKind.GroupFooter,
-                        color = ThemeTokens.warning(isDark),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = e.message,
-                        kind = CouiTextKind.ItemSummary,
-                        color = cs.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
+            },
+            onClick = { entries = ErrorLogStore.load() },
+        )
     }
 }
