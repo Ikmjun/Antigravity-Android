@@ -71,6 +71,13 @@ internal object OssLicenses {
             note = "免 Root 模式下以 shell 身份执行 agent",
         ),
         OssComponent(
+            name = "AndroidHiddenApiBypass",
+            version = "6.2",
+            license = "Apache-2.0",
+            url = "https://github.com/LSPosed/AndroidHiddenApiBypass",
+            note = "虚拟屏隐藏 API 调用豁免（DisplayManagerGlobal / IActivityManager 等）",
+        ),
+        OssComponent(
             name = "Kotlin 标准库",
             version = "随构建工具链",
             license = "Apache-2.0",

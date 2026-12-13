@@ -14,6 +14,7 @@
 | Coil（含 SVG） | 2.7.0 | Apache-2.0 | https://github.com/coil-kt/coil |
 | ML Kit 中文文本识别 | 16.0.1 | Google ML Kit Terms | https://developers.google.com/ml-kit/terms |
 | Shizuku API / Provider | 13.1.5 | Apache-2.0 | https://github.com/RikkaApps/Shizuku-API |
+| AndroidHiddenApiBypass | 6.2 | Apache-2.0 | https://github.com/LSPosed/AndroidHiddenApiBypass |
 | DroidGravity（代码移植） | — | Apache-2.0 | https://github.com/dharshan-X/droidgravity |
 | Kotlin 标准库 | 随工具链 | Apache-2.0 | https://github.com/JetBrains/kotlin |
 | Google Antigravity CLI | 运行时下载，不随应用分发 | Google 服务条款 | https://antigravity.google/ |

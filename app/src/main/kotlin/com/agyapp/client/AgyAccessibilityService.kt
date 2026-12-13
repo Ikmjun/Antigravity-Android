@@ -74,6 +74,7 @@ class AgyAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeInstance = this
         instance = this
         bumpSignature()
     }
@@ -129,6 +130,7 @@ class AgyAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -429,7 +431,92 @@ class AgyAccessibilityService : AccessibilityService() {
         return "FALLBACK_TAP ${rect.centerX()} ${rect.centerY()}"
     }
 
+    data class GestureResult(val ok: Boolean)
+
+    fun gestureTap(
+        x: Float,
+        y: Float,
+        durationMs: Long = 80L,
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
+    ): GestureResult {
+        val path = android.graphics.Path().apply { moveTo(x, y) }
+        val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
+            path,
+            0L,
+            durationMs.coerceAtLeast(1L),
+        )
+        val desc = android.accessibilityservice.GestureDescription.Builder()
+            .setDisplayId(displayId)
+            .addStroke(stroke)
+            .build()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var ok = false
+        val dispatched = dispatchGesture(
+            desc,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: android.accessibilityservice.GestureDescription?) {
+                    ok = true
+                    latch.countDown()
+                }
+                override fun onCancelled(gestureDescription: android.accessibilityservice.GestureDescription?) {
+                    ok = false
+                    latch.countDown()
+                }
+            },
+            null,
+        )
+        if (!dispatched) return GestureResult(false)
+        runCatching { latch.await((durationMs + 2000L).coerceAtLeast(2500L), java.util.concurrent.TimeUnit.MILLISECONDS) }
+        return GestureResult(ok)
+    }
+
+    fun gestureSwipe(
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        durationMs: Long = 300L,
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
+    ): GestureResult {
+        val path = android.graphics.Path().apply {
+            moveTo(startX, startY)
+            lineTo(endX, endY)
+        }
+        val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
+            path,
+            0L,
+            durationMs.coerceAtLeast(1L),
+        )
+        val desc = android.accessibilityservice.GestureDescription.Builder()
+            .setDisplayId(displayId)
+            .addStroke(stroke)
+            .build()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var ok = false
+        val dispatched = dispatchGesture(
+            desc,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: android.accessibilityservice.GestureDescription?) {
+                    ok = true
+                    latch.countDown()
+                }
+                override fun onCancelled(gestureDescription: android.accessibilityservice.GestureDescription?) {
+                    ok = false
+                    latch.countDown()
+                }
+            },
+            null,
+        )
+        if (!dispatched) return GestureResult(false)
+        runCatching { latch.await((durationMs + 2000L).coerceAtLeast(2500L), java.util.concurrent.TimeUnit.MILLISECONDS) }
+        return GestureResult(ok)
+    }
+
     companion object {
+        @Volatile
+        private var activeInstance: AgyAccessibilityService? = null
+
+        fun current(): AgyAccessibilityService? = activeInstance
         @Volatile
         var instance: AgyAccessibilityService? = null
             private set

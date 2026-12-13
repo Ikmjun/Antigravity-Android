@@ -107,5 +107,10 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <provider
+            android:name=".virtualdisplay.VirtualDisplaySurfaceProvider"
+            android:authorities="${applicationId}.vdisp"
+            android:exported="false" />
     </application>
 </manifest>
