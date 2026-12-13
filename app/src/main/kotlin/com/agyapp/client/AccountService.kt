@@ -472,6 +472,26 @@ private fun AgySession.restorePrevAccountOnFailure() {
     }
 }
 
+/** 取消进行中的 OAuth 登录：销毁 PTY 进程、复位状态并回滚到上一账号凭据。 */
+fun AgySession.cancelOAuthLogin() {
+    val p = oauthProcess
+    val t = oauthThread
+    oauthProcess = null
+    oauthThread = null
+    ptyRunning = false
+    main.post {
+        oauthInProgress = false
+        oauthUrl = ""
+        oauthResult = ""
+    }
+    Thread {
+        runCatching { p?.destroy() }
+        runCatching { t?.interrupt() }
+        runCatching { PtyJanitor.cleanRegistry(context) }
+        restorePrevAccountOnFailure()
+    }.start()
+}
+
     /** 保留当前账号并准备登录一个新 Google 账号；登录失败/超时/取消时在收尾恢复原账号。 */
 fun AgySession.addNewAccount() {
         Thread {

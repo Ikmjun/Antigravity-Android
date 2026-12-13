@@ -387,9 +387,15 @@ internal fun SettingsDialogHost(
                 }
                 val clip = androidx.compose.ui.platform.LocalClipboardManager.current
                 Dialog(
-                    onDismissRequest = { state.showLoginDialog = false },
+                    onDismissRequest = {
+                        state.showLoginDialog = false
+                        s.cancelOAuthLogin()
+                    },
                     title = "Antigravity 登录",
-                    dismissAction = CouiDialogAction("关闭", onClick = { state.showLoginDialog = false }),
+                    dismissAction = CouiDialogAction("关闭", onClick = {
+                        state.showLoginDialog = false
+                        s.cancelOAuthLogin()
+                    }),
                     confirmAction = CouiDialogAction(
                         // 提交期间置灰并改文案，避免重复点
                         text = if (s.oauthSubmitting) "登录中…" else "提交授权码",

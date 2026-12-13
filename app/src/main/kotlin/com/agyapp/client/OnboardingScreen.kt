@@ -261,7 +261,7 @@ fun OnboardingScreen(
                             errColor = errColor,
                             onClick = {
                                 showLoginDialog = true
-                                if (!s.oauthInProgress) s.startOAuthLogin()
+                                s.startOAuthLogin()
                             },
                         )
                     }
@@ -388,9 +388,15 @@ fun OnboardingScreen(
                 val codeState = rememberTextFieldState()
                 val clip = androidx.compose.ui.platform.LocalClipboardManager.current
                 Dialog(
-                    onDismissRequest = { showLoginDialog = false },
+                    onDismissRequest = {
+                        showLoginDialog = false
+                        s.cancelOAuthLogin()
+                    },
                     title = "Antigravity 登录",
-                    dismissAction = CouiDialogAction("关闭", onClick = { showLoginDialog = false }),
+                    dismissAction = CouiDialogAction("关闭", onClick = {
+                        showLoginDialog = false
+                        s.cancelOAuthLogin()
+                    }),
                     confirmAction = CouiDialogAction(
                         text = if (s.oauthSubmitting) "登录中…" else "提交授权码",
                         style = CouiButtonStyle.Primary,
