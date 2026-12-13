@@ -20,6 +20,9 @@ internal enum class ChatErrorKind {
     RetriesExhausted,
     Auth,
     Timeout,
+
+    /** ACP 会话建不起来：拿不到 sessionId、CLI 无响应等。 */
+    SessionFailed,
     Unknown,
 }
 
@@ -38,6 +41,8 @@ internal object ChatErrorPresenter {
 
     /** 规则按顺序匹配，越具体的放越前面。 */
     private val rules = listOf(
+        // 会话建立失败优先：这条信息量最大，且容易被后面的通用规则误判
+        Rule(Regex("会话(建立|请求)失败|session (creation|request) failed|无法创建会话"), ChatErrorKind.SessionFailed),
         Rule(Regex("(?i)third-party quota"), ChatErrorKind.ThirdPartyQuota),
         Rule(Regex("(?i)individual quota|quota reached|quota exceeded|insufficient_quota|rate limit"), ChatErrorKind.Quota),
         Rule(Regex("(?i)content safety|blocked by (content|safety)"), ChatErrorKind.ContentSafety),
@@ -128,6 +133,26 @@ internal object ChatErrorPresenter {
                 raw = raw,
                 canRetry = true,
                 canSwitchModel = false,
+            )
+            ChatErrorKind.SessionFailed -> ChatErrorInfo(
+                kind = kind,
+                title = "会话建立失败",
+                detail = buildString {
+                    append("没能和 Antigravity 建立起对话会话。常见原因：\n")
+                    append("· 账号未登录或登录已失效 —— 到设置里确认账号状态\n")
+                    append("· CLI 进程异常退出 —— 重新发一次消息会自动重启\n")
+                    append("· 网络中断或代理不可用 —— 检查网络后重试")
+                    // 把服务端给的原始原因带在详情里，方便对照排查
+                    val reason = raw.lines()
+                        .firstOrNull { it.contains("：") || it.contains(":") }
+                        ?.trim()
+                    if (!reason.isNullOrBlank() && reason.length < 200) {
+                        append("\n\n服务端原始信息：").append(reason)
+                    }
+                },
+                raw = raw,
+                canRetry = true,
+                canSwitchModel = true,
             )
             ChatErrorKind.Unknown -> ChatErrorInfo(
                 kind = kind,

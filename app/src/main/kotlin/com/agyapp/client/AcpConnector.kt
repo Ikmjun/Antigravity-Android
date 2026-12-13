@@ -44,7 +44,11 @@ internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: 
                     return
                 }
             }
-            val sid = ensureSession(session) ?: run { fail(session, "会话建立失败"); return }
+            val sid = ensureSession(session) ?: run {
+                val detail = lastSessionFailure.ifBlank { "未能创建会话，原因未知" }
+                fail(session, "会话建立失败：$detail")
+                return
+            }
             val arr = JSONArray()
             if (prompt.isNotEmpty()) arr.put(JSONObject().put("type", "text").put("text", prompt))
             for ((path, mimeType) in imageFiles) {
@@ -157,6 +161,9 @@ internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
             }
         }
     }
+
+/** 最近一次建立会话失败的具体原因（供 UI 的错误卡片展示）。 */
+internal var lastSessionFailure: String = ""
 
 internal fun AgySession.fail(session: Session, msg: String) {
         if (msg.contains("keyringAuth: failed to load stored token")) {
@@ -431,15 +438,24 @@ internal fun AgySession.ensureSession(session: Session): String? {
             resp = rpc("session/new", base, 20000)
         }
         if (resp == null) {
+            lastSessionFailure = "会话请求超时：$method 在 20 秒内没有返回"
             main.post { acpState = "会话请求超时（$method）" }
             return null
         }
         val res = resp.optJSONObject("result") ?: run {
             val msg = resp.optJSONObject("error")?.optString("message").orEmpty()
-            main.post { acpState = if (msg.isEmpty()) "会话建立失败：无 result" else "会话建立失败：$msg" }
+            lastSessionFailure = if (msg.isEmpty()) {
+                "服务端没有返回会话数据（响应缺少 result 字段）"
+            } else {
+                "服务端返回错误：$msg"
+            }
+            main.post { acpState = "会话建立失败：$msg" }
             return null
         }
-        val sid = res.optString("sessionId").ifEmpty { return null }
+        val sid = res.optString("sessionId").ifEmpty {
+            lastSessionFailure = "服务端返回的会话缺少 sessionId"
+            return null
+        }
         acpSessions[session.id] = sid
         session.agyId = sid
         res.optJSONObject("models")?.optJSONArray("availableModels")?.let { arr ->
