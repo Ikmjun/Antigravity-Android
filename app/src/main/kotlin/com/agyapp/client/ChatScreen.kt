@@ -47,6 +47,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -810,13 +813,23 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                     }
                 },
             ) { padding ->
+                // 顶栏 onSizeChanged 只测到内容行高度（52dp），不含状态栏 inset，
+                // 直接用会让内容顶部被顶栏压住。这里统一算一个下界。
+                val statusBarTopDp = WindowInsets.statusBars
+                    .asPaddingValues()
+                    .calculateTopPadding()
+                val topBarMinDp = CouiTopAppBarDefaults.height + statusBarTopDp
                 if (!s.sessionsLoaded) {
                     // 冷启动还在恢复会话：先占位，避免闪一下欢迎页再跳进会话
                     RestoringSessionsPlaceholder(
                         Modifier
                             .fillMaxSize()
                             .padding(
-                                top = maxOf(padding.calculateTopPadding(), with(density) { topBarHeightPx.toDp() }),
+                                top = maxOf(
+                                    padding.calculateTopPadding(),
+                                    with(density) { topBarHeightPx.toDp() },
+                                    topBarMinDp,
+                                ),
                                 bottom = maxOf(padding.calculateBottomPadding(), with(density) { bottomBarHeightPx.toDp() }),
                             ),
                     )
@@ -826,7 +839,11 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(
-                                top = maxOf(padding.calculateTopPadding(), with(density) { topBarHeightPx.toDp() }),
+                                top = maxOf(
+                                    padding.calculateTopPadding(),
+                                    with(density) { topBarHeightPx.toDp() },
+                                    topBarMinDp,
+                                ),
                                 bottom = maxOf(padding.calculateBottomPadding(), with(density) { bottomBarHeightPx.toDp() }),
                             ),
                         onPickPrompt = { p -> s.send(p, emptyList()) },
@@ -852,8 +869,8 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                 .couiBackdrop(listBackdrop),
                             contentPadding = PaddingValues(
                                 // 顶栏胶囊是实心白卡，正文贴太近会像被"切一刀"，
-                                // 这里多留 8dp 呼吸位（内容仍可从栏下滚过，模糊照常生效）
-                                top = maxOf(padding.calculateTopPadding(), measuredTopDp) + 20.dp,
+                                // 这里多留 20dp 呼吸位（内容仍可从栏下滚过，模糊照常生效）
+                                top = maxOf(padding.calculateTopPadding(), measuredTopDp, topBarMinDp) + 20.dp,
                                 bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp) + 16.dp,
                             ),
                         ) {
