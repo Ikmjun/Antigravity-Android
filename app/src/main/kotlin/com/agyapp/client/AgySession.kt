@@ -432,7 +432,9 @@ class AgySession(internal val context: Context) {
                 }
             }
             main.post {
-                sessionsLoaded = true
+                // 先把会话列表与当前会话的 turns 都准备好，最后才置 sessionsLoaded。
+                // 否则「已加载」先于「turns 已填充」生效，会先渲染一帧空态欢迎页
+                // （冷启动时肉眼可见的闪屏），随后 turns 到位才切到消息列表。
                 if (sessions.isEmpty()) {
                     sessions.addAll(loaded)
                     if (sessions.isEmpty()) {
@@ -444,6 +446,7 @@ class AgySession(internal val context: Context) {
                     }
                     if (fixedStale) save()
                 }
+                sessionsLoaded = true
                 val pending = CronScheduler.consumePendingPrompts(context)
                 for (p in pending) {
                     newSession()

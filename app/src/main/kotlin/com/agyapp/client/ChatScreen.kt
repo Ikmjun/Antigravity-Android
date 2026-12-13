@@ -275,8 +275,16 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
 
         val isAtBottom by remember {
             derivedStateOf {
-                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                s.turns.isEmpty() || last >= (s.turns.lastIndex - 1).coerceAtLeast(0)
+                val info = listState.layoutInfo
+                // 首帧列表还没测量完，visibleItemsInfo 为空。原实现把 last 兜底成 0，
+                // 于是「0 >= lastIndex-1」在长会话里为假，被判成「不在底部」，
+                // 「回到最新」按钮会闪一下。未测量时按「在底部」处理。
+                if (info.visibleItemsInfo.isEmpty()) {
+                    true
+                } else {
+                    val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                    s.turns.isEmpty() || last >= (s.turns.lastIndex - 1).coerceAtLeast(0)
+                }
             }
         }
 
