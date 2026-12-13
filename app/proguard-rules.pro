@@ -13,3 +13,6 @@
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.firebase.**
 -dontwarn com.google.android.gms.**
+
+# app_process 入口类，只被命令行字符串引用，R8 看不到引用必须保留
+-keep class com.agyapp.client.virtualdisplay.VirtualDisplayCommandMain { *; }
