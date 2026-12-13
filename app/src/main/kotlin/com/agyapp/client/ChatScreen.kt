@@ -150,7 +150,11 @@ import com.itos.coui.floatingactionbutton.CouiFabDefaults
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 
 @Composable
-fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
+fun AgyScreen(
+    s: AgySession,
+    onOpenSettings: () -> Unit,
+    onOpenAccountSettings: () -> Unit = onOpenSettings,
+) {
     val dark = s.resolveDarkTheme(isSystemInDarkTheme())
     val view = LocalView.current
     SideEffect {
@@ -919,7 +923,7 @@ fun AgyScreen(s: AgySession, onOpenSettings: () -> Unit) {
                                                 turn.role == Role.Agent && !s.running && turn.text.isNotBlank(),
                                             onRegenerate = { s.regenerate() },
                                             onOpenModelPicker = { modelPicker = true },
-                                            onOpenSettings = onOpenSettings,
+                                            onOpenSettings = onOpenAccountSettings,
                                         )
                                     }
                                 }

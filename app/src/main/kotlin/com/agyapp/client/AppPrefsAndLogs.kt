@@ -24,12 +24,6 @@ data class PromptTemplate(
     val content: String,
 )
 
-data class SecurityAuditEntry(
-    val timestamp: Long = System.currentTimeMillis(),
-    val type: String,
-    val detail: String,
-)
-
 data class CronHistoryEntry(
     val timestamp: Long = System.currentTimeMillis(),
     val taskId: String,
@@ -149,63 +143,6 @@ object PromptTemplateStore {
             }
             File(ctx.filesDir, FILE_NAME).writeText(arr.toString())
         }
-    }
-}
-
-object SecurityAuditStore {
-    private const val FILE_NAME = "security_audit.json"
-    private const val MAX_ITEMS = 100
-    @Volatile
-    private var appCtx: Context? = null
-
-    fun init(ctx: Context) {
-        appCtx = ctx.applicationContext
-    }
-
-    fun record(type: String, detail: String, ctx: Context? = appCtx) {
-        val c = ctx ?: return
-        runCatching {
-            val list = load(c).toMutableList()
-            list.add(0, SecurityAuditEntry(System.currentTimeMillis(), type, detail.take(240)))
-            save(c, list.take(MAX_ITEMS))
-        }
-    }
-
-    fun load(ctx: Context): List<SecurityAuditEntry> {
-        val file = File(ctx.filesDir, FILE_NAME)
-        if (!file.exists()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(file.readText())
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    add(
-                        SecurityAuditEntry(
-                            timestamp = o.optLong("timestamp", 0L),
-                            type = o.optString("type"),
-                            detail = o.optString("detail"),
-                        ),
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    fun clear(ctx: Context) {
-        runCatching { File(ctx.filesDir, FILE_NAME).delete() }
-    }
-
-    private fun save(ctx: Context, list: List<SecurityAuditEntry>) {
-        val arr = JSONArray()
-        list.forEach { e ->
-            arr.put(
-                JSONObject()
-                    .put("timestamp", e.timestamp)
-                    .put("type", e.type)
-                    .put("detail", e.detail),
-            )
-        }
-        File(ctx.filesDir, FILE_NAME).writeText(arr.toString())
     }
 }
 

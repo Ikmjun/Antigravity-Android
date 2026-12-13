@@ -257,6 +257,7 @@ fun AgySession.startOAuthLogin() {
                 }
                 val ptyFile = File(context.applicationInfo.nativeLibraryDir, "libagypty.so")
                 if (!ptyFile.exists()) {
+                    restorePrevAccountOnFailure()
                     main.post { initLog = "PTY 组件缺失（libagypty.so 未安装），请重新安装应用" }
                     return@Thread
                 }
@@ -391,6 +392,7 @@ fun AgySession.startOAuthLogin() {
                 AccountVault.fixTokenPerms()
                 val tokenObj = AccountVault.readActiveToken()
                 if (tokenObj != null) {
+                    pendingPrevAccountId = null
                     val saved = AccountVault.syncActive(context, proxyUrl)
                     // 登录成功后把 PTY 进程收掉：否则它会一直挂着，
                     // 下一次「添加新账号」清理旧进程时可能被 drag 住。
@@ -408,6 +410,7 @@ fun AgySession.startOAuthLogin() {
                         }
                     }
                 } else {
+                    restorePrevAccountOnFailure()
                     main.post {
                         refreshRuntime()
                         // 同样优先给出 Google 的资格拒绝原因
@@ -426,6 +429,7 @@ fun AgySession.startOAuthLogin() {
                     }
                 }
             } catch (t: Throwable) {
+                restorePrevAccountOnFailure()
                 main.post { initLog = "登录启动失败：${t.message}" }
             } finally {
                 ptyRunning = false
@@ -453,15 +457,25 @@ fun AgySession.refreshAccounts() {
         }.start()
     }
 
-    /** 保留当前账号并准备登录一个新 Google 账号；若当前凭据意外缺失则自动从库恢复。 */
+private fun AgySession.restorePrevAccountOnFailure() {
+    val prevId = pendingPrevAccountId
+    pendingPrevAccountId = null
+    if (prevId != null && AccountVault.readActiveToken() == null) {
+        if (AccountVault.switchTo(context, prevId)) {
+            main.post {
+                refreshRuntime()
+                refreshAccounts()
+            }
+        }
+    }
+}
+
+    /** 保留当前账号并准备登录一个新 Google 账号；登录失败/超时/取消时在收尾恢复原账号。 */
 fun AgySession.addNewAccount() {
         Thread {
             val synced = AccountVault.syncActive(context, proxyUrl)
-            val prevId = synced?.id ?: AccountVault.activeAccountId()
+            pendingPrevAccountId = synced?.id ?: AccountVault.activeAccountId()
             AccountVault.prepareForNewLogin()
-            if (prevId != null) {
-                AccountVault.restoreIfMissing(context, prevId)
-            }
             main.post {
                 refreshAccounts()
                 startOAuthLogin()

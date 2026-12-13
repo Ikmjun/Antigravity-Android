@@ -619,23 +619,28 @@ internal fun TurnRow(
             }
         }
 
-        val isQuotaOrSessionError = !turn.running && turn.role == Role.Agent && run {
-            val hay = turn.text.lowercase()
-            hay.contains("quota") || hay.contains("429") || hay.contains("rate limit") ||
-                hay.contains("exhausted") || hay.contains("额度") || hay.contains("限流") ||
-                hay.contains("会话建立失败") || hay.contains("sign in") || hay.contains("未登录")
+        val structuredError = remember(turn.text, turn.running, turn.role) {
+            if (turn.running || turn.role != Role.Agent || turn.text.isBlank()) {
+                null
+            } else {
+                val clean = stripNextTag(turn.text)
+                if (ChatErrorPresenter.looksLikeError(clean)) ChatErrorPresenter.present(clean) else null
+            }
         }
-        if (isQuotaOrSessionError) {
+        val showQuotaOrAuthQuickBar = structuredError?.kind in setOf(
+            ChatErrorKind.ThirdPartyQuota,
+            ChatErrorKind.Quota,
+            ChatErrorKind.Auth,
+            ChatErrorKind.SessionFailed,
+        )
+        if (showQuotaOrAuthQuickBar) {
             Row(
                 modifier = Modifier.padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MessageActionChip(icon = CouiIcons.Outlined.WandSpark, label = "切换模型", tint = cs.accent, onClick = onOpenModelPicker)
-                MessageActionChip(icon = CouiIcons.Outlined.LayoutSpliced, label = "切换账号", tint = cs.accent, onClick = onOpenSettings)
-                if (showRegenerate) {
-                    MessageActionChip(icon = CouiIcons.Outlined.WandSpark, label = "重试", onClick = onRegenerate)
-                }
+                MessageActionChip(icon = CouiIcons.Outlined.CloudLink, label = "切换账号", tint = cs.accent, onClick = onOpenSettings)
             }
         }
 

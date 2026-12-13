@@ -113,7 +113,11 @@ internal enum class SettingsPage(val title: String) {
 }
 
 @Composable
-fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
+internal fun SettingsScreen(
+    s: AgySession,
+    initialPage: SettingsPage = SettingsPage.Home,
+    onClose: () -> Unit,
+) {
     val dark = s.resolveDarkTheme(isSystemInDarkTheme())
     val view = LocalView.current
     SideEffect {
@@ -125,7 +129,7 @@ fun SettingsScreen(s: AgySession, onClose: () -> Unit) {
     CouiTheme(darkTheme = dark) {
         val cs = CouiTheme.colorScheme
         val ctx = LocalContext.current
-        var page by remember { mutableStateOf(SettingsPage.Home) }
+        var page by remember(initialPage) { mutableStateOf(initialPage) }
         // 对话框开关统一收进 SettingsDialogState，渲染搬到 SettingsDialogs.kt
         val dlg = remember { SettingsDialogState() }
         LaunchedEffect(Unit) { s.refreshServerSessionCount() }

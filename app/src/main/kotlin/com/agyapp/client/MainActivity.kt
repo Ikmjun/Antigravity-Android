@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var onboardingDone by remember { mutableStateOf(prefs.getBoolean("onboarding_done", false)) }
             var showSettings by remember { mutableStateOf(false) }
+            var settingsInitialPage by remember { mutableStateOf(SettingsPage.Home) }
             BackHandler(enabled = showSettings) {
                 showSettings = false
             }
@@ -95,9 +96,19 @@ class MainActivity : ComponentActivity() {
                     label = "mainSettingsNav",
                 ) { inSettings ->
                     if (inSettings) {
-                        SettingsScreen(session) { showSettings = false }
+                        SettingsScreen(session, initialPage = settingsInitialPage) { showSettings = false }
                     } else {
-                        AgyScreen(session, onOpenSettings = { showSettings = true })
+                        AgyScreen(
+                            session,
+                            onOpenSettings = {
+                                settingsInitialPage = SettingsPage.Home
+                                showSettings = true
+                            },
+                            onOpenAccountSettings = {
+                                settingsInitialPage = SettingsPage.Home
+                                showSettings = true
+                            },
+                        )
                     }
                 }
             }

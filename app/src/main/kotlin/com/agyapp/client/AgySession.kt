@@ -188,6 +188,7 @@ class AgySession(internal val context: Context) {
     internal var oauthProcess: Process? = null
     internal var oauthThread: Thread? = null
     @Volatile internal var ptyRunning = false
+    @Volatile internal var pendingPrevAccountId: String? = null
     var model by mutableStateOf("gemini-4-neon-high")
         internal set
     val models = mutableStateListOf<String>()
