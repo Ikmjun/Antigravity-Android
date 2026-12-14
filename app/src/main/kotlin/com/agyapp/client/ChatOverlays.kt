@@ -225,6 +225,19 @@ internal fun ChatOverlayHost(
                     .filter { it.isNotBlank() }
                     .distinct(),
                 selectedModel = s.model,
+                orchestratorPlanner = s.orchestratorPlanner,
+                orchestratorExecutor = s.orchestratorExecutor,
+                onRefresh = { Thread { runCatching { s.loadModels() } }.start() },
+                onApplyOrchestrator = { plannerId, executorId ->
+                    s.updateCliSettings(
+                        orchestratorPlanner = plannerId,
+                        orchestratorExecutor = executorId,
+                    )
+                    val orchModel = s.models.firstOrNull { it.contains("orchestrator", ignoreCase = true) }
+                        ?: "gemini-pro-orchestrator-neon"
+                    s.pickModel(orchModel)
+                    modelPickerState.value = false
+                },
                 onSelect = { id ->
                     s.pickModel(id)
                     modelPickerState.value = false

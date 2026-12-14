@@ -388,9 +388,14 @@ object AccountVault {
     fun switchTo(ctx: Context, id: String): Boolean {
         val vaultToken = "$VAULT_DIR/$id.token"
         val activeDir = File(ACTIVE_TOKEN).parent ?: "${HOME_DIR}/.gemini/antigravity-cli"
+        val legacyActive = "$activeDir/antigravity-oauth-token"
+        val unifiedSession = "$activeDir/antigravity-oauth-token-unified-session"
         val (code, _) = execSu(
             "mkdir -p ${shq(activeDir)} && [ -f ${shq(vaultToken)} ] && " +
-                "cp -f ${shq(vaultToken)} ${shq(ACTIVE_TOKEN)} && chmod 600 ${shq(ACTIVE_TOKEN)}",
+                "cp -f ${shq(vaultToken)} ${shq(ACTIVE_TOKEN)} && " +
+                "cp -f ${shq(vaultToken)} ${shq(legacyActive)} && " +
+                "touch ${shq(unifiedSession)} && " +
+                "chmod 600 ${shq(ACTIVE_TOKEN)} ${shq(legacyActive)} ${shq(unifiedSession)}",
         )
         if (code != 0) return false
         val now = System.currentTimeMillis()
