@@ -305,7 +305,7 @@ internal object VirtualDisplayCommandMain {
             VirtualDisplaySurfaceProtocol.HEALTH_AUTHORITY,
             userId,
             binderToken,
-            "EtaVirtualDisplay",
+            "AgyAppVirtualDisplay",
         ) ?: return null
 
         return try {
