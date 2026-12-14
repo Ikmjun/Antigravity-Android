@@ -380,10 +380,10 @@ internal fun ChatOverlayHost(
                 exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
                     scaleOut(targetScale = 0.92f, animationSpec = spring(stiffness = Spring.StiffnessMedium)),
             ) {
-                VirtualDisplayOverlayCard(
-                    s = s,
-                    onDismiss = { state.showVdispCard = false },
-                )
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    com.agyapp.client.overlay.VirtualDisplayOverlayHost.show(ctx)
+                    state.showVdispCard = false
+                }
             }
 
             if (state.showContextSheet) {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.view.Display
 import android.view.Surface
+import com.agyapp.client.overlay.VirtualDisplayOverlayHost
 import com.agyapp.client.virtualdisplay.VirtualDisplayController
 import com.agyapp.client.virtualdisplay.VirtualDisplaySnapshot
 import kotlinx.coroutines.flow.StateFlow
@@ -65,11 +66,13 @@ object VirtualDisplayManager {
         val id = VirtualDisplayController.ensureVirtualDisplay(ctx.applicationContext) ?: Display.INVALID_DISPLAY
         if (id > 0) {
             (ctx.applicationContext as? AgyApp)?.setVirtualDisplayActive(true)
+            VirtualDisplayOverlayHost.show(ctx.applicationContext)
         }
         return id
     }
 
     fun stop() {
+        VirtualDisplayOverlayHost.hide()
         val ctx = AppCtx.get()
         if (ctx != null) {
             VirtualDisplayController.release(ctx)
