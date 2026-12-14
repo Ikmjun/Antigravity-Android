@@ -277,7 +277,7 @@ object VirtualDisplayOverlayHost {
                                                 val down = awaitFirstDown(requireUnconsumed = false)
                                                 pressed = true
                                                 var totalDist = 0f
-                                                var prevPos = down.position
+                                                val downPos = down.position
                                                 try {
                                                     while (true) {
                                                         val ev = awaitPointerEvent()
@@ -288,14 +288,14 @@ object VirtualDisplayOverlayHost {
                                                             }
                                                             break
                                                         }
-                                                        val dx = ch.position.x - prevPos.x
-                                                        val dy = ch.position.y - prevPos.y
-                                                        totalDist += hypot(dx, dy)
-                                                        if (totalDist >= slop) {
+                                                        val dx = ch.position.x - downPos.x
+                                                        val dy = ch.position.y - downPos.y
+                                                        val step = hypot(dx, dy)
+                                                        totalDist = maxOf(totalDist, step)
+                                                        if (totalDist >= slop && step >= 1f) {
                                                             ch.consume()
                                                             updatePosition(dx.roundToInt(), dy.roundToInt())
                                                         }
-                                                        prevPos = ch.position
                                                     }
                                                 } finally {
                                                     pressed = false
@@ -431,7 +431,7 @@ object VirtualDisplayOverlayHost {
                                             pressed = true
                                             var totalDist = 0f
                                             var netDx = 0f
-                                            var prevPos = down.position
+                                            val downPos = down.position
                                             try {
                                                 while (true) {
                                                     val ev = awaitPointerEvent()
@@ -470,19 +470,19 @@ object VirtualDisplayOverlayHost {
                                                         }
                                                         break
                                                     }
-                                                    val dx = ch.position.x - prevPos.x
-                                                    val dy = ch.position.y - prevPos.y
-                                                    totalDist += hypot(dx, dy)
-                                                    netDx += dx
-                                                    if (totalDist >= slop) {
+                                                    val dx = ch.position.x - downPos.x
+                                                    val dy = ch.position.y - downPos.y
+                                                    val step = hypot(dx, dy)
+                                                    totalDist = maxOf(totalDist, step)
+                                                    if (totalDist >= slop && step >= 1f) {
                                                         if (!draggingState) {
                                                             draggingState = true
                                                             cancelAutoSidePark()
                                                         }
                                                         ch.consume()
+                                                        netDx += dx
                                                         updatePosition(dx.roundToInt(), dy.roundToInt())
                                                     }
-                                                    prevPos = ch.position
                                                 }
                                             } finally {
                                                 pressed = false
