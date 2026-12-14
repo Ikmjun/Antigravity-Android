@@ -270,6 +270,7 @@ internal fun SettingsScreen(
                 },
                 label = "settings_page",
             ) { currentPage ->
+                Box(Modifier.fillMaxSize().background(cs.background)) {
                 when (currentPage) {
                     SettingsPage.Home -> HomePanel(
                         s = s, ctx = ctx, pad = pad, dlg = dlg,
@@ -394,6 +395,7 @@ internal fun SettingsScreen(
                     }
 
                     SettingsPage.About -> AboutPanel(pad)
+                }
                 }
             }
 
