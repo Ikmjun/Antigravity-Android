@@ -265,7 +265,6 @@ object VirtualDisplayOverlayHost {
                                         scaleX = s
                                         scaleY = s
                                     }
-                                    .shadow(12.dp, outerShape)
                                     .clip(outerShape)
                                     .background(cs.background)
                                     .padding(bottom = 8.dp),
@@ -442,7 +441,6 @@ object VirtualDisplayOverlayHost {
                                         scaleX = pressScale
                                         scaleY = pressScale
                                     }
-                                    .shadow(10.dp, stripShape)
                                     .clip(stripShape)
                                     .background(cs.surface)
                                     .pointerInteropFilter { ev ->
