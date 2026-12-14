@@ -104,6 +104,8 @@ internal enum class SettingsPage(val title: String) {
     Mcp("MCP 服务"),
     Cron("定时任务"),
     Memory("长期记忆库"),
+    MemoryEditor("编辑记忆文件"),
+    MemoryAdd("新增记忆"),
     Personas("角色与提示词预设"),
     Permissions("权限与安全"),
     Runtime("运行环境与备份"),
@@ -135,7 +137,11 @@ internal fun SettingsScreen(
         LaunchedEffect(Unit) { s.refreshServerSessionCount() }
 
         BackHandler(enabled = true) {
-            if (page != SettingsPage.Home) page = SettingsPage.Home else onClose()
+            when (page) {
+                SettingsPage.Home -> onClose()
+                SettingsPage.MemoryEditor, SettingsPage.MemoryAdd -> page = SettingsPage.Memory
+                else -> page = SettingsPage.Home
+            }
         }
 
         LaunchedEffect(Unit) {
@@ -148,7 +154,11 @@ internal fun SettingsScreen(
         }
 
         val navigateBack: () -> Unit = {
-            if (page == SettingsPage.Home) onClose() else page = SettingsPage.Home
+            when (page) {
+                SettingsPage.Home -> onClose()
+                SettingsPage.MemoryEditor, SettingsPage.MemoryAdd -> page = SettingsPage.Memory
+                else -> page = SettingsPage.Home
+            }
         }
 
         val openLogs: () -> Unit = {
@@ -298,6 +308,18 @@ internal fun SettingsScreen(
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
                         onNavigate = { page = it },
+                    )
+
+                    SettingsPage.MemoryEditor -> MemoryFileEditorScreen(
+                        s = s,
+                        pad = pad,
+                        onDone = { page = SettingsPage.Memory },
+                    )
+
+                    SettingsPage.MemoryAdd -> MemoryAddScreen(
+                        s = s,
+                        pad = pad,
+                        onDone = { page = SettingsPage.Memory },
                     )
 
                     SettingsPage.Personas -> PersonasPanel(
