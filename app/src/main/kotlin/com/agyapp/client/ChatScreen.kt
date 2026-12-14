@@ -209,6 +209,15 @@ fun AgyScreen(
                 }
             }
         }
+        androidx.compose.runtime.DisposableEffect(s.currentId) {
+            val sid = s.currentId
+            onDispose {
+                if (sid != null) {
+                    val latest = input.text.toString()
+                    AppPrefs.saveDraft(ctx, sid, latest)
+                }
+            }
+        }
 
         LaunchedEffect(toastMsg) {
             if (toastMsg != null) {

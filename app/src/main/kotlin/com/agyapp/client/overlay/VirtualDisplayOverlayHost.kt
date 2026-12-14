@@ -84,6 +84,8 @@ object VirtualDisplayOverlayHost {
     private const val TAG = "agy"
     private const val SIDE_PIP_WIDTH_DP = 48f
     private const val SIDE_PIP_HEIGHT_DP = 86f
+    private const val EDGE_PEEK_WIDTH_DP = 14f
+    private const val EDGE_PEEK_HEIGHT_DP = 64f
     private const val SIDE_MARGIN_DP = 8f
     private const val SIDE_VERTICAL_FRACTION = 0.12f
     private const val AUTO_SIDE_PARK_DELAY_MS = 1600L
@@ -107,6 +109,7 @@ object VirtualDisplayOverlayHost {
     private var lastExpandedY: Int = 320
 
     private var expandedState by mutableStateOf(true)
+    private var edgeHiddenState by mutableStateOf(false)
     private var closingState by mutableStateOf(false)
 
     fun show(context: Context) {
@@ -239,7 +242,7 @@ object VirtualDisplayOverlayHost {
                         )
 
                         // A5: 仅负责尺寸（width/height），不改 lp.x/lp.y
-                        LaunchedEffect(expandedState, expandFraction) {
+                        LaunchedEffect(expandedState, expandFraction, edgeHiddenState) {
                             if (!closingState) {
                                 syncWindowBoundsForFraction(expandedState)
                             }
@@ -371,6 +374,35 @@ object VirtualDisplayOverlayHost {
                                         .padding(horizontal = 8.dp),
                                 )
                             }
+                        } else if (edgeHiddenState) {
+                            // 15. 贴边隐身态：14x64dp 极窄边缘把手，轻点即可唤醒 48x86dp 小窗
+                            val onLeft = (this@VirtualDisplayOverlayHost.layoutParams?.x ?: screenW) < screenW / 2
+                            val peekShape = if (onLeft) {
+                                RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp)
+                            } else {
+                                RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp)
+                            }
+                            val indicatorColor = if (snap.active) cs.accent else cs.onSurfaceVariant
+                            Box(
+                                modifier = Modifier
+                                    .width(EDGE_PEEK_WIDTH_DP.dp)
+                                    .height(EDGE_PEEK_HEIGHT_DP.dp)
+                                    .clip(peekShape)
+                                    .background(cs.surface.copy(alpha = 0.86f))
+                                    .clickable {
+                                        edgeHiddenState = false
+                                        snapToNearestEdge(SIDE_PIP_WIDTH_DP)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(26.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(indicatorColor),
+                                )
+                            }
                         } else {
                             // C1 + C2: Eta 精确规格 48x86dp 侧边 PiP、12dp 圆角、顶部 2dp 状态点
                             val stripShape = RoundedCornerShape(12.dp)
@@ -398,6 +430,7 @@ object VirtualDisplayOverlayHost {
                                             val down = awaitFirstDown(requireUnconsumed = false)
                                             pressed = true
                                             var totalDist = 0f
+                                            var netDx = 0f
                                             var prevPos = down.position
                                             try {
                                                 while (true) {
@@ -407,24 +440,40 @@ object VirtualDisplayOverlayHost {
                                                         draggingState = false
                                                         if (totalDist < slop) {
                                                             cancelAutoSidePark()
+                                                            edgeHiddenState = false
                                                             expandedState = true
                                                         } else {
-                                                            val defaultX = defaultSideParkX()
-                                                            val defaultY = defaultSideParkY()
                                                             val lp = this@VirtualDisplayOverlayHost.layoutParams
-                                                            if (lp != null) {
-                                                                val dist = hypot((lp.x - defaultX).toFloat(), (lp.y - defaultY).toFloat())
-                                                                if (dist > 24f * density) {
-                                                                    userDockedManually = true
+                                                            val nearRight = lp != null && lp.x + (SIDE_PIP_WIDTH_DP * density) >= screenW - 20f * density
+                                                            val nearLeft = lp != null && lp.x <= 20f * density
+                                                            val pushToEdge = (nearRight && netDx > 24f * density) || (nearLeft && netDx < -24f * density)
+                                                            if (pushToEdge) {
+                                                                cancelAutoSidePark()
+                                                                userDockedManually = true
+                                                                edgeHiddenState = true
+                                                                if (lp != null) {
+                                                                    val peekW = (EDGE_PEEK_WIDTH_DP * density).roundToInt()
+                                                                    lp.x = if (nearLeft) 0 else (screenW - peekW).coerceAtLeast(0)
+                                                                    runCatching { windowManager?.updateViewLayout(composeView, lp) }
                                                                 }
+                                                            } else {
+                                                                val defaultX = defaultSideParkX()
+                                                                val defaultY = defaultSideParkY()
+                                                                if (lp != null) {
+                                                                    val dist = hypot((lp.x - defaultX).toFloat(), (lp.y - defaultY).toFloat())
+                                                                    if (dist > 24f * density) {
+                                                                        userDockedManually = true
+                                                                    }
+                                                                }
+                                                                snapToNearestEdge(SIDE_PIP_WIDTH_DP)
                                                             }
-                                                            snapToNearestEdge(SIDE_PIP_WIDTH_DP)
                                                         }
                                                         break
                                                     }
                                                     val dx = ch.position.x - prevPos.x
                                                     val dy = ch.position.y - prevPos.y
                                                     totalDist += hypot(dx, dy)
+                                                    netDx += dx
                                                     if (totalDist >= slop) {
                                                         if (!draggingState) {
                                                             draggingState = true
@@ -637,8 +686,16 @@ object VirtualDisplayOverlayHost {
         val wm = windowManager ?: return
         val v = composeView ?: return
         val lp = layoutParams ?: return
-        val newW = if (expanded) (236f * density).roundToInt() else (SIDE_PIP_WIDTH_DP * density).roundToInt()
-        val newH = if (expanded) WindowManager.LayoutParams.WRAP_CONTENT else (SIDE_PIP_HEIGHT_DP * density).roundToInt()
+        val newW = when {
+            expanded -> (236f * density).roundToInt()
+            edgeHiddenState -> (EDGE_PEEK_WIDTH_DP * density).roundToInt()
+            else -> (SIDE_PIP_WIDTH_DP * density).roundToInt()
+        }
+        val newH = when {
+            expanded -> WindowManager.LayoutParams.WRAP_CONTENT
+            edgeHiddenState -> (EDGE_PEEK_HEIGHT_DP * density).roundToInt()
+            else -> (SIDE_PIP_HEIGHT_DP * density).roundToInt()
+        }
         if (newW == lastAppliedW && newH == lastAppliedH) return
         lp.width = newW
         lp.height = newH

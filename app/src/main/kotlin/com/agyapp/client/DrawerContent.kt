@@ -330,13 +330,26 @@ fun DrawerContent(
                         AccountAvatar(account = activeAccount, size = 40.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(
-                                text = activeAccount.displayName.ifBlank { activeAccount.email.substringBefore("@").ifBlank { "已登录账号" } },
-                                kind = CouiTextKind.ItemTitle,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = activeAccount.displayName.ifBlank { activeAccount.email.substringBefore("@").ifBlank { "已登录账号" } },
+                                    kind = CouiTextKind.ItemTitle,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (s.accounts.size > 1) {
+                                    Text(
+                                        text = "切号 · ${s.accounts.size}",
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = cs.accent,
+                                    )
+                                }
+                            }
                             if (activeAccount.email.isNotBlank()) {
                                 Text(
                                     text = activeAccount.email,
