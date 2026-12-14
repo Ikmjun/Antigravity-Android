@@ -88,14 +88,6 @@
         </receiver>
 
         <receiver
-            android:name=".CronReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.agyapp.client.CRON_FIRE" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
             android:name=".scheduled.ScheduledTaskReceiver"
             android:exported="false">
             <intent-filter>

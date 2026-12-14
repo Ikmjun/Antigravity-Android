@@ -98,14 +98,6 @@ data class PermRequest(
     val options: List<Pair<String, String>>,
 )
 
-data class CronTask(
-    val id: String,
-    val schedule: String,
-    val prompt: String,
-    val enabled: Boolean = true,
-    val lastRunAt: Long = 0L,
-)
-
 /** 一次进行中的 run：会话 + 回合下标 + 累计正文 + 工具 id 映射 + 快照与重试上下文。 */
 internal class RunCtx(
     val sessionId: String,
@@ -261,9 +253,8 @@ class AgySession(internal val context: Context) {
         }
     }
 
-    // Skills、定时任务与长期记忆
+    // Skills 与长期记忆
     var skillList by mutableStateOf<List<Pair<String, Boolean>>>(emptyList())
-    var cronTasks by mutableStateOf<List<CronTask>>(emptyList())
     /** 记忆整份 Markdown 文本（唯一真实来源在 MEMORY.md，这里只是 UI 用的副本） */
     var memoryText by mutableStateOf("")
     /** 核心区字数（UI 展示） */
@@ -393,14 +384,12 @@ class AgySession(internal val context: Context) {
             }
         }
         ioPool.execute {
-            val cronLoaded = runCatching { CronScheduler.loadTasksFromDisk(context) }.getOrDefault(emptyList())
             runCatching { MemoryStore.ensureInitialized(context) }
             val memText = runCatching { MemoryStore.read(context) }.getOrDefault("")
             val memCore = runCatching { MemoryStore.coreSection(context) }.getOrDefault("")
             val per = runCatching { PersonaStore.load(context) }.getOrDefault(emptyList())
             val savedPersonaId = prefs.getString("active_persona_id", "default") ?: "default"
             main.post {
-                cronTasks = cronLoaded
                 refreshMemoryState()
                 loadMemoryPrefs()
                 personas = per
@@ -447,17 +436,9 @@ class AgySession(internal val context: Context) {
                     if (fixedStale) save()
                 }
                 sessionsLoaded = true
-                val pending = CronScheduler.consumePendingPrompts(context)
-                for (p in pending) {
-                    newSession()
-                    send(p, emptyList())
-                }
             }
         }
         main.post {
-            ioPool.execute {
-                runCatching { CronScheduler.rescheduleAll(context) }
-            }
             refreshRuntime()
         }
         main.postDelayed({
@@ -1085,31 +1066,5 @@ class AgySession(internal val context: Context) {
     val accounts = mutableStateListOf<String>()
     var account by mutableStateOf("default")
         internal set
-
-    // ---------- 定时任务 ----------
-
-    internal fun loadCronTasks() {
-        cronTasks = CronScheduler.loadTasksFromDisk(context)
-    }
-
-    internal fun saveCronTasks() {
-        CronScheduler.saveTasksToDisk(context, cronTasks)
-    }
-
-    fun addCronTask(schedule: String, prompt: String) {
-        val s = schedule.trim()
-        val p = prompt.trim()
-        if (s.isEmpty() || p.isEmpty()) return
-        val task = CronTask(UUID.randomUUID().toString(), s, p, true)
-        cronTasks = cronTasks + task
-        saveCronTasks()
-        CronScheduler.schedule(context, task)
-    }
-
-    fun removeCronTask(id: String) {
-        cronTasks = cronTasks.filterNot { it.id == id }
-        saveCronTasks()
-        CronScheduler.cancel(context, id)
-    }
 
 }

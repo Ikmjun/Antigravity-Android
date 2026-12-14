@@ -122,7 +122,6 @@ internal class SettingsDialogState {
         session.applyMemoryEnabled(!session.memoryEnabled)
     }
     var newPersona by mutableStateOf(false)
-    var newCron by mutableStateOf(false)
     var logPreview by mutableStateOf<String?>(null)
 }
 
@@ -254,31 +253,6 @@ internal fun SettingsDialogHost(
                         s.saveMemoryText(text)
                         state.editMemoryFile = false
                     },
-                )
-            }
-
-            if (state.newCron) {
-                val cronState = rememberTextFieldState("0 9 * * * | 总结今日待办")
-                InputDialog(
-                    state = cronState,
-                    onDismissRequest = { state.newCron = false },
-                    title = "新增定时任务",
-                    placeholder = "格式：Cron表达式 | 任务指令",
-                    dismissAction = CouiDialogAction("取消", onClick = { state.newCron = false }),
-                    confirmAction = CouiDialogAction(
-                        text = "添加",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            val raw = cronState.text.toString().trim()
-                            val idx = raw.indexOf("|")
-                            if (idx > 0) {
-                                val sched = raw.substring(0, idx).trim()
-                                val prompt = raw.substring(idx + 1).trim()
-                                if (sched.isNotEmpty() && prompt.isNotEmpty()) s.addCronTask(sched, prompt)
-                            }
-                            state.newCron = false
-                        },
-                    ),
                 )
             }
 

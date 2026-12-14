@@ -13,8 +13,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
             Log.i(TAG, "BOOT_COMPLETED received")
-            CronScheduler.rescheduleAll(context)
-            // 新版定时任务（scheduler 包）同样要在关机重启后恢复到日程表上
+            // 关机重启后把定时任务恢复到闹钟表上
             runCatching { ScheduledTaskAlarmScheduler.rescheduleAll(context) }
         }
     }

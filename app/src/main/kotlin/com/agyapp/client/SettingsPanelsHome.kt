@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.agyapp.client.scheduler.ScheduledTaskStore
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
@@ -364,17 +365,13 @@ internal fun HomePanel(
                                 Divider()
                                 SettingItem(
                                     title = "定时任务",
-                                    value = if (s.cronTasks.isEmpty()) "未配置" else "${s.cronTasks.size} 项",
+                                    value = ScheduledTaskStore.load(ctx).size.let { if (it == 0) "未配置" else "$it 项" },
                                     valueColor = cs.onSurfaceVariant,
                                     icon = CouiIcons.Filled.Bell,
                                     showArrow = true,
-                                    onClick = {
-                                        if (s.cronTasks.isEmpty()) {
-                                            dlg.newCron = true
-                                        } else {
-                                            onNavigate(SettingsPage.Cron)
-                                        }
-                                    },
+                                    // 一律进定时任务页：以前任务为空时这里弹的是旧的「Cron 表达式 | 指令」输入框，
+                                    // 既不是列表页也建不出新体系的任务，等于这个功能没有入口。
+                                    onClick = { onNavigate(SettingsPage.Cron) },
                                 )
 
                                 Divider()
