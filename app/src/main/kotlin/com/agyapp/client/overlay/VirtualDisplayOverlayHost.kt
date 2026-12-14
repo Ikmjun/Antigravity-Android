@@ -396,7 +396,7 @@ object VirtualDisplayOverlayHost {
                                                         } else {
                                                             val defaultX = defaultSideParkX()
                                                             val defaultY = defaultSideParkY()
-                                                            val lp = layoutParams
+                                                            val lp = this@VirtualDisplayOverlayHost.layoutParams
                                                             if (lp != null && (kotlin.math.abs(lp.x - defaultX) > 36 || kotlin.math.abs(lp.y - defaultY) > 60)) {
                                                                 userDockedManually = true
                                                             }
@@ -484,7 +484,7 @@ object VirtualDisplayOverlayHost {
         val fallbackPx = 28f * density
         val radiusPx = runCatching {
             val disp = ctx.display ?: return@runCatching fallbackPx
-            val positions = intArrayOf(
+            val positions = listOf(
                 android.view.RoundedCorner.POSITION_TOP_LEFT,
                 android.view.RoundedCorner.POSITION_TOP_RIGHT,
                 android.view.RoundedCorner.POSITION_BOTTOM_LEFT,
