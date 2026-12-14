@@ -82,8 +82,19 @@ import kotlin.math.roundToInt
 object VirtualDisplayOverlayHost {
 
     private const val TAG = "agy"
+    private const val SIDE_PIP_WIDTH_DP = 48f
+    private const val SIDE_PIP_HEIGHT_DP = 86f
+    private const val SIDE_MARGIN_DP = 8f
+    private const val SIDE_VERTICAL_FRACTION = 0.12f
+    private const val AUTO_SIDE_PARK_DELAY_MS = 1600L
+
     private val SmoothOutEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var draggingState = false
+    private var userDockedManually = false
+    private var parkAnimator: android.animation.ValueAnimator? = null
+    private val autoSideParkRunnable = Runnable { maybeAutoPark() }
 
     private var windowManager: WindowManager? = null
     private var composeView: ComposeView? = null
@@ -346,19 +357,23 @@ object VirtualDisplayOverlayHost {
                                 )
                             }
                         } else {
-                            // 收起态：贴边竖窄条（约屏宽 1/5，保持竖屏比例，最大不超过屏高 60%）
-                            val collapsedWidthDp = ((screenW / density) / 5f).coerceIn(88f, 112f)
-                            val maxHeightDp = (screenH / density) * 0.60f
-                            val collapsedHeightDp = (collapsedWidthDp / snap.aspectRatio.coerceIn(0.38f, 0.75f))
-                                .coerceIn(140f, maxHeightDp)
-                            val stripShape = RoundedCornerShape(16.dp)
-                            val labelText = snap.appName.takeIf { it.isNotBlank() }?.let { "虚拟屏 · $it" } ?: "虚拟屏"
+                            // C1 + C2: Eta 精确规格 48x86dp 侧边 PiP、12dp 圆角、顶部 2dp 状态点
+                            val stripShape = RoundedCornerShape(12.dp)
+                            LaunchedEffect(expandedState, snap.active) {
+                                if (!expandedState && snap.active && !closingState) {
+                                    scheduleAutoSidePark()
+                                }
+                            }
 
                             Box(
                                 modifier = Modifier
-                                    .width(collapsedWidthDp.dp)
-                                    .height(collapsedHeightDp.dp)
-                                    .graphicsLayer { alpha = enterAlpha }
+                                    .width(SIDE_PIP_WIDTH_DP.dp)
+                                    .height(SIDE_PIP_HEIGHT_DP.dp)
+                                    .graphicsLayer {
+                                        alpha = enterAlpha
+                                        scaleX = pressScale
+                                        scaleY = pressScale
+                                    }
                                     .shadow(10.dp, stripShape)
                                     .clip(stripShape)
                                     .background(cs.surface)
@@ -366,27 +381,45 @@ object VirtualDisplayOverlayHost {
                                         val slop = viewConfiguration.touchSlop
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
+                                            pressed = true
                                             var totalDist = 0f
                                             var prevPos = down.position
-                                            while (true) {
-                                                val ev = awaitPointerEvent()
-                                                val ch = ev.changes.firstOrNull() ?: break
-                                                if (!ch.pressed) {
-                                                    if (totalDist < slop) {
-                                                        expandedState = true
-                                                    } else {
-                                                        snapToNearestEdge(collapsedWidthDp)
+                                            try {
+                                                while (true) {
+                                                    val ev = awaitPointerEvent()
+                                                    val ch = ev.changes.firstOrNull() ?: break
+                                                    if (!ch.pressed) {
+                                                        draggingState = false
+                                                        if (totalDist < slop) {
+                                                            cancelAutoSidePark()
+                                                            expandedState = true
+                                                        } else {
+                                                            val defaultX = defaultSideParkX()
+                                                            val defaultY = defaultSideParkY()
+                                                            val lp = layoutParams
+                                                            if (lp != null && (kotlin.math.abs(lp.x - defaultX) > 36 || kotlin.math.abs(lp.y - defaultY) > 60)) {
+                                                                userDockedManually = true
+                                                            }
+                                                            snapToNearestEdge(SIDE_PIP_WIDTH_DP)
+                                                        }
+                                                        break
                                                     }
-                                                    break
+                                                    val dx = ch.position.x - prevPos.x
+                                                    val dy = ch.position.y - prevPos.y
+                                                    totalDist += hypot(dx, dy)
+                                                    if (totalDist >= slop) {
+                                                        if (!draggingState) {
+                                                            draggingState = true
+                                                            cancelAutoSidePark()
+                                                        }
+                                                        ch.consume()
+                                                        updatePosition(dx.roundToInt(), dy.roundToInt())
+                                                    }
+                                                    prevPos = ch.position
                                                 }
-                                                val dx = ch.position.x - prevPos.x
-                                                val dy = ch.position.y - prevPos.y
-                                                totalDist += hypot(dx, dy)
-                                                if (totalDist >= slop) {
-                                                    ch.consume()
-                                                    updatePosition(dx.roundToInt(), dy.roundToInt())
-                                                }
-                                                prevPos = ch.position
+                                            } finally {
+                                                pressed = false
+                                                draggingState = false
                                             }
                                         }
                                     },
@@ -395,34 +428,17 @@ object VirtualDisplayOverlayHost {
                                 if (frame != null) {
                                     Image(
                                         bitmap = frame,
-                                        contentDescription = labelText,
+                                        contentDescription = "虚拟屏预览",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
-                                // 顶部深色半透明圆角标签
+                                // 顶部 2dp 状态点（运行中绿 / 暂停橙）
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
-                                        .padding(top = 6.dp, start = 4.dp, end = 4.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.Black.copy(alpha = 0.62f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        text = labelText,
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                // 底部状态点：运行中绿 / 暂停橙
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(bottom = 6.dp)
-                                        .size(7.dp)
+                                        .padding(top = 4.dp)
+                                        .size(2.dp)
                                         .clip(CircleShape)
                                         .background(if (paused) ThemeTokens.warning(dark) else ThemeTokens.success(dark)),
                                 )
@@ -520,25 +536,71 @@ object VirtualDisplayOverlayHost {
     private var lastAppliedW: Int = -1
     private var lastAppliedH: Int = -1
 
+    private fun defaultSideParkX(): Int {
+        val wPx = (SIDE_PIP_WIDTH_DP * density).roundToInt()
+        val marginPx = (SIDE_MARGIN_DP * density).roundToInt()
+        return (screenW - wPx - marginPx).coerceAtLeast(0)
+    }
+
+    private fun defaultSideParkY(): Int {
+        val hPx = (SIDE_PIP_HEIGHT_DP * density).roundToInt()
+        val avail = (screenH - hPx).coerceAtLeast(0)
+        return (avail * SIDE_VERTICAL_FRACTION).roundToInt()
+    }
+
+    private fun scheduleAutoSidePark() {
+        mainHandler.removeCallbacks(autoSideParkRunnable)
+        mainHandler.postDelayed(autoSideParkRunnable, AUTO_SIDE_PARK_DELAY_MS)
+    }
+
+    private fun cancelAutoSidePark() {
+        mainHandler.removeCallbacks(autoSideParkRunnable)
+        parkAnimator?.cancel()
+        parkAnimator = null
+    }
+
+    private fun maybeAutoPark() {
+        if (!VirtualDisplayController.snapshots.value.active) return
+        if (expandedState || draggingState || closingState || userDockedManually) return
+        val wm = windowManager ?: return
+        val v = composeView ?: return
+        val lp = layoutParams ?: return
+        val startX = lp.x
+        val startY = lp.y
+        val targetX = defaultSideParkX()
+        val targetY = defaultSideParkY()
+        if (startX == targetX && startY == targetY) return
+        parkAnimator?.cancel()
+        parkAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 360L
+            interpolator = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                lp.x = (startX + (targetX - startX) * f).roundToInt()
+                lp.y = (startY + (targetY - startY) * f).roundToInt()
+                runCatching { wm.updateViewLayout(v, lp) }
+            }
+            start()
+        }
+    }
+
     private fun syncWindowBoundsForFraction(fraction: Float, aspectRatio: Float = 9f / 19.5f) {
         val wm = windowManager ?: return
         val v = composeView ?: return
         val lp = layoutParams ?: return
-        val marginPx = (6f * density).roundToInt()
+        val marginPx = (SIDE_MARGIN_DP * density).roundToInt()
         val targetExpanded = fraction > 0.05f
         val newW: Int
         val newH: Int
         if (targetExpanded) {
+            cancelAutoSidePark()
             newW = (236f * density).roundToInt()
             newH = WindowManager.LayoutParams.WRAP_CONTENT
             lp.x = lastExpandedX.coerceIn(0, (screenW - newW).coerceAtLeast(0))
             lp.y = lastExpandedY.coerceIn(0, (screenH - 200).coerceAtLeast(0))
         } else {
-            val wDp = ((screenW / density) / 5f).coerceIn(88f, 112f)
-            val maxHDp = (screenH / density) * 0.60f
-            val hDp = (wDp / aspectRatio.coerceIn(0.38f, 0.75f)).coerceIn(140f, maxHDp)
-            newW = (wDp * density).roundToInt()
-            newH = (hDp * density).roundToInt()
+            newW = (SIDE_PIP_WIDTH_DP * density).roundToInt()
+            newH = (SIDE_PIP_HEIGHT_DP * density).roundToInt()
             val center = lp.x + newW / 2
             lp.x = if (center < screenW / 2) marginPx else (screenW - newW - marginPx).coerceAtLeast(0)
             lp.y = lp.y.coerceIn(marginPx, (screenH - newH - marginPx).coerceAtLeast(marginPx))
