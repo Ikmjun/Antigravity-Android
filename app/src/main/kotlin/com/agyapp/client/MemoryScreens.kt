@@ -19,6 +19,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.text.font.FontFamily
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.layout.Divider
@@ -323,21 +326,25 @@ internal fun MemoryFileEditorScreen(
             ) {
                 Item(
                     title = {
-                        Text(
-                            text = "当前共 ${text.length} 字（约 ${formatApproxTokens(text.length)} tokens）",
-                            kind = CouiTextKind.ItemSummary,
-                            color = cs.onSurfaceVariant,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(text = "MEMORY.md", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                            Text(
+                                text = "${text.length} 字 · ≈${formatApproxTokens(text.length)} tokens",
+                                kind = CouiTextKind.ItemValue,
+                                color = cs.accent,
+                            )
+                        }
                     },
                 )
                 Divider()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(cs.onSurface.copy(alpha = 0.05f))
-                        .padding(12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
                     if (text.isEmpty()) {
                         Text(
@@ -349,16 +356,23 @@ internal fun MemoryFileEditorScreen(
                     BasicTextField(
                         value = text,
                         onValueChange = { text = it },
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 14.sp, lineHeight = 20.sp),
+                        textStyle = TextStyle(
+                            color = cs.onSurface,
+                            fontSize = 14.sp,
+                            lineHeight = 22.sp,
+                            fontFamily = FontFamily.Monospace,
+                        ),
                         cursorBrush = SolidColor(cs.accent),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 280.dp),
                     )
                 }
             }
         }
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Button(
@@ -383,6 +397,7 @@ internal fun MemoryFileEditorScreen(
 }
 
 /** 2 & 12. 全屏二级页：新增一条核心记忆（带分类标签选择）。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MemoryAddScreen(
     s: AgySession,
@@ -397,31 +412,30 @@ internal fun MemoryAddScreen(
     SettingsLazyList(pad) {
         item {
             Group(
-                title = "选择分类标签",
-                footer = "保存时将自动附加 [$selectedTag] 前缀，方便在长期记忆库中按分类筛选。",
+                title = "分类标签",
+                footer = "保存时将自动附加 [$selectedTag] 前缀，方便按分类筛选。",
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val rows = MEMORY_PRESET_TAGS.chunked(3)
-                    rows.forEach { rowTags ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    MEMORY_PRESET_TAGS.forEach { tag ->
+                        val active = selectedTag == tag
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (active) cs.accent else cs.onSurface.copy(alpha = 0.06f))
+                                .clickable { selectedTag = tag }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
-                            rowTags.forEach { tag ->
-                                val active = selectedTag == tag
-                                Button(
-                                    text = tag,
-                                    style = if (active) CouiButtonStyle.Primary else CouiButtonStyle.Secondary,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { selectedTag = tag },
-                                )
-                            }
-                            repeat(3 - rowTags.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
+                            Text(
+                                text = tag,
+                                kind = CouiTextKind.ItemSummary,
+                                color = if (active) cs.onAccent else cs.onSurface,
+                            )
                         }
                     }
                 }
@@ -432,10 +446,7 @@ internal fun MemoryAddScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(cs.onSurface.copy(alpha = 0.05f))
-                        .padding(12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
                     if (content.isEmpty()) {
                         Text(
@@ -447,16 +458,18 @@ internal fun MemoryAddScreen(
                     BasicTextField(
                         value = content,
                         onValueChange = { content = it },
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp, lineHeight = 22.sp),
+                        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp, lineHeight = 23.sp),
                         cursorBrush = SolidColor(cs.accent),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
                     )
                 }
             }
         }
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Button(
