@@ -291,12 +291,23 @@ class PhoneBridgeServer(
             }
 
             "/vdisplay/start" -> {
-                val id = VirtualDisplayManager.ensureStarted(context)
-                200 to if (id > 0) "OK $id" else "ERR"
+                val sess = (context.applicationContext as? AgyApp)?.session
+                val enabled = sess?.virtualDisplayMode ?: true
+                if (!enabled) {
+                    200 to "DISABLED"
+                } else {
+                    val id = VirtualDisplayManager.ensureStarted(context)
+                    if (id > 0) sess?.let { it.virtualDisplayId = id }
+                    200 to if (id > 0) "OK $id" else "ERR"
+                }
             }
 
             "/vdisplay/stop" -> {
                 VirtualDisplayManager.stop()
+                (context.applicationContext as? AgyApp)?.session?.let {
+                    it.virtualDisplayId = -1
+                    it.virtualDisplayPaused = false
+                }
                 200 to "OK"
             }
 
@@ -307,13 +318,19 @@ class PhoneBridgeServer(
             }
 
             "/vdisplay/show" -> {
-                val id = VirtualDisplayManager.ensureStarted(context)
                 val sess = (context.applicationContext as? AgyApp)?.session
-                if (id > 0 && sess != null) {
-                    sess.requestShowVdisp()
-                    200 to "OK"
+                val enabled = sess?.virtualDisplayMode ?: true
+                if (!enabled) {
+                    200 to "DISABLED"
                 } else {
-                    200 to "ERR"
+                    val id = VirtualDisplayManager.ensureStarted(context)
+                    if (id > 0 && sess != null) {
+                        sess.virtualDisplayId = id
+                        sess.requestShowVdisp()
+                        200 to "OK"
+                    } else {
+                        200 to "ERR"
+                    }
                 }
             }
 

@@ -403,27 +403,23 @@ internal fun HomePanel(
                                 Item(
                                     icon = { SettingIconBadge(CouiIcons.Outlined.Photo) },
                                     iconSize = 24.dp,
-                                    title = { Text(text = "后台虚拟屏控机", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                    title = { Text(text = "后台虚拟屏执行", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                                     summary = {
                                         Text(
-                                            text = when {
-                                                s.virtualDisplayStarting -> "正在启动虚拟屏…"
-                                                s.virtualDisplayMode && s.virtualDisplayId > 0 ->
-                                                    "已启用 · 离屏 display #${s.virtualDisplayId}，不抢占主屏"
-                                                else -> "在离屏 VirtualDisplay 中操作 App，不干扰前台"
-                                            },
+                                            text = if (s.virtualDisplayMode)
+                                                "已允许 · agent 需要时才会创建虚拟屏"
+                                            else "在离屏虚拟屏中执行 GUI 自动化，不打断前台",
                                             kind = CouiTextKind.ItemSummary,
                                             color = cs.onSurfaceVariant,
                                         )
                                     },
                                     trailing = {
                                         Switch(
-                                            checked = s.virtualDisplayMode || s.virtualDisplayStarting,
-                                            enabled = !s.virtualDisplayStarting,
-                                            onCheckedChange = { if (!s.virtualDisplayStarting) s.toggleVirtualDisplayMode() },
+                                            checked = s.virtualDisplayMode,
+                                            onCheckedChange = { s.toggleVirtualDisplayMode() },
                                         )
                                     },
-                                    onClick = { if (!s.virtualDisplayStarting) s.toggleVirtualDisplayMode() },
+                                    onClick = { s.toggleVirtualDisplayMode() },
                                 )
                                 Divider()
                                 Item(

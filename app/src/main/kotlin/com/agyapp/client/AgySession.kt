@@ -956,26 +956,14 @@ class AgySession(internal val context: Context) {
     }
 
     fun toggleVirtualDisplayMode() {
-        if (virtualDisplayStarting) return
         val next = !virtualDisplayMode
         virtualDisplayMode = next
-        context.getSharedPreferences("agy", 0).edit().putBoolean("virtual_display_mode", next).apply()
-        if (next) {
-            virtualDisplayStarting = true
-            Thread({
-                val id = runCatching { VirtualDisplayManager.ensureStarted(context) }.getOrDefault(-1)
-                main.post {
-                    virtualDisplayStarting = false
-                    if (id > 0) {
-                        virtualDisplayId = id
-                    } else {
-                        virtualDisplayId = -1
-                        virtualDisplayMode = false
-                        context.getSharedPreferences("agy", 0).edit().putBoolean("virtual_display_mode", false).apply()
-                    }
-                }
-            }, "agy-vdisp-start").start()
-        } else {
+        context.getSharedPreferences("agy", 0).edit()
+            .putBoolean("virtual_display_enabled", next)
+            .putBoolean("virtual_display_mode", next)
+            .apply()
+        if (!next && VirtualDisplayManager.isActive()) {
+            com.agyapp.client.overlay.VirtualDisplayOverlayHost.hide()
             VirtualDisplayManager.stop()
             virtualDisplayId = -1
             virtualDisplayPaused = false
