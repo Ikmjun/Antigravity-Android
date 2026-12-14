@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -278,7 +277,7 @@ internal fun McpPanel(
                                     title = "添加 MCP 服务",
                                     value = "新增",
                                     valueColor = cs.accent,
-                                    onClick = { dlg.newMcp = true },
+                                    onClick = { onNavigate(SettingsPage.AddMcp) },
                                 )
                             }
                         }
@@ -355,7 +354,7 @@ internal fun PersonasPanel(
                                     title = "新增自定义角色",
                                     value = "新增",
                                     valueColor = cs.accent,
-                                    onClick = { dlg.newPersona = true },
+                                    onClick = { onNavigate(SettingsPage.AddPersona) },
                                 )
                                 s.personas.forEach { persona ->
                                     val selected = persona.id == s.activePersonaId

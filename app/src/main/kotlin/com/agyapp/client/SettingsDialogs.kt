@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
@@ -113,8 +112,6 @@ internal class SettingsDialogState {
     var editProxy by mutableStateOf(false)
     var pickModelDialog by mutableStateOf(false)
     var editOrchestrator by mutableStateOf(false)
-    var newMemory by mutableStateOf(false)
-    var editMemoryFile by mutableStateOf(false)
     var editMemoryBudget by mutableStateOf(false)
 
     /** 记忆开关：关了就完全不注入。 */
@@ -205,26 +202,6 @@ internal fun SettingsDialogHost(
                 )
             }
 
-            if (state.newMemory) {
-                val memState = rememberTextFieldState()
-                InputDialog(
-                    state = memState,
-                    onDismissRequest = { state.newMemory = false },
-                    title = "新增长期记忆",
-                    placeholder = "输入需要助手长期记住的偏好或背景",
-                    dismissAction = CouiDialogAction("取消", onClick = { state.newMemory = false }),
-                    confirmAction = CouiDialogAction(
-                        text = "添加",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            val content = memState.text.toString().trim()
-                            if (content.isNotEmpty()) s.addMemory(content)
-                            state.newMemory = false
-                        },
-                    ),
-                )
-            }
-
             if (state.editMemoryBudget) {
                 val budgetState = rememberTextFieldState(s.memoryBudget.toString())
                 InputDialog(
@@ -241,18 +218,6 @@ internal fun SettingsDialogHost(
                             state.editMemoryBudget = false
                         },
                     ),
-                )
-            }
-
-            if (state.editMemoryFile) {
-                // 整份 Markdown 直接可编辑：预览与修改是同一个界面
-                MemoryEditorDialog(
-                    initial = s.memoryText,
-                    onDismiss = { state.editMemoryFile = false },
-                    onSave = { text ->
-                        s.saveMemoryText(text)
-                        state.editMemoryFile = false
-                    },
                 )
             }
 

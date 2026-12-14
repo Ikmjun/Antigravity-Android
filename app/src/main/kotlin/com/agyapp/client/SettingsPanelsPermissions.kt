@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -358,7 +357,7 @@ internal fun RuntimePanel(
                                         if (ver != null) append(" · ").append(ver)
                                     },
                                     valueColor = if (s.runtimeReady) cs.onSurfaceVariant else cs.accent,
-                                    onClick = { dlg.showChangelog = true },
+                                    onClick = { onNavigate(SettingsPage.CliChangelog) },
                                 )
                                 Divider()
                                 SettingItem(

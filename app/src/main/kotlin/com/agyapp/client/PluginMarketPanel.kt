@@ -23,7 +23,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -270,7 +278,7 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp, color = cs.accent)
+                    CouiSmallSpinner(size = 13.dp, strokeWidth = 1.5.dp, color = cs.accent)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "$stage ${catalog.firstOrNull { it.id == installing }?.displayName.orEmpty()}",
@@ -622,8 +630,8 @@ private fun FeaturedCard(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (isInstalling) {
-                                CircularProgressIndicator(
-                                    Modifier.size(11.dp),
+                                CouiSmallSpinner(
+                                    size = 11.dp,
                                     strokeWidth = 1.4.dp,
                                     color = Color.White,
                                 )
@@ -696,7 +704,7 @@ private fun PluginCell(
         }
         Spacer(Modifier.width(6.dp))
         when {
-            isInstalling -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.4.dp, color = cs.accent)
+            isInstalling -> CouiSmallSpinner(size = 14.dp, strokeWidth = 1.4.dp, color = cs.accent)
             isInstalled -> Text(
                 text = "授权",
                 kind = CouiTextKind.GroupFooter,
@@ -768,7 +776,7 @@ private fun InstalledRow(
                 Spacer(Modifier.width(6.dp))
                 when {
                     checking -> {
-                        CircularProgressIndicator(Modifier.size(9.dp), strokeWidth = 1.2.dp, color = cs.onSurfaceVariant)
+                        CouiSmallSpinner(size = 9.dp, strokeWidth = 1.2.dp, color = cs.onSurfaceVariant)
                         Spacer(Modifier.width(4.dp))
                         Text(text = "检查中", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
                     }
@@ -815,5 +823,41 @@ private fun InstalledRow(
         ) {
             Text(text = "卸载", kind = CouiTextKind.GroupFooter, color = CouiDestructive)
         }
+    }
+}
+
+/** 轻量级纯 Compose 加载指示器，替代 material3 CircularProgressIndicator。 */
+@Composable
+internal fun CouiSmallSpinner(
+    size: androidx.compose.ui.unit.Dp = 14.dp,
+    strokeWidth: androidx.compose.ui.unit.Dp = 1.5.dp,
+    color: Color = CouiTheme.colorScheme.accent,
+) {
+    val transition = rememberInfiniteTransition(label = "coui_spinner")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "coui_spinner_angle",
+    )
+    Canvas(modifier = Modifier.size(size)) {
+        val stroke = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round)
+        drawArc(
+            color = color.copy(alpha = 0.2f),
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            style = stroke,
+        )
+        drawArc(
+            color = color,
+            startAngle = angle,
+            sweepAngle = 100f,
+            useCenter = false,
+            style = stroke,
+        )
     }
 }

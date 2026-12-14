@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -715,7 +714,7 @@ internal fun WorkspacePanel(
                                     title = "添加自定义工作区",
                                     value = "新增",
                                     valueColor = cs.accent,
-                                    onClick = { dlg.newWorkspace = true },
+                                    onClick = { onNavigate(SettingsPage.AddWorkspace) },
                                 )
                                 s.workspaces.drop(4).forEach { w ->
                                     Divider()

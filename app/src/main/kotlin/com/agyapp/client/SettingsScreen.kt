@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
@@ -111,6 +110,11 @@ internal enum class SettingsPage(val title: String) {
     Runtime("运行环境与备份"),
     LinuxEnv("Linux 环境"),
     Agents("子代理"),
+    DiagnosticLogs("诊断日志"),
+    CliChangelog("CLI 更新日志"),
+    AddPersona("新增自定义角色"),
+    AddMcp("添加 MCP 服务"),
+    AddWorkspace("添加自定义工作区"),
     About("关于应用"),
 }
 
@@ -132,6 +136,7 @@ internal fun SettingsScreen(
         val cs = CouiTheme.colorScheme
         val ctx = LocalContext.current
         var page by remember(initialPage) { mutableStateOf(initialPage) }
+        var logsReturnPage by remember { mutableStateOf(SettingsPage.Home) }
         // 对话框开关统一收进 SettingsDialogState，渲染搬到 SettingsDialogs.kt
         val dlg = remember { SettingsDialogState() }
         LaunchedEffect(Unit) { s.refreshServerSessionCount() }
@@ -140,6 +145,11 @@ internal fun SettingsScreen(
             when (page) {
                 SettingsPage.Home -> onClose()
                 SettingsPage.MemoryEditor, SettingsPage.MemoryAdd -> page = SettingsPage.Memory
+                SettingsPage.DiagnosticLogs -> page = logsReturnPage
+                SettingsPage.CliChangelog -> page = SettingsPage.Runtime
+                SettingsPage.AddPersona -> page = SettingsPage.Personas
+                SettingsPage.AddMcp -> page = SettingsPage.Mcp
+                SettingsPage.AddWorkspace -> page = SettingsPage.Workspace
                 else -> page = SettingsPage.Home
             }
         }
@@ -157,13 +167,18 @@ internal fun SettingsScreen(
             when (page) {
                 SettingsPage.Home -> onClose()
                 SettingsPage.MemoryEditor, SettingsPage.MemoryAdd -> page = SettingsPage.Memory
+                SettingsPage.DiagnosticLogs -> page = logsReturnPage
+                SettingsPage.CliChangelog -> page = SettingsPage.Runtime
+                SettingsPage.AddPersona -> page = SettingsPage.Personas
+                SettingsPage.AddMcp -> page = SettingsPage.Mcp
+                SettingsPage.AddWorkspace -> page = SettingsPage.Workspace
                 else -> page = SettingsPage.Home
             }
         }
 
         val openLogs: () -> Unit = {
-            dlg.logPreview = "正在读取日志…"
-            s.loadRecentLogs { dlg.logPreview = it.ifBlank { "暂无日志" } }
+            logsReturnPage = page
+            page = SettingsPage.DiagnosticLogs
         }
 
         val themeLabel = when (s.themeMode) {
@@ -320,6 +335,28 @@ internal fun SettingsScreen(
                         s = s,
                         pad = pad,
                         onDone = { page = SettingsPage.Memory },
+                    )
+
+                    SettingsPage.DiagnosticLogs -> DiagnosticLogsScreen(s = s, pad = pad)
+
+                    SettingsPage.CliChangelog -> CliChangelogScreen(s = s, pad = pad)
+
+                    SettingsPage.AddPersona -> AddPersonaScreen(
+                        s = s,
+                        pad = pad,
+                        onDone = { page = SettingsPage.Personas },
+                    )
+
+                    SettingsPage.AddMcp -> AddMcpScreen(
+                        s = s,
+                        pad = pad,
+                        onDone = { page = SettingsPage.Mcp },
+                    )
+
+                    SettingsPage.AddWorkspace -> AddWorkspaceScreen(
+                        s = s,
+                        pad = pad,
+                        onDone = { page = SettingsPage.Workspace },
                     )
 
                     SettingsPage.Personas -> PersonasPanel(

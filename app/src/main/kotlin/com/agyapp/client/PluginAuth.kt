@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -543,7 +542,7 @@ internal fun PluginAuthSheet(
 
             if (loading) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.6.dp, color = cs.accent)
+                    CouiSmallSpinner(size = 14.dp, strokeWidth = 1.6.dp, color = cs.accent)
                     Spacer(Modifier.width(8.dp))
                     Text(text = "正在生成授权链接…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
                 }
