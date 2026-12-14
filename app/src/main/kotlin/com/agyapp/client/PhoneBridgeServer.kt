@@ -287,12 +287,12 @@ class PhoneBridgeServer(
 
             "/vdisplay/status" -> {
                 val id = VirtualDisplayManager.currentDisplayId()
-                200 to if (id >= 0) "ON $id" else "OFF"
+                200 to if (id > 0) "ON $id" else "OFF"
             }
 
             "/vdisplay/start" -> {
                 val id = VirtualDisplayManager.ensureStarted(context)
-                200 to if (id >= 0) "OK $id" else "ERR"
+                200 to if (id > 0) "OK $id" else "ERR"
             }
 
             "/vdisplay/stop" -> {
@@ -309,7 +309,7 @@ class PhoneBridgeServer(
             "/vdisplay/show" -> {
                 val id = VirtualDisplayManager.ensureStarted(context)
                 val sess = (context.applicationContext as? AgyApp)?.session
-                if (id >= 0 && sess != null) {
+                if (id > 0 && sess != null) {
                     sess.requestShowVdisp()
                     200 to "OK"
                 } else {
