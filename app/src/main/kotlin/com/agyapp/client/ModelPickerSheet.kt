@@ -116,15 +116,18 @@ internal fun ModelPickerSheet(
                 groups.forEach { group ->
                     val isSelectedGroup = group.options.any { it.id == selectedModel }
                     val isExpanded = expandedFamily == group.title && group.options.size > 1
-                    val cardBg = if (isSelectedGroup) cs.accent.copy(alpha = 0.14f) else cs.background
-                    val cardBorder = if (isSelectedGroup) cs.accent.copy(alpha = 0.55f) else cs.outlineVariant.copy(alpha = 0.35f)
+                    val cardBg = if (isSelectedGroup) cs.accent.copy(alpha = 0.10f) else cs.onSurface.copy(alpha = 0.045f)
+                    val cardShape = CouiShape(16.dp, 3f)
 
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .clip(CouiShape(16.dp, 3f))
+                            .clip(cardShape)
                             .background(cardBg)
-                            .border(0.9.dp, cardBorder, CouiShape(16.dp, 3f))
+                            .then(
+                                if (isSelectedGroup) Modifier.border(1.4.dp, cs.accent, cardShape)
+                                else Modifier,
+                            )
                             .clickable {
                                 if (group.options.size <= 1) {
                                     onSelect(group.options.first().id)
@@ -132,7 +135,7 @@ internal fun ModelPickerSheet(
                                     expandedFamily = if (expandedFamily == group.title) null else group.title
                                 }
                             }
-                            .animateContentSize(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))
+                            .animateContentSize(CouiMotion.ContentSizeSpring)
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                     ) {
                         Row(
@@ -142,7 +145,7 @@ internal fun ModelPickerSheet(
                             Text(
                                 text = group.title,
                                 kind = CouiTextKind.ItemTitle,
-                                color = cs.onSurface,
+                                color = if (isSelectedGroup) cs.accent else cs.onSurface,
                                 modifier = Modifier.weight(1f),
                             )
                             val capTag = remember(group.title) { modelCapabilityTag(group.title) }
@@ -155,9 +158,9 @@ internal fun ModelPickerSheet(
                                         .clip(CouiShape(8.dp, 3f))
                                         .background(
                                             if (isSelectedGroup) cs.accent.copy(alpha = 0.14f)
-                                            else cs.surface.copy(alpha = 0.85f),
+                                            else cs.card,
                                         )
-                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -165,7 +168,7 @@ internal fun ModelPickerSheet(
                                 Text(
                                     text = "${group.options.size} 档 " + if (isExpanded) "⌃" else "⌄",
                                     kind = CouiTextKind.GroupFooter,
-                                    color = cs.onSurfaceVariant,
+                                    color = if (isSelectedGroup) cs.accent else cs.onSurfaceVariant,
                                 )
                             }
                         }
@@ -179,20 +182,20 @@ internal fun ModelPickerSheet(
                             ) {
                                 group.options.forEach { opt ->
                                     val active = opt.id == selectedModel
+                                    val pillShape = CouiShape(12.dp, 3f)
                                     Text(
                                         text = opt.tierLabel,
                                         kind = CouiTextKind.ItemSummary,
                                         color = if (active) Color.White else cs.onSurface,
                                         modifier = Modifier
                                             .pressBounce { onSelect(opt.id) }
-                                            .clip(CouiShape(12.dp, 3f))
-                                            .background(if (active) cs.accent.copy(alpha = 0.22f) else cs.surface)
-                                            .border(
-                                                width = if (active) 1.2.dp else 0.7.dp,
-                                                color = if (active) cs.accent else cs.outlineVariant.copy(alpha = 0.45f),
-                                                shape = CouiShape(12.dp, 3f),
+                                            .clip(pillShape)
+                                            .background(if (active) cs.accent else cs.card)
+                                            .then(
+                                                if (!active) Modifier.border(0.7.dp, cs.outlineVariant.copy(alpha = 0.35f), pillShape)
+                                                else Modifier,
                                             )
-                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
                                     )
                                 }
                             }
