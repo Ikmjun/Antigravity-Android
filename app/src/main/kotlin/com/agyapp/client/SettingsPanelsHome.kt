@@ -406,20 +406,24 @@ internal fun HomePanel(
                                     title = { Text(text = "后台虚拟屏控机", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                                     summary = {
                                         Text(
-                                            text = if (s.virtualDisplayMode && s.virtualDisplayId > 0)
-                                                "已启用 · 离屏 display #${s.virtualDisplayId}，不抢占主屏"
-                                            else "在离屏 VirtualDisplay 中操作 App，不干扰前台",
+                                            text = when {
+                                                s.virtualDisplayStarting -> "正在启动虚拟屏…"
+                                                s.virtualDisplayMode && s.virtualDisplayId > 0 ->
+                                                    "已启用 · 离屏 display #${s.virtualDisplayId}，不抢占主屏"
+                                                else -> "在离屏 VirtualDisplay 中操作 App，不干扰前台"
+                                            },
                                             kind = CouiTextKind.ItemSummary,
                                             color = cs.onSurfaceVariant,
                                         )
                                     },
                                     trailing = {
                                         Switch(
-                                            checked = s.virtualDisplayMode,
-                                            onCheckedChange = { s.toggleVirtualDisplayMode() },
+                                            checked = s.virtualDisplayMode || s.virtualDisplayStarting,
+                                            enabled = !s.virtualDisplayStarting,
+                                            onCheckedChange = { if (!s.virtualDisplayStarting) s.toggleVirtualDisplayMode() },
                                         )
                                     },
-                                    onClick = { s.toggleVirtualDisplayMode() },
+                                    onClick = { if (!s.virtualDisplayStarting) s.toggleVirtualDisplayMode() },
                                 )
                                 Divider()
                                 Item(

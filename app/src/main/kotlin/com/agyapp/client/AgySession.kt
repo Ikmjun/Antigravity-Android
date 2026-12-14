@@ -164,6 +164,7 @@ class AgySession(internal val context: Context) {
     var superIslandEnabled by mutableStateOf(true)
         internal set
     var virtualDisplayMode by mutableStateOf(false)
+    var virtualDisplayStarting by mutableStateOf(false)
         internal set
     var virtualDisplayId by mutableStateOf(-1)
         internal set
@@ -955,14 +956,25 @@ class AgySession(internal val context: Context) {
     }
 
     fun toggleVirtualDisplayMode() {
-        virtualDisplayMode = !virtualDisplayMode
-        context.getSharedPreferences("agy", 0).edit().putBoolean("virtual_display_mode", virtualDisplayMode).apply()
-        if (virtualDisplayMode) {
-            virtualDisplayId = VirtualDisplayManager.ensureStarted(context)
-            if (virtualDisplayId <= 0) {
-                virtualDisplayMode = false
-                context.getSharedPreferences("agy", 0).edit().putBoolean("virtual_display_mode", false).apply()
-            }
+        if (virtualDisplayStarting) return
+        val next = !virtualDisplayMode
+        virtualDisplayMode = next
+        context.getSharedPreferences("agy", 0).edit().putBoolean("virtual_display_mode", next).apply()
+        if (next) {
+            virtualDisplayStarting = true
+            Thread({
+                val id = runCatching { VirtualDisplayManager.ensureStarted(context) }.getOrDefault(-1)
+                main.post {
+                    virtualDisplayStarting = false
+                    if (id > 0) {
+                        virtualDisplayId = id
+                    } else {
+                        virtualDisplayId = -1
+                        virtualDisplayMode = false
+                        context.getSharedPreferences("agy", 0).edit().putBoolean("virtual_display_mode", false).apply()
+                    }
+                }
+            }, "agy-vdisp-start").start()
         } else {
             VirtualDisplayManager.stop()
             virtualDisplayId = -1
