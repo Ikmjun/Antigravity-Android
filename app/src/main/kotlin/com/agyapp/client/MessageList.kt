@@ -443,13 +443,11 @@ internal fun TurnRow(
                 exit = shrinkVertically(CouiExpandSpecSize) + fadeOut(CouiExpandSpec),
             ) {
                 Column {
-                    turn.tools.forEachIndexed { ti, call ->
-                        ToolCard(call, onImageClick, onCopyBlock) { onToggleTool(ti) }
-                    }
+                    ToolCallTimeline(turn.tools, onImageClick, onCopyBlock, onToggleTool)
                 }
             }
         } else {
-            turn.tools.forEachIndexed { ti, call -> ToolCard(call, onImageClick, onCopyBlock) { onToggleTool(ti) } }
+            ToolCallTimeline(turn.tools, onImageClick, onCopyBlock, onToggleTool)
         }
 
         if (turn.text.isNotEmpty()) {
