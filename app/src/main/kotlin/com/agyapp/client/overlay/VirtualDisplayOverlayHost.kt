@@ -45,6 +45,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import android.view.MotionEvent
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
@@ -267,39 +270,50 @@ object VirtualDisplayOverlayHost {
                                     .background(cs.background)
                                     .padding(bottom = 8.dp),
                             ) {
-                                // 顶部手柄：拖动移动窗口，轻点收起成贴边竖窄条
+                                // 顶部手柄：用屏幕绝对坐标 MotionEvent.rawX/rawY 拖动（零延迟反馈、绝对不抖），轻点收起
+                                var dragStartRawX by remember { mutableStateOf(0f) }
+                                var dragStartRawY by remember { mutableStateOf(0f) }
+                                var dragStartLpX by remember { mutableStateOf(0) }
+                                var dragStartLpY by remember { mutableStateOf(0) }
+                                var dragMoved by remember { mutableStateOf(false) }
+                                @OptIn(ExperimentalComposeUiApi::class)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .pointerInput(Unit) {
-                                            val slop = viewConfiguration.touchSlop
-                                            awaitEachGesture {
-                                                val down = awaitFirstDown(requireUnconsumed = false)
-                                                pressed = true
-                                                var totalDist = 0f
-                                                val downPos = down.position
-                                                try {
-                                                    while (true) {
-                                                        val ev = awaitPointerEvent()
-                                                        val ch = ev.changes.firstOrNull() ?: break
-                                                        if (!ch.pressed) {
-                                                            if (totalDist < slop) {
-                                                                expandedState = false
-                                                            }
-                                                            break
-                                                        }
-                                                        val dx = ch.position.x - downPos.x
-                                                        val dy = ch.position.y - downPos.y
-                                                        val step = hypot(dx, dy)
-                                                        totalDist = maxOf(totalDist, step)
-                                                        if (totalDist >= slop && step >= 1f) {
-                                                            ch.consume()
-                                                            updatePosition(dx.roundToInt(), dy.roundToInt())
-                                                        }
-                                                    }
-                                                } finally {
-                                                    pressed = false
+                                        .pointerInteropFilter { ev ->
+                                            val lp = this@VirtualDisplayOverlayHost.layoutParams ?: return@pointerInteropFilter false
+                                            when (ev.actionMasked) {
+                                                MotionEvent.ACTION_DOWN -> {
+                                                    pressed = true
+                                                    dragStartRawX = ev.rawX
+                                                    dragStartRawY = ev.rawY
+                                                    dragStartLpX = lp.x
+                                                    dragStartLpY = lp.y
+                                                    dragMoved = false
+                                                    true
                                                 }
+                                                MotionEvent.ACTION_MOVE -> {
+                                                    val dx = ev.rawX - dragStartRawX
+                                                    val dy = ev.rawY - dragStartRawY
+                                                    if (!dragMoved && hypot(dx, dy) >= 8f * density) {
+                                                        dragMoved = true
+                                                    }
+                                                    if (dragMoved) {
+                                                        setAbsolutePosition(
+                                                            (dragStartLpX + dx).roundToInt(),
+                                                            (dragStartLpY + dy).roundToInt(),
+                                                        )
+                                                    }
+                                                    true
+                                                }
+                                                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                                    pressed = false
+                                                    if (ev.actionMasked == MotionEvent.ACTION_UP && !dragMoved) {
+                                                        expandedState = false
+                                                    }
+                                                    true
+                                                }
+                                                else -> false
                                             }
                                         }
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -412,6 +426,13 @@ object VirtualDisplayOverlayHost {
                                 }
                             }
 
+                            var pipStartRawX by remember { mutableStateOf(0f) }
+                            var pipStartRawY by remember { mutableStateOf(0f) }
+                            var pipStartLpX by remember { mutableStateOf(0) }
+                            var pipStartLpY by remember { mutableStateOf(0) }
+                            var pipMoved by remember { mutableStateOf(false) }
+
+                            @OptIn(ExperimentalComposeUiApi::class)
                             Box(
                                 modifier = Modifier
                                     .width(SIDE_PIP_WIDTH_DP.dp)
@@ -424,70 +445,68 @@ object VirtualDisplayOverlayHost {
                                     .shadow(10.dp, stripShape)
                                     .clip(stripShape)
                                     .background(cs.surface)
-                                    .pointerInput(Unit) {
-                                        val slop = viewConfiguration.touchSlop
-                                        awaitEachGesture {
-                                            val down = awaitFirstDown(requireUnconsumed = false)
-                                            pressed = true
-                                            var totalDist = 0f
-                                            var netDx = 0f
-                                            val downPos = down.position
-                                            try {
-                                                while (true) {
-                                                    val ev = awaitPointerEvent()
-                                                    val ch = ev.changes.firstOrNull() ?: break
-                                                    if (!ch.pressed) {
-                                                        draggingState = false
-                                                        if (totalDist < slop) {
-                                                            cancelAutoSidePark()
-                                                            edgeHiddenState = false
-                                                            expandedState = true
-                                                        } else {
-                                                            val lp = this@VirtualDisplayOverlayHost.layoutParams
-                                                            val nearRight = lp != null && lp.x + (SIDE_PIP_WIDTH_DP * density) >= screenW - 20f * density
-                                                            val nearLeft = lp != null && lp.x <= 20f * density
-                                                            val pushToEdge = (nearRight && netDx > 24f * density) || (nearLeft && netDx < -24f * density)
-                                                            if (pushToEdge) {
-                                                                cancelAutoSidePark()
-                                                                userDockedManually = true
-                                                                edgeHiddenState = true
-                                                                if (lp != null) {
-                                                                    val peekW = (EDGE_PEEK_WIDTH_DP * density).roundToInt()
-                                                                    lp.x = if (nearLeft) 0 else (screenW - peekW).coerceAtLeast(0)
-                                                                    runCatching { windowManager?.updateViewLayout(composeView, lp) }
-                                                                }
-                                                            } else {
-                                                                val defaultX = defaultSideParkX()
-                                                                val defaultY = defaultSideParkY()
-                                                                if (lp != null) {
-                                                                    val dist = hypot((lp.x - defaultX).toFloat(), (lp.y - defaultY).toFloat())
-                                                                    if (dist > 24f * density) {
-                                                                        userDockedManually = true
-                                                                    }
-                                                                }
-                                                                snapToNearestEdge(SIDE_PIP_WIDTH_DP)
-                                                            }
-                                                        }
-                                                        break
-                                                    }
-                                                    val dx = ch.position.x - downPos.x
-                                                    val dy = ch.position.y - downPos.y
-                                                    val step = hypot(dx, dy)
-                                                    totalDist = maxOf(totalDist, step)
-                                                    if (totalDist >= slop && step >= 1f) {
-                                                        if (!draggingState) {
-                                                            draggingState = true
-                                                            cancelAutoSidePark()
-                                                        }
-                                                        ch.consume()
-                                                        netDx += dx
-                                                        updatePosition(dx.roundToInt(), dy.roundToInt())
-                                                    }
+                                    .pointerInteropFilter { ev ->
+                                        val lp = this@VirtualDisplayOverlayHost.layoutParams ?: return@pointerInteropFilter false
+                                        when (ev.actionMasked) {
+                                            MotionEvent.ACTION_DOWN -> {
+                                                pressed = true
+                                                pipStartRawX = ev.rawX
+                                                pipStartRawY = ev.rawY
+                                                pipStartLpX = lp.x
+                                                pipStartLpY = lp.y
+                                                pipMoved = false
+                                                true
+                                            }
+                                            MotionEvent.ACTION_MOVE -> {
+                                                val dx = ev.rawX - pipStartRawX
+                                                val dy = ev.rawY - pipStartRawY
+                                                if (!pipMoved && hypot(dx, dy) >= 8f * density) {
+                                                    pipMoved = true
+                                                    draggingState = true
+                                                    cancelAutoSidePark()
                                                 }
-                                            } finally {
+                                                if (pipMoved) {
+                                                    setAbsolutePosition(
+                                                        (pipStartLpX + dx).roundToInt(),
+                                                        (pipStartLpY + dy).roundToInt(),
+                                                    )
+                                                }
+                                                true
+                                            }
+                                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                                                 pressed = false
                                                 draggingState = false
+                                                if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                                                    if (!pipMoved) {
+                                                        cancelAutoSidePark()
+                                                        edgeHiddenState = false
+                                                        expandedState = true
+                                                    } else {
+                                                        val netDx = ev.rawX - pipStartRawX
+                                                        val nearRight = lp.x + (SIDE_PIP_WIDTH_DP * density) >= screenW - 20f * density
+                                                        val nearLeft = lp.x <= 20f * density
+                                                        val pushToEdge = (nearRight && netDx > 24f * density) || (nearLeft && netDx < -24f * density)
+                                                        if (pushToEdge) {
+                                                            cancelAutoSidePark()
+                                                            userDockedManually = true
+                                                            edgeHiddenState = true
+                                                            val peekW = (EDGE_PEEK_WIDTH_DP * density).roundToInt()
+                                                            lp.x = if (nearLeft) 0 else (screenW - peekW).coerceAtLeast(0)
+                                                            runCatching { windowManager?.updateViewLayout(composeView, lp) }
+                                                        } else {
+                                                            val defaultX = defaultSideParkX()
+                                                            val defaultY = defaultSideParkY()
+                                                            val dist = hypot((lp.x - defaultX).toFloat(), (lp.y - defaultY).toFloat())
+                                                            if (dist > 24f * density) {
+                                                                userDockedManually = true
+                                                            }
+                                                            snapToNearestEdge(SIDE_PIP_WIDTH_DP)
+                                                        }
+                                                    }
+                                                }
+                                                true
                                             }
+                                            else -> false
                                         }
                                     },
                             ) {
@@ -741,6 +760,22 @@ object VirtualDisplayOverlayHost {
         val wPx = (collapsedWidthDp * density).roundToInt()
         val center = lp.x + wPx / 2
         lp.x = if (center < screenW / 2) marginPx else (screenW - wPx - marginPx).coerceAtLeast(0)
+        runCatching { wm.updateViewLayout(v, lp) }
+    }
+
+    private fun setAbsolutePosition(absX: Int, absY: Int) {
+        val wm = windowManager ?: return
+        val v = composeView ?: return
+        val lp = layoutParams ?: return
+        val clampedX = absX.coerceIn(0, (screenW - 80).coerceAtLeast(0))
+        val clampedY = absY.coerceIn(0, (screenH - 120).coerceAtLeast(0))
+        if (lp.x == clampedX && lp.y == clampedY) return
+        lp.x = clampedX
+        lp.y = clampedY
+        if (expandedState) {
+            lastExpandedX = lp.x
+            lastExpandedY = lp.y
+        }
         runCatching { wm.updateViewLayout(v, lp) }
     }
 
