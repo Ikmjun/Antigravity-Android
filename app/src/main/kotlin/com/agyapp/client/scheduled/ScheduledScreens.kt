@@ -62,6 +62,23 @@ fun ScheduledTasksScreen(pad: PaddingValues = PaddingValues()) {
         tasks = ScheduledTaskStore.load(ctx)
     }
 
+    val currentDraft = editing
+    if (currentDraft != null) {
+        androidx.activity.compose.BackHandler { editing = null }
+        ScheduledTaskEditor(
+            draft = currentDraft,
+            pad = pad,
+            onCancel = { editing = null },
+            onSave = { saved ->
+                ScheduledTaskStore.upsert(ctx, saved)
+                ScheduledTaskAlarmScheduler.rescheduleAll(ctx)
+                editing = null
+                reload()
+            },
+        )
+        return
+    }
+
     SettingsLazyList(pad) {
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -157,19 +174,6 @@ fun ScheduledTasksScreen(pad: PaddingValues = PaddingValues()) {
 
         item { Spacer(Modifier.height(24.dp)) }
     }
-
-    editing?.let { draft ->
-        ScheduledTaskEditor(
-            draft = draft,
-            onCancel = { editing = null },
-            onSave = { saved ->
-                ScheduledTaskStore.upsert(ctx, saved)
-                ScheduledTaskAlarmScheduler.rescheduleAll(ctx)
-                editing = null
-                reload()
-            },
-        )
-    }
 }
 
 @Composable
@@ -203,12 +207,12 @@ private fun TaskRow(
 }
 
 /**
- * 编辑对话框。字段与 Eta 的 ScheduledTaskEditorScreen 对齐，但收成单页可滚动对话框：
- * 名称 / 指令 / 触发类型 / 时间 / 通知方式 / 能力开关。
+ * 定时任务全屏编辑页（替代原 Dialog 弹窗，点进列表/模板直接全屏编辑）。
  */
 @Composable
 fun ScheduledTaskEditor(
     draft: ScheduledTask,
+    pad: PaddingValues = PaddingValues(),
     onCancel: () -> Unit,
     onSave: (ScheduledTask) -> Unit,
 ) {
@@ -246,53 +250,24 @@ fun ScheduledTaskEditor(
         }.getOrNull()
     }
 
-    Dialog(
-        onDismissRequest = onCancel,
-        title = "定时任务",
-        dismissAction = CouiDialogAction("取消", onClick = onCancel),
-        confirmAction = CouiDialogAction(
-            text = "保存",
-            style = com.itos.coui.button.CouiButtonStyle.Primary,
-            onClick = {
-                if (validationError == null) {
-                    onSave(
-                        draft.copy(
-                            name = name.trim().ifBlank { "未命名任务" },
-                            prompt = prompt,
-                            schedule = schedule,
-                            deliveryMode = delivery,
-                            capabilities = draft.capabilities.copy(
-                                browserTools = browser,
-                                deviceReadTools = deviceRead,
-                                terminalTools = terminal,
-                            ),
-                            nextRunAt = nextRun,
-                        ),
+    SettingsLazyList(pad) {
+        item {
+            Group(title = "任务内容") {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    FieldLabel("任务名称", cs)
+                    com.itos.coui.textfield.TextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "例如 每日晚间简报",
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                }
-            },
-        ),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 520.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            FieldLabel("任务名称", cs)
-            com.itos.coui.textfield.TextField(
-                value = name,
-                onValueChange = { name = it },
-                placeholder = "例如 每日晚间简报",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(12.dp))
 
-            FieldLabel("要 agent 做什么", cs)
-            com.itos.coui.textfield.TextField(
-                value = prompt,
-                onValueChange = { prompt = it },
-                placeholder = "用一句话描述，越具体越好",
+                    FieldLabel("要 agent 做什么", cs)
+                    com.itos.coui.textfield.TextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        placeholder = "用一句话描述，越具体越好",
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
@@ -391,7 +366,48 @@ fun ScheduledTaskEditor(
             SwitchRow("网页搜索", browser) { browser = it }
             SwitchRow("读取设备信息", deviceRead) { deviceRead = it }
             SwitchRow("终端与文件", terminal) { terminal = it }
+                }
+            }
         }
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    text = "取消",
+                    onClick = onCancel,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    text = "保存",
+                    style = com.itos.coui.button.CouiButtonStyle.Primary,
+                    enabled = validationError == null,
+                    onClick = {
+                        if (validationError == null) {
+                            onSave(
+                                draft.copy(
+                                    name = name.trim().ifBlank { "未命名任务" },
+                                    prompt = prompt,
+                                    schedule = schedule,
+                                    deliveryMode = delivery,
+                                    capabilities = draft.capabilities.copy(
+                                        browserTools = browser,
+                                        deviceReadTools = deviceRead,
+                                        terminalTools = terminal,
+                                    ),
+                                    nextRunAt = nextRun,
+                                ),
+                            )
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 
