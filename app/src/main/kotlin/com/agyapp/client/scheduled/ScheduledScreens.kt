@@ -20,7 +20,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.agyapp.client.CouiDestructive
 import com.itos.coui.layout.Group
 import com.agyapp.client.SettingItem
 import com.agyapp.client.SettingsLazyList
@@ -37,6 +39,7 @@ import com.agyapp.client.scheduler.ScheduledTaskTriggerKind
 import com.itos.coui.switch.Switch
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonDefaults
+import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.segmentbutton.SegmentedControl
@@ -71,6 +74,12 @@ fun ScheduledTasksScreen(pad: PaddingValues = PaddingValues()) {
             onCancel = { editing = null },
             onSave = { saved ->
                 ScheduledTaskStore.upsert(ctx, saved)
+                ScheduledTaskAlarmScheduler.rescheduleAll(ctx)
+                editing = null
+                reload()
+            },
+            onDelete = {
+                ScheduledTaskStore.delete(ctx, currentDraft.id)
                 ScheduledTaskAlarmScheduler.rescheduleAll(ctx)
                 editing = null
                 reload()
@@ -188,20 +197,39 @@ private fun TaskRow(
             ScheduledTaskScheduleCalculator.describeSchedule(task.schedule)
         }.getOrDefault("")
     }
-    SettingItem(
-        title = task.name.ifBlank { "未命名任务" },
-        summary = buildString {
-            append(scheduleText)
-            task.nextRunAt?.let { next ->
-                val label = runCatching {
-                    ScheduledTaskScheduleCalculator.formatNextRunLabel(next, System.currentTimeMillis())
-                }.getOrNull()
-                if (!label.isNullOrBlank()) append(" · ").append(label)
+    val subtitle = buildString {
+        if (!task.enabled) append("已停用 · ")
+        append(scheduleText)
+        task.nextRunAt?.let { next ->
+            val label = runCatching {
+                ScheduledTaskScheduleCalculator.formatNextRunLabel(next, System.currentTimeMillis())
+            }.getOrNull()
+            if (!label.isNullOrBlank()) append(" · ").append(label)
+        }
+    }.ifBlank { null }
+    com.itos.coui.layout.Item(
+        title = {
+            Text(
+                text = task.name.ifBlank { "未命名任务" },
+                kind = CouiTextKind.ItemTitle,
+                color = if (task.enabled) cs.onSurface else cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        summary = subtitle?.let { s ->
+            {
+                Text(
+                    text = s,
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurfaceVariant,
+                )
             }
-        }.ifBlank { null },
-        value = "",
-        valueColor = cs.onSurfaceVariant,
-        showArrow = true,
+        },
+        // 行内的开关：点整行进编辑，拨开关只切启用状态
+        trailing = {
+            Switch(checked = task.enabled, onCheckedChange = onToggle)
+        },
         onClick = onEdit,
     )
 }
@@ -215,19 +243,25 @@ fun ScheduledTaskEditor(
     pad: PaddingValues = PaddingValues(),
     onCancel: () -> Unit,
     onSave: (ScheduledTask) -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     val cs = CouiTheme.colorScheme
-    var name by remember { mutableStateOf(draft.name) }
-    var prompt by remember { mutableStateOf(draft.prompt) }
-    var kind by remember { mutableStateOf(draft.schedule.kind) }
-    var hour by remember { mutableStateOf(draft.schedule.hour) }
-    var minute by remember { mutableStateOf(draft.schedule.minute) }
-    var cron by remember { mutableStateOf(draft.schedule.cronExpression) }
-    var intervalMinutes by remember { mutableStateOf(draft.schedule.intervalMinutes) }
-    var delivery by remember { mutableStateOf(draft.deliveryMode) }
-    var browser by remember { mutableStateOf(draft.capabilities.browserTools) }
-    var deviceRead by remember { mutableStateOf(draft.capabilities.deviceReadTools) }
-    var terminal by remember { mutableStateOf(draft.capabilities.terminalTools) }
+    // 以任务 id 为 key：编辑 A 取消后紧接着点 B，状态必须重新取 B 的值
+    val key = draft.id
+    var name by remember(key) { mutableStateOf(draft.name) }
+    var prompt by remember(key) { mutableStateOf(draft.prompt) }
+    var enabled by remember(key) { mutableStateOf(draft.enabled) }
+    var kind by remember(key) { mutableStateOf(draft.schedule.kind) }
+    var hour by remember(key) { mutableStateOf(draft.schedule.hour) }
+    var minute by remember(key) { mutableStateOf(draft.schedule.minute) }
+    var cron by remember(key) { mutableStateOf(draft.schedule.cronExpression) }
+    var intervalMinutes by remember(key) { mutableStateOf(draft.schedule.intervalMinutes) }
+    var days by remember(key) { mutableStateOf(draft.schedule.daysOfWeek) }
+    var onceAt by remember(key) { mutableStateOf(draft.schedule.triggerAtEpochMs ?: defaultOnceAtMs()) }
+    var delivery by remember(key) { mutableStateOf(draft.deliveryMode) }
+    var browser by remember(key) { mutableStateOf(draft.capabilities.browserTools) }
+    var deviceRead by remember(key) { mutableStateOf(draft.capabilities.deviceReadTools) }
+    var terminal by remember(key) { mutableStateOf(draft.capabilities.terminalTools) }
 
     val schedule = ScheduledTaskSchedule(
         kind = kind,
@@ -235,8 +269,8 @@ fun ScheduledTaskEditor(
         minute = minute,
         cronExpression = cron,
         intervalMinutes = intervalMinutes,
-        triggerAtEpochMs = draft.schedule.triggerAtEpochMs,
-        daysOfWeek = draft.schedule.daysOfWeek,
+        triggerAtEpochMs = if (kind == ScheduledTaskTriggerKind.ONCE) onceAt else draft.schedule.triggerAtEpochMs,
+        daysOfWeek = days,
         timezoneId = draft.schedule.timezoneId,
     )
     val validationError = remember(schedule) {
@@ -246,7 +280,11 @@ fun ScheduledTaskEditor(
     val nextRun: Long? = remember(schedule, validationError) {
         if (validationError != null) null
         else runCatching {
-            ScheduledTaskScheduleCalculator.computeNextRunAt(schedule, System.currentTimeMillis())
+            ScheduledTaskScheduleCalculator.computeNextRunAt(
+                schedule = schedule,
+                afterMs = System.currentTimeMillis(),
+                quietHours = draft.quietHours,
+            )
         }.getOrNull()
     }
 
@@ -331,6 +369,31 @@ fun ScheduledTaskEditor(
                         ScheduledTaskTriggerKind.DAILY,
                         ScheduledTaskTriggerKind.WEEKDAYS,
                         ScheduledTaskTriggerKind.WEEKLY -> {
+                            if (kind == ScheduledTaskTriggerKind.WEEKLY) {
+                                Text(
+                                    text = "重复星期（可多选）",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                                // 7 颗星期按钮分两行（4 + 3），单行在 360dp 宽屏上会被挤扁
+                                listOf(listOf(1, 2, 3, 4), listOf(5, 6, 7)).forEach { rowDays ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        rowDays.forEach { d ->
+                                            Button(
+                                                text = "周${weekdayLabel(d)}",
+                                                style = if (d in days) CouiButtonStyle.Primary else CouiButtonStyle.Secondary,
+                                                onClick = {
+                                                    days = if (d in days) days - d else days + d
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Text(
                                 text = "触发时间：${"%02d".format(hour)}:${"%02d".format(minute)}",
                                 kind = CouiTextKind.ItemSummary,
@@ -353,6 +416,20 @@ fun ScheduledTaskEditor(
                                     text = "+1 小时",
                                     onClick = {
                                         val total = (hour * 60 + minute + 60) % 1440
+                                        hour = total / 60
+                                        minute = total % 60
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    text = "−15 分钟",
+                                    onClick = {
+                                        val total = (hour * 60 + minute - 15 + 1440) % 1440
                                         hour = total / 60
                                         minute = total % 60
                                     },
@@ -398,10 +475,55 @@ fun ScheduledTaskEditor(
                         }
                         ScheduledTaskTriggerKind.ONCE -> {
                             Text(
-                                text = "一次性任务：保存后按「一次性」规则在下一次整点触发",
+                                text = "触发时间：${formatOnceAt(onceAt)}",
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.onSurfaceVariant,
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    text = "−1 天",
+                                    onClick = { onceAt -= DAY_MS },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    text = "+1 天",
+                                    onClick = { onceAt += DAY_MS },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    text = "−1 小时",
+                                    onClick = { onceAt -= HOUR_MS },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    text = "+1 小时",
+                                    onClick = { onceAt += HOUR_MS },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    text = "−15 分钟",
+                                    onClick = { onceAt -= 15 * 60_000L },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    text = "+15 分钟",
+                                    onClick = { onceAt += 15 * 60_000L },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
@@ -445,6 +567,27 @@ fun ScheduledTaskEditor(
             }
         }
         item {
+            Group(title = "任务状态") {
+                SwitchRow(
+                    label = "启用（到点自动运行）",
+                    checked = enabled,
+                    onChange = { enabled = it },
+                )
+            }
+        }
+        if (onDelete != null && draft.createdAt > 0L) {
+            item {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Button(
+                        text = "删除任务",
+                        onClick = onDelete,
+                        colors = CouiButtonDefaults.secondaryColors(CouiTheme.isDark).copy(content = CouiDestructive),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+        item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -466,6 +609,7 @@ fun ScheduledTaskEditor(
                                 draft.copy(
                                     name = name.trim().ifBlank { "未命名任务" },
                                     prompt = prompt,
+                                    enabled = enabled,
                                     schedule = schedule,
                                     deliveryMode = delivery,
                                     capabilities = draft.capabilities.copy(
@@ -473,7 +617,7 @@ fun ScheduledTaskEditor(
                                         deviceReadTools = deviceRead,
                                         terminalTools = terminal,
                                     ),
-                                    nextRunAt = nextRun,
+                                    nextRunAt = if (enabled) nextRun else null,
                                 ),
                             )
                         }
@@ -500,11 +644,43 @@ private fun FieldLabel(text: String, cs: com.itos.coui.theme.CouiColorScheme) {
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     val cs = CouiTheme.colorScheme
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = label, kind = CouiTextKind.ItemTitle, color = cs.onSurface, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))
         Switch(checked = checked, onCheckedChange = onChange)
     }
+}
+
+// ── 一次性任务的时间工具 ────────────────────────────────────────────────
+
+private const val DAY_MS = 24 * 60 * 60 * 1000L
+private const val HOUR_MS = 60 * 60 * 1000L
+
+/** 新建一次性任务时的默认触发时刻：下一个整点。 */
+private fun defaultOnceAtMs(nowMs: Long = System.currentTimeMillis()): Long {
+    val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = nowMs + HOUR_MS
+    cal.set(java.util.Calendar.MINUTE, 0)
+    cal.set(java.util.Calendar.SECOND, 0)
+    cal.set(java.util.Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
+}
+
+private fun formatOnceAt(ms: Long): String {
+    val fmt = java.text.SimpleDateFormat("M月d日 E HH:mm", java.util.Locale.CHINA)
+    return fmt.format(java.util.Date(ms))
+}
+
+/** 1..7 → 一..日（与 ScheduledTaskSchedule.daysOfWeek 的 ISO 编号一致）。 */
+private fun weekdayLabel(day: Int): String = when (day) {
+    1 -> "一"
+    2 -> "二"
+    3 -> "三"
+    4 -> "四"
+    5 -> "五"
+    6 -> "六"
+    7 -> "日"
+    else -> "?"
 }
