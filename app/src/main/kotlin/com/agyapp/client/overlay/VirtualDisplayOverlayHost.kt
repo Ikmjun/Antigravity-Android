@@ -9,9 +9,11 @@ import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -178,21 +180,35 @@ object VirtualDisplayOverlayHost {
                             label = "vd_overlay_expand",
                         )
 
-                        LaunchedEffect(expandedState, snap.width, snap.height) {
+                        var pressed by remember { mutableStateOf(false) }
+                        val pressScale by animateFloatAsState(
+                            targetValue = if (pressed) 0.95f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 720f,
+                            ),
+                            label = "vd_overlay_press",
+                        )
+
+                        // A5: 由 expandFraction 驱动窗口尺寸，节流到变化 > 1px 才 updateViewLayout
+                        LaunchedEffect(expandFraction, snap.width, snap.height) {
                             if (!closingState) {
                                 VirtualDisplayController.setStageExpanded(expandedState)
-                                syncWindowBounds(expandedState, snap.aspectRatio)
+                                syncWindowBoundsForFraction(expandFraction, snap.aspectRatio)
                             }
                         }
 
-                        if (expandedState || expandFraction > 0.35f) {
-                            val outerShape = RoundedCornerShape(24.dp)
+                        // A1: 内容切换阈值 0.003f（与 Eta AgentOverlayCapsule.kt:215 一致）
+                        if (expandedState || expandFraction > 0.003f) {
+                            // A3: 圆角 16dp -> 24dp 连续过渡
+                            val outerShape = RoundedCornerShape(lerp(16f, 24f, expandFraction).dp)
                             Column(
                                 modifier = Modifier
                                     .width(236.dp)
                                     .graphicsLayer {
                                         alpha = enterAlpha * (0.25f + 0.75f * expandFraction)
-                                        val s = 0.92f + 0.08f * expandFraction
+                                        // A2 + A4: 展开缩放 0.68..1.0 并乘以按压缩放 0.95
+                                        val s = (0.68f + 0.32f * expandFraction) * pressScale
                                         scaleX = s
                                         scaleY = s
                                     }
@@ -209,25 +225,30 @@ object VirtualDisplayOverlayHost {
                                             val slop = viewConfiguration.touchSlop
                                             awaitEachGesture {
                                                 val down = awaitFirstDown(requireUnconsumed = false)
+                                                pressed = true
                                                 var totalDist = 0f
                                                 var prevPos = down.position
-                                                while (true) {
-                                                    val ev = awaitPointerEvent()
-                                                    val ch = ev.changes.firstOrNull() ?: break
-                                                    if (!ch.pressed) {
-                                                        if (totalDist < slop) {
-                                                            expandedState = false
+                                                try {
+                                                    while (true) {
+                                                        val ev = awaitPointerEvent()
+                                                        val ch = ev.changes.firstOrNull() ?: break
+                                                        if (!ch.pressed) {
+                                                            if (totalDist < slop) {
+                                                                expandedState = false
+                                                            }
+                                                            break
                                                         }
-                                                        break
+                                                        val dx = ch.position.x - prevPos.x
+                                                        val dy = ch.position.y - prevPos.y
+                                                        totalDist += hypot(dx, dy)
+                                                        if (totalDist >= slop) {
+                                                            ch.consume()
+                                                            updatePosition(dx.roundToInt(), dy.roundToInt())
+                                                        }
+                                                        prevPos = ch.position
                                                     }
-                                                    val dx = ch.position.x - prevPos.x
-                                                    val dy = ch.position.y - prevPos.y
-                                                    totalDist += hypot(dx, dy)
-                                                    if (totalDist >= slop) {
-                                                        ch.consume()
-                                                        updatePosition(dx.roundToInt(), dy.roundToInt())
-                                                    }
-                                                    prevPos = ch.position
+                                                } finally {
+                                                    pressed = false
                                                 }
                                             }
                                         }
@@ -439,6 +460,42 @@ object VirtualDisplayOverlayHost {
     }
 
     fun destroy() = hide()
+
+    private var lastAppliedW: Int = -1
+    private var lastAppliedH: Int = -1
+
+    private fun syncWindowBoundsForFraction(fraction: Float, aspectRatio: Float = 9f / 19.5f) {
+        val wm = windowManager ?: return
+        val v = composeView ?: return
+        val lp = layoutParams ?: return
+        val marginPx = (6f * density).roundToInt()
+        val targetExpanded = fraction > 0.05f
+        val newW: Int
+        val newH: Int
+        if (targetExpanded) {
+            newW = (236f * density).roundToInt()
+            newH = WindowManager.LayoutParams.WRAP_CONTENT
+            lp.x = lastExpandedX.coerceIn(0, (screenW - newW).coerceAtLeast(0))
+            lp.y = lastExpandedY.coerceIn(0, (screenH - 200).coerceAtLeast(0))
+        } else {
+            val wDp = ((screenW / density) / 5f).coerceIn(88f, 112f)
+            val maxHDp = (screenH / density) * 0.60f
+            val hDp = (wDp / aspectRatio.coerceIn(0.38f, 0.75f)).coerceIn(140f, maxHDp)
+            newW = (wDp * density).roundToInt()
+            newH = (hDp * density).roundToInt()
+            val center = lp.x + newW / 2
+            lp.x = if (center < screenW / 2) marginPx else (screenW - newW - marginPx).coerceAtLeast(0)
+            lp.y = lp.y.coerceIn(marginPx, (screenH - newH - marginPx).coerceAtLeast(marginPx))
+        }
+        val dw = kotlin.math.abs(newW - lastAppliedW)
+        val dh = if (newH < 0 || lastAppliedH < 0) (if (newH != lastAppliedH) 2 else 0) else kotlin.math.abs(newH - lastAppliedH)
+        if (dw <= 1 && dh <= 1) return
+        lp.width = newW
+        lp.height = newH
+        lastAppliedW = newW
+        lastAppliedH = newH
+        runCatching { wm.updateViewLayout(v, lp) }
+    }
 
     private fun syncWindowBounds(expanded: Boolean, aspectRatio: Float = 9f / 19.5f) {
         val wm = windowManager ?: return
