@@ -91,6 +91,7 @@ internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
             if (runs.isEmpty()) {
             RunService.stop(context)
             (context.applicationContext as? AgyApp)?.setTaskRunning(false)
+            releaseVirtualDisplayIfIdle()
         }
             if (tokens > 0) {
                 sessionOf(sessionId)?.contextUsed = tokens
@@ -179,6 +180,7 @@ internal fun AgySession.fail(session: Session, msg: String) {
             if (runs.isEmpty()) {
             RunService.stop(context)
             (context.applicationContext as? AgyApp)?.setTaskRunning(false)
+            releaseVirtualDisplayIfIdle()
         }
             ctx?.let { c ->
                 getTurn(session.id, c.index)?.let { setTurn(session.id, c.index, it.copy(text = msg, status = RunStatus.FAILED, meta = "agy · 失败")) }

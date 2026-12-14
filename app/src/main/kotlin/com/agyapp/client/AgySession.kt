@@ -647,6 +647,7 @@ class AgySession(internal val context: Context) {
         if (runs.isEmpty()) {
             RunService.stop(context)
             (context.applicationContext as? AgyApp)?.setTaskRunning(false)
+            releaseVirtualDisplayIfIdle()
         }
         save()
     }
@@ -957,6 +958,15 @@ class AgySession(internal val context: Context) {
     }
 
     /** 从内存副本重新计算 UI 状态（条数、字数）。 */
+    /** 对话/任务全部结束后自动释放虚拟屏（若用户未在手动接管）。 */
+    internal fun releaseVirtualDisplayIfIdle() {
+        if (!VirtualDisplayManager.isActive()) return
+        if (com.agyapp.client.virtualdisplay.VirtualDisplayController.snapshots.value.userControlling) return
+        com.agyapp.client.overlay.VirtualDisplayOverlayHost.hide()
+        VirtualDisplayManager.stop()
+        virtualDisplayId = -1
+    }
+
     /** 从偏好里读回记忆开关与预算。 */
     fun loadMemoryPrefs() {
         val sp = context.getSharedPreferences("agy_settings", android.content.Context.MODE_PRIVATE)
