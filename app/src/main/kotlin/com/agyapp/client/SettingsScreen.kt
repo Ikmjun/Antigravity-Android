@@ -93,8 +93,8 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal enum class SettingsPage(val title: String) {
-    Home("设置"),
+internal enum class SettingsPage(val title: String, val depth: Int = 1) {
+    Home("设置", depth = 0),
     Appearance("外观与主题"),
     Workspace("工作区"),
     Extensions("扩展"),
@@ -103,18 +103,18 @@ internal enum class SettingsPage(val title: String) {
     Mcp("MCP 服务"),
     Cron("定时任务"),
     Memory("长期记忆库"),
-    MemoryEditor("编辑记忆文件"),
-    MemoryAdd("新增记忆"),
+    MemoryEditor("编辑记忆文件", depth = 2),
+    MemoryAdd("新增记忆", depth = 2),
     Personas("角色与提示词预设"),
     Permissions("权限与安全"),
     Runtime("运行环境与备份"),
     LinuxEnv("Linux 环境"),
     Agents("子代理"),
-    DiagnosticLogs("诊断日志"),
-    CliChangelog("CLI 更新日志"),
-    AddPersona("新增自定义角色"),
-    AddMcp("添加 MCP 服务"),
-    AddWorkspace("添加自定义工作区"),
+    DiagnosticLogs("诊断日志", depth = 2),
+    CliChangelog("CLI 更新日志", depth = 2),
+    AddPersona("新增自定义角色", depth = 2),
+    AddMcp("添加 MCP 服务", depth = 2),
+    AddWorkspace("添加自定义工作区", depth = 2),
     About("关于应用"),
 }
 
@@ -244,22 +244,22 @@ internal fun SettingsScreen(
                 targetState = page,
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
-                    val enteringSubPage = targetState != SettingsPage.Home
-                    // COUI 导航规范：前进 300ms FastOutSlowIn、返回 300ms easeOutCubic
+                    val enteringSubPage = targetState.depth >= initialState.depth && targetState != SettingsPage.Home
+                    // COUI 视差导航转场：按层级深度判断前进/返回，前景 100% 滑入，背景 25% 视差微退
                     if (enteringSubPage) {
                         val spec = tween<androidx.compose.ui.unit.IntOffset>(
                             CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing,
                         )
                         val fade = tween<Float>(CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing)
-                        (slideInHorizontally(spec) { it } + fadeIn(fade)) togetherWith
-                            slideOutHorizontally(spec) { -it }
+                        (slideInHorizontally(spec) { it } + fadeIn(fade, initialAlpha = 0.92f)) togetherWith
+                            (slideOutHorizontally(spec) { -it / 4 } + fadeOut(fade, targetAlpha = 0.78f))
                     } else {
                         val spec = tween<androidx.compose.ui.unit.IntOffset>(
                             CouiMotion.BACK_MS, easing = CouiMotion.BackEasing,
                         )
                         val fade = tween<Float>(CouiMotion.BACK_MS, easing = CouiMotion.BackEasing)
-                        slideInHorizontally(spec) { -it } togetherWith
-                            (slideOutHorizontally(spec) { it } + fadeOut(fade))
+                        (slideInHorizontally(spec) { -it / 4 } + fadeIn(fade, initialAlpha = 0.78f)) togetherWith
+                            (slideOutHorizontally(spec) { it } + fadeOut(fade, targetAlpha = 0.92f))
                     }
                 },
                 label = "settings_page",

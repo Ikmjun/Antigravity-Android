@@ -4,6 +4,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -155,7 +156,7 @@ internal fun ToolCallTimeline(
         }
     }
 
-    Column {
+    Column(modifier = Modifier.animateContentSize(CouiMotion.ContentSizeSpring)) {
         entries.forEach { entry ->
             when (entry) {
                 is ToolTimelineEntry.Single -> {
@@ -278,6 +279,12 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
     val displayName = remember(call.name) { toolDisplayName(call.name) }
     val compactDetail = remember(call.name, call.detail) { toolCompactDetail(call.name, call.detail) }
 
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = CouiMotion.IconRotateSpring,
+        label = "toolChevron",
+    )
+
     Row(
         Modifier
             .fillMaxWidth()
@@ -310,7 +317,7 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
             Modifier
                 .weight(1f)
                 .then(
-                    if (!call.running) Modifier.animateContentSize(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))
+                    if (!call.running) Modifier.animateContentSize(CouiMotion.ContentSizeSpring)
                     else Modifier,
                 )
                 .padding(bottom = 4.dp),
@@ -318,7 +325,13 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
             val (badgeLabel, badgeColor) = remember(call.name, cs.accent, cs.onSurfaceVariant) {
                 toolBadge(call.name, cs.accent, cs.onSurfaceVariant)
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = CouiMotion.IconRotateSpring,
+        label = "toolChevron",
+    )
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -346,9 +359,10 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = if (expanded) "⌄" else "›",
+                    text = "›",
                     kind = CouiTextKind.GroupFooter,
                     color = cs.onSurfaceVariant,
+                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
                 )
             }
             if (call.detail.isNotEmpty()) {
@@ -383,7 +397,13 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
             }
             if (expanded && (call.detail.isNotEmpty() || call.output.isNotBlank())) {
                 Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = CouiMotion.IconRotateSpring,
+        label = "toolChevron",
+    )
+
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (call.detail.isNotEmpty()) {
                         Text(
                             text = "复制命令",

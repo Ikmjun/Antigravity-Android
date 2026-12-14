@@ -64,4 +64,16 @@ internal object CouiMotion {
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = SHEET_STIFFNESS,
     )
+
+    /** 卡片/折叠区高度变化：丝滑无回弹 */
+    val ContentSizeSpring = spring<androidx.compose.ui.unit.IntSize>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 380f,
+    )
+
+    /** 图标/箭头旋转弹簧 */
+    val IconRotateSpring = spring<Float>(
+        dampingRatio = 0.85f,
+        stiffness = 460f,
+    )
 }

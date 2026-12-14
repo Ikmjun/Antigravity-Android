@@ -75,22 +75,22 @@ class MainActivity : ComponentActivity() {
                 AnimatedContent(
                     targetState = showSettings,
                     modifier = Modifier.fillMaxSize(),
-                    // 按 COUI 导航规范：前进 300ms FastOutSlowIn、返回 300ms easeOutCubic，整屏位移
+                    // COUI 视差导航转场：前景 100% 滑入，背景 25% 视差微退 + 轻微淡出
                     transitionSpec = {
                         if (targetState) {
                             val spec = tween<androidx.compose.ui.unit.IntOffset>(
                                 CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing,
                             )
                             val fade = tween<Float>(CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing)
-                            (slideInHorizontally(spec) { it } + fadeIn(fade)) togetherWith
-                                slideOutHorizontally(spec) { -it }
+                            (slideInHorizontally(spec) { it } + fadeIn(fade, initialAlpha = 0.92f)) togetherWith
+                                (slideOutHorizontally(spec) { -it / 4 } + fadeOut(fade, targetAlpha = 0.78f))
                         } else {
                             val spec = tween<androidx.compose.ui.unit.IntOffset>(
                                 CouiMotion.BACK_MS, easing = CouiMotion.BackEasing,
                             )
                             val fade = tween<Float>(CouiMotion.BACK_MS, easing = CouiMotion.BackEasing)
-                            slideInHorizontally(spec) { -it } togetherWith
-                                (slideOutHorizontally(spec) { it } + fadeOut(fade))
+                            (slideInHorizontally(spec) { -it / 4 } + fadeIn(fade, initialAlpha = 0.78f)) togetherWith
+                                (slideOutHorizontally(spec) { it } + fadeOut(fade, targetAlpha = 0.92f))
                         }
                     },
                     label = "mainSettingsNav",
