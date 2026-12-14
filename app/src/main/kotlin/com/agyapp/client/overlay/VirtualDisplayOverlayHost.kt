@@ -207,10 +207,26 @@ object VirtualDisplayOverlayHost {
                             finishedListener = {
                                 if (closingState && !expandedState) {
                                     finalizeClose(appCtx)
+                                } else if (!expandedState && !closingState) {
+                                    // 收起动画完成后一次性吸边（窗口中心 vs 屏幕中线只算这一次）
+                                    snapToNearestEdge(SIDE_PIP_WIDTH_DP)
                                 }
                             },
                             label = "vd_overlay_expand",
                         )
+
+                        // 位置只在 expandedState 真正变化时算一次，与尺寸完全解耦
+                        LaunchedEffect(expandedState) {
+                            if (!closingState) {
+                                VirtualDisplayController.setStageExpanded(expandedState)
+                                if (expandedState) {
+                                    cancelAutoSidePark()
+                                    restoreExpandedPosition()
+                                } else {
+                                    recordExpandedAnchor()
+                                }
+                            }
+                        }
 
                         var pressed by remember { mutableStateOf(false) }
                         val pressScale by animateFloatAsState(
@@ -222,11 +238,10 @@ object VirtualDisplayOverlayHost {
                             label = "vd_overlay_press",
                         )
 
-                        // A5: 由 expandFraction 驱动窗口尺寸，节流到变化 > 1px 才 updateViewLayout
-                        LaunchedEffect(expandFraction, snap.width, snap.height) {
+                        // A5: 仅负责尺寸（width/height），不改 lp.x/lp.y
+                        LaunchedEffect(expandedState, expandFraction) {
                             if (!closingState) {
-                                VirtualDisplayController.setStageExpanded(expandedState)
-                                syncWindowBoundsForFraction(expandFraction, snap.aspectRatio)
+                                syncWindowBoundsForFraction(expandedState)
                             }
                         }
 
@@ -397,8 +412,11 @@ object VirtualDisplayOverlayHost {
                                                             val defaultX = defaultSideParkX()
                                                             val defaultY = defaultSideParkY()
                                                             val lp = this@VirtualDisplayOverlayHost.layoutParams
-                                                            if (lp != null && (kotlin.math.abs(lp.x - defaultX) > 36 || kotlin.math.abs(lp.y - defaultY) > 60)) {
-                                                                userDockedManually = true
+                                                            if (lp != null) {
+                                                                val dist = hypot((lp.x - defaultX).toFloat(), (lp.y - defaultY).toFloat())
+                                                                if (dist > 24f * density) {
+                                                                    userDockedManually = true
+                                                                }
                                                             }
                                                             snapToNearestEdge(SIDE_PIP_WIDTH_DP)
                                                         }
@@ -584,30 +602,44 @@ object VirtualDisplayOverlayHost {
         }
     }
 
-    private fun syncWindowBoundsForFraction(fraction: Float, aspectRatio: Float = 9f / 19.5f) {
+    private fun recordExpandedAnchor() {
+        val lp = layoutParams ?: return
+        lastExpandedX = lp.x
+        lastExpandedY = lp.y
+    }
+
+    private fun restoreExpandedPosition() {
         val wm = windowManager ?: return
         val v = composeView ?: return
         val lp = layoutParams ?: return
-        val marginPx = (SIDE_MARGIN_DP * density).roundToInt()
-        val targetExpanded = fraction > 0.05f
-        val newW: Int
-        val newH: Int
-        if (targetExpanded) {
-            cancelAutoSidePark()
-            newW = (236f * density).roundToInt()
-            newH = WindowManager.LayoutParams.WRAP_CONTENT
-            lp.x = lastExpandedX.coerceIn(0, (screenW - newW).coerceAtLeast(0))
-            lp.y = lastExpandedY.coerceIn(0, (screenH - 200).coerceAtLeast(0))
-        } else {
-            newW = (SIDE_PIP_WIDTH_DP * density).roundToInt()
-            newH = (SIDE_PIP_HEIGHT_DP * density).roundToInt()
-            val center = lp.x + newW / 2
-            lp.x = if (center < screenW / 2) marginPx else (screenW - newW - marginPx).coerceAtLeast(0)
-            lp.y = lp.y.coerceIn(marginPx, (screenH - newH - marginPx).coerceAtLeast(marginPx))
+        val wPx = (236f * density).roundToInt()
+        val targetX = lastExpandedX.coerceIn(0, (screenW - wPx).coerceAtLeast(0))
+        val targetY = lastExpandedY.coerceIn(0, (screenH - 200).coerceAtLeast(0))
+        val startX = lp.x
+        val startY = lp.y
+        if (startX == targetX && startY == targetY) return
+        parkAnimator?.cancel()
+        parkAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 240L
+            interpolator = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                lp.x = (startX + (targetX - startX) * f).roundToInt()
+                lp.y = (startY + (targetY - startY) * f).roundToInt()
+                runCatching { wm.updateViewLayout(v, lp) }
+            }
+            start()
         }
-        val dw = kotlin.math.abs(newW - lastAppliedW)
-        val dh = if (newH < 0 || lastAppliedH < 0) (if (newH != lastAppliedH) 2 else 0) else kotlin.math.abs(newH - lastAppliedH)
-        if (dw <= 1 && dh <= 1) return
+    }
+
+    private fun syncWindowBoundsForFraction(expanded: Boolean) {
+        if (parkAnimator?.isRunning == true) return
+        val wm = windowManager ?: return
+        val v = composeView ?: return
+        val lp = layoutParams ?: return
+        val newW = if (expanded) (236f * density).roundToInt() else (SIDE_PIP_WIDTH_DP * density).roundToInt()
+        val newH = if (expanded) WindowManager.LayoutParams.WRAP_CONTENT else (SIDE_PIP_HEIGHT_DP * density).roundToInt()
+        if (newW == lastAppliedW && newH == lastAppliedH) return
         lp.width = newW
         lp.height = newH
         lastAppliedW = newW
