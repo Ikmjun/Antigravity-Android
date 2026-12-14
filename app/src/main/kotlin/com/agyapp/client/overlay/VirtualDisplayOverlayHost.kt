@@ -8,19 +8,30 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,10 +41,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -49,31 +64,47 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.agyapp.client.AgyAccessibilityService
 import com.agyapp.client.AgyApp
+import com.agyapp.client.ThemeTokens
 import com.agyapp.client.VirtualDisplayManager
 import com.agyapp.client.virtualdisplay.VirtualDisplayController
 import com.itos.coui.theme.CouiTheme
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * 精简虚拟屏实时预览悬浮窗宿主：
- * - 优先使用无障碍服务上下文挂载 TYPE_ACCESSIBILITY_OVERLAY（无需额外授权悬浮窗）；
- * - 退化时使用 TYPE_APPLICATION_OVERLAY（需 SYSTEM_ALERT_WINDOW）；
- * - 内部直接承载移植自 Eta 的 [VirtualDisplayStageSection]。
+ * 精简虚拟屏实时预览悬浮窗宿主（单窗口「展开 ↔ 贴边收起」双形态）：
+ * - 优先使用无障碍服务上下文挂载 TYPE_ACCESSIBILITY_OVERLAY；
+ * - 退化时使用 TYPE_APPLICATION_OVERLAY；
+ * - 展开态承载 [VirtualDisplayStageSection]，收起态为贴边竖窄条实时预览。
  */
 object VirtualDisplayOverlayHost {
 
     private const val TAG = "agy"
+    private val SmoothOutEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var windowManager: WindowManager? = null
     private var composeView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var owner: OverlayLifecycleOwner? = null
+    private var screenW: Int = 1080
+    private var screenH: Int = 2400
+    private var density: Float = 3f
+    private var lastExpandedX: Int = 64
+    private var lastExpandedY: Int = 320
+
+    private var expandedState by mutableStateOf(true)
+    private var closingState by mutableStateOf(false)
 
     fun show(context: Context) {
         val appCtx = context.applicationContext
         runOnMain {
-            if (composeView != null) return@runOnMain
+            if (composeView != null) {
+                expandedState = true
+                closingState = false
+                syncWindowBounds(expanded = true)
+                return@runOnMain
+            }
             val service = AgyAccessibilityService.current()
             val overlayContext = service ?: appCtx
             val overlayType = if (service != null) {
@@ -87,8 +118,17 @@ object VirtualDisplayOverlayHost {
             }
             val wm = overlayContext.getSystemService(WindowManager::class.java) ?: return@runOnMain
             val dm = overlayContext.resources.displayMetrics
+            screenW = dm.widthPixels.coerceAtLeast(720)
+            screenH = dm.heightPixels.coerceAtLeast(1280)
+            density = dm.density.coerceAtLeast(1f)
+            lastExpandedX = (screenW * 0.06f).roundToInt()
+            lastExpandedY = (screenH * 0.14f).roundToInt()
+            expandedState = true
+            closingState = false
+
+            val expandedW = (236f * density).roundToInt()
             val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
+                expandedW,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 overlayType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -96,8 +136,8 @@ object VirtualDisplayOverlayHost {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = (dm.widthPixels * 0.06f).roundToInt()
-                y = (dm.heightPixels * 0.14f).roundToInt()
+                x = lastExpandedX
+                y = lastExpandedY
             }
 
             val lifecycleOwner = OverlayLifecycleOwner()
@@ -115,85 +155,236 @@ object VirtualDisplayOverlayHost {
                         val cs = CouiTheme.colorScheme
                         val snap by VirtualDisplayController.snapshots.collectAsState()
                         var paused by remember { mutableStateOf(VirtualDisplayManager.paused) }
-                        val outerShape = RoundedCornerShape(24.dp)
+                        var entered by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) { entered = true }
 
-                        Column(
-                            modifier = Modifier
-                                .width(236.dp)
-                                .shadow(12.dp, outerShape)
-                                .clip(outerShape)
-                                .background(cs.background)
-                                .padding(bottom = 8.dp),
-                        ) {
-                            // 顶部拖动手柄 + 关闭按钮
-                            Row(
+                        val enterAlpha by animateFloatAsState(
+                            targetValue = if (entered) 1f else 0f,
+                            animationSpec = tween(durationMillis = 240, easing = SmoothOutEasing),
+                            label = "vd_overlay_enter",
+                        )
+                        val expandFraction by animateFloatAsState(
+                            targetValue = if (expandedState) 1f else 0f,
+                            animationSpec = spring(
+                                dampingRatio = 0.88f,
+                                stiffness = 420f,
+                                visibilityThreshold = 0.002f,
+                            ),
+                            finishedListener = {
+                                if (closingState && !expandedState) {
+                                    finalizeClose(appCtx)
+                                }
+                            },
+                            label = "vd_overlay_expand",
+                        )
+
+                        LaunchedEffect(expandedState, snap.width, snap.height) {
+                            if (!closingState) {
+                                VirtualDisplayController.setStageExpanded(expandedState)
+                                syncWindowBounds(expandedState, snap.aspectRatio)
+                            }
+                        }
+
+                        if (expandedState || expandFraction > 0.35f) {
+                            val outerShape = RoundedCornerShape(24.dp)
+                            Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .pointerInput(Unit) {
-                                        detectDragGestures { change, dragAmount ->
-                                            change.consume()
-                                            updatePosition(dragAmount.x.roundToInt(), dragAmount.y.roundToInt())
-                                        }
+                                    .width(236.dp)
+                                    .graphicsLayer {
+                                        alpha = enterAlpha * (0.25f + 0.75f * expandFraction)
+                                        val s = 0.92f + 0.08f * expandFraction
+                                        scaleX = s
+                                        scaleY = s
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                    .shadow(12.dp, outerShape)
+                                    .clip(outerShape)
+                                    .background(cs.background)
+                                    .padding(bottom = 8.dp),
                             ) {
-                                Text(
-                                    text = if (snap.active) "虚拟屏 #${snap.displayId}" else "虚拟屏",
-                                    color = cs.onSurface,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Box(
+                                // 顶部手柄：拖动移动窗口，轻点收起成贴边竖窄条
+                                Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(cs.surface)
-                                        .clickable {
-                                            VirtualDisplayManager.stop()
-                                            (appCtx as? AgyApp)?.session?.let { sess ->
-                                                if (sess.virtualDisplayMode) {
-                                                    sess.toggleVirtualDisplayMode()
+                                        .fillMaxWidth()
+                                        .pointerInput(Unit) {
+                                            val slop = viewConfiguration.touchSlop
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                var totalDist = 0f
+                                                var prevPos = down.position
+                                                while (true) {
+                                                    val ev = awaitPointerEvent()
+                                                    val ch = ev.changes.firstOrNull() ?: break
+                                                    if (!ch.pressed) {
+                                                        if (totalDist < slop) {
+                                                            expandedState = false
+                                                        }
+                                                        break
+                                                    }
+                                                    val dx = ch.position.x - prevPos.x
+                                                    val dy = ch.position.y - prevPos.y
+                                                    totalDist += hypot(dx, dy)
+                                                    if (totalDist >= slop) {
+                                                        ch.consume()
+                                                        updatePosition(dx.roundToInt(), dy.roundToInt())
+                                                    }
+                                                    prevPos = ch.position
                                                 }
                                             }
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Text(
-                                        text = "关闭",
-                                        color = cs.onSurfaceVariant,
-                                        fontSize = 11.sp,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(if (paused) ThemeTokens.warning(dark) else ThemeTokens.success(dark)),
+                                        )
+                                        Text(
+                                            text = if (paused) "已暂停 · #${snap.displayId}" else "运行中 · #${snap.displayId}",
+                                            color = cs.onSurface,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    // 红色关闭按钮 ×：先收起动画，finishedListener 里按 Eta 顺序收尾
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(ThemeTokens.danger(dark))
+                                            .clickable {
+                                                if (!closingState) {
+                                                    closingState = true
+                                                    expandedState = false
+                                                }
+                                            },
+                                    ) {
+                                        Text(
+                                            text = "×",
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+
+                                VirtualDisplayStageSection(
+                                    snapshot = snap,
+                                    accent = cs.accent,
+                                    isPaused = paused,
+                                    onTakeOver = {
+                                        paused = true
+                                        VirtualDisplayManager.setPaused(true)
+                                        VirtualDisplayController.setUserControlling(true)
+                                    },
+                                    onResumeAuto = {
+                                        paused = false
+                                        VirtualDisplayManager.setPaused(false)
+                                        VirtualDisplayController.setUserControlling(false)
+                                    },
+                                    onFullscreen = {
+                                        VirtualDisplayManager.moveToMainDisplay(appCtx)
+                                    },
+                                    onTapCanvas = { nx, ny, longPress ->
+                                        VirtualDisplayController.dispatchUserTapOnCanvas(nx, ny, longPress = longPress)
+                                    },
+                                    onSwipeCanvas = { sx, sy, ex, ey, dur ->
+                                        VirtualDisplayController.dispatchUserSwipeOnCanvas(sx, sy, ex, ey, durationMs = dur)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp),
+                                )
+                            }
+                        } else {
+                            // 收起态：贴边竖窄条（约屏宽 1/5，保持竖屏比例，最大不超过屏高 60%）
+                            val collapsedWidthDp = ((screenW / density) / 5f).coerceIn(88f, 112f)
+                            val maxHeightDp = (screenH / density) * 0.60f
+                            val collapsedHeightDp = (collapsedWidthDp / snap.aspectRatio.coerceIn(0.38f, 0.75f))
+                                .coerceIn(140f, maxHeightDp)
+                            val stripShape = RoundedCornerShape(16.dp)
+                            val labelText = snap.appName.takeIf { it.isNotBlank() }?.let { "虚拟屏 · $it" } ?: "虚拟屏"
+
+                            Box(
+                                modifier = Modifier
+                                    .width(collapsedWidthDp.dp)
+                                    .height(collapsedHeightDp.dp)
+                                    .graphicsLayer { alpha = enterAlpha }
+                                    .shadow(10.dp, stripShape)
+                                    .clip(stripShape)
+                                    .background(cs.surface)
+                                    .pointerInput(Unit) {
+                                        val slop = viewConfiguration.touchSlop
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            var totalDist = 0f
+                                            var prevPos = down.position
+                                            while (true) {
+                                                val ev = awaitPointerEvent()
+                                                val ch = ev.changes.firstOrNull() ?: break
+                                                if (!ch.pressed) {
+                                                    if (totalDist < slop) {
+                                                        expandedState = true
+                                                    } else {
+                                                        snapToNearestEdge(collapsedWidthDp)
+                                                    }
+                                                    break
+                                                }
+                                                val dx = ch.position.x - prevPos.x
+                                                val dy = ch.position.y - prevPos.y
+                                                totalDist += hypot(dx, dy)
+                                                if (totalDist >= slop) {
+                                                    ch.consume()
+                                                    updatePosition(dx.roundToInt(), dy.roundToInt())
+                                                }
+                                                prevPos = ch.position
+                                            }
+                                        }
+                                    },
+                            ) {
+                                val frame = snap.frame
+                                if (frame != null) {
+                                    Image(
+                                        bitmap = frame,
+                                        contentDescription = labelText,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
                                     )
                                 }
+                                // 顶部深色半透明圆角标签
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 6.dp, start = 4.dp, end = 4.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black.copy(alpha = 0.62f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = labelText,
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                // 底部状态点：运行中绿 / 暂停橙
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 6.dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (paused) ThemeTokens.warning(dark) else ThemeTokens.success(dark)),
+                                )
                             }
-
-                            VirtualDisplayStageSection(
-                                snapshot = snap,
-                                accent = cs.accent,
-                                isPaused = paused,
-                                onTakeOver = {
-                                    paused = true
-                                    VirtualDisplayManager.setPaused(true)
-                                    VirtualDisplayController.setUserControlling(true)
-                                },
-                                onResumeAuto = {
-                                    paused = false
-                                    VirtualDisplayManager.setPaused(false)
-                                    VirtualDisplayController.setUserControlling(false)
-                                },
-                                onFullscreen = {
-                                    VirtualDisplayManager.moveToMainDisplay(appCtx)
-                                },
-                                onTapCanvas = { nx, ny, longPress ->
-                                    VirtualDisplayController.dispatchUserTapOnCanvas(nx, ny, longPress = longPress)
-                                },
-                                onSwipeCanvas = { sx, sy, ex, ey, dur ->
-                                    VirtualDisplayController.dispatchUserSwipeOnCanvas(sx, sy, ex, ey, durationMs = dur)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp),
-                            )
                         }
                     }
                 }
@@ -211,6 +402,23 @@ object VirtualDisplayOverlayHost {
                 Log.w(TAG, "[vdisp-overlay] addView failed: ${e.message}", e)
                 lifecycleOwner.onDestroy()
             }
+        }
+    }
+
+    private fun finalizeClose(appCtx: Context) {
+        runOnMain {
+            VirtualDisplayController.setStageExpanded(false)
+            hide()
+            VirtualDisplayManager.stop()
+            (appCtx as? AgyApp)?.session?.let { sess ->
+                sess.virtualDisplayMode = false
+                sess.virtualDisplayId = -1
+                sess.virtualDisplayPaused = false
+                appCtx.getSharedPreferences("agy", 0).edit()
+                    .putBoolean("virtual_display_mode", false)
+                    .apply()
+            }
+            closingState = false
         }
     }
 
@@ -232,12 +440,56 @@ object VirtualDisplayOverlayHost {
 
     fun destroy() = hide()
 
+    private fun syncWindowBounds(expanded: Boolean, aspectRatio: Float = 9f / 19.5f) {
+        val wm = windowManager ?: return
+        val v = composeView ?: return
+        val lp = layoutParams ?: return
+        val marginPx = (6f * density).roundToInt()
+        if (expanded) {
+            val wPx = (236f * density).roundToInt()
+            lp.width = wPx
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+            lp.x = lastExpandedX.coerceIn(0, (screenW - wPx).coerceAtLeast(0))
+            lp.y = lastExpandedY.coerceIn(0, (screenH - 200).coerceAtLeast(0))
+        } else {
+            // 记录展开前位置，并吸附到最近屏幕边缘
+            lastExpandedX = lp.x
+            lastExpandedY = lp.y
+            val wDp = ((screenW / density) / 5f).coerceIn(88f, 112f)
+            val maxHDp = (screenH / density) * 0.60f
+            val hDp = (wDp / aspectRatio.coerceIn(0.38f, 0.75f)).coerceIn(140f, maxHDp)
+            val wPx = (wDp * density).roundToInt()
+            val hPx = (hDp * density).roundToInt()
+            lp.width = wPx
+            lp.height = hPx
+            val center = lp.x + wPx / 2
+            lp.x = if (center < screenW / 2) marginPx else (screenW - wPx - marginPx).coerceAtLeast(0)
+            lp.y = lp.y.coerceIn(marginPx, (screenH - hPx - marginPx).coerceAtLeast(marginPx))
+        }
+        runCatching { wm.updateViewLayout(v, lp) }
+    }
+
+    private fun snapToNearestEdge(collapsedWidthDp: Float) {
+        val wm = windowManager ?: return
+        val v = composeView ?: return
+        val lp = layoutParams ?: return
+        val marginPx = (6f * density).roundToInt()
+        val wPx = (collapsedWidthDp * density).roundToInt()
+        val center = lp.x + wPx / 2
+        lp.x = if (center < screenW / 2) marginPx else (screenW - wPx - marginPx).coerceAtLeast(0)
+        runCatching { wm.updateViewLayout(v, lp) }
+    }
+
     private fun updatePosition(dx: Int, dy: Int) {
         val wm = windowManager ?: return
         val v = composeView ?: return
         val lp = layoutParams ?: return
-        lp.x += dx
-        lp.y += dy
+        lp.x = (lp.x + dx).coerceIn(0, (screenW - 80).coerceAtLeast(0))
+        lp.y = (lp.y + dy).coerceIn(0, (screenH - 120).coerceAtLeast(0))
+        if (expandedState) {
+            lastExpandedX = lp.x
+            lastExpandedY = lp.y
+        }
         runCatching { wm.updateViewLayout(v, lp) }
     }
 
