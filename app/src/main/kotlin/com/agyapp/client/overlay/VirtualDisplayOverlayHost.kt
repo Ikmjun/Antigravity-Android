@@ -156,6 +156,27 @@ object VirtualDisplayOverlayHost {
                     CouiTheme(darkTheme = dark) {
                         val cs = CouiTheme.colorScheme
                         val snap by VirtualDisplayController.snapshots.collectAsState()
+                        var wasMaterializing by remember { mutableStateOf(false) }
+
+                        LaunchedEffect(snap.materializingToMain) {
+                            if (snap.materializingToMain) {
+                                wasMaterializing = true
+                                applyMaterializeWindowMode(true)
+                            } else if (wasMaterializing) {
+                                wasMaterializing = false
+                                hide()
+                                (appCtx as? AgyApp)?.session?.let { sess ->
+                                    sess.virtualDisplayId = -1
+                                    sess.virtualDisplayPaused = false
+                                }
+                            }
+                        }
+
+                        if (snap.materializingToMain) {
+                            val corners = remember { resolveScreenCornerRadii(overlayContext) }
+                            VirtualDisplayMaterializeOverlay(snap, corners)
+                            return@CouiTheme
+                        }
                         var paused by remember { mutableStateOf(VirtualDisplayManager.paused) }
                         var entered by remember { mutableStateOf(false) }
                         LaunchedEffect(Unit) { entered = true }
@@ -440,6 +461,41 @@ object VirtualDisplayOverlayHost {
                     .apply()
             }
             closingState = false
+        }
+    }
+
+    private fun resolveScreenCornerRadii(ctx: Context): ScreenCornerRadii {
+        val fallbackPx = 28f * density
+        val radiusPx = runCatching {
+            val disp = ctx.display ?: return@runCatching fallbackPx
+            val positions = intArrayOf(
+                android.view.RoundedCorner.POSITION_TOP_LEFT,
+                android.view.RoundedCorner.POSITION_TOP_RIGHT,
+                android.view.RoundedCorner.POSITION_BOTTOM_LEFT,
+                android.view.RoundedCorner.POSITION_BOTTOM_RIGHT,
+            )
+            positions.mapNotNull { pos -> disp.getRoundedCorner(pos)?.radius?.toFloat() }
+                .filter { it > 0f }
+                .maxOrNull() ?: fallbackPx
+        }.getOrDefault(fallbackPx)
+        return ScreenCornerRadii(radius = radiusPx)
+    }
+
+    private fun applyMaterializeWindowMode(materializing: Boolean) {
+        val wm = windowManager ?: return
+        val v = composeView ?: return
+        val lp = layoutParams ?: return
+        if (materializing) {
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT
+            lp.height = WindowManager.LayoutParams.MATCH_PARENT
+            lp.x = 0
+            lp.y = 0
+            lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            lastAppliedW = lp.width
+            lastAppliedH = lp.height
+            runCatching { wm.updateViewLayout(v, lp) }
         }
     }
 
