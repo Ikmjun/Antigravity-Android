@@ -3,31 +3,33 @@ package com.agyapp.client
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import com.itos.coui.slider.Slider
 import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
+import kotlin.math.roundToInt
 
 private val MEMORY_PRESET_TAGS = listOf("个人偏好", "设备环境", "项目规范", "常用路径", "其他")
 private val MEMORY_BUDGET_PRESETS = listOf(4_000 to "4K", 8_000 to "8K", 16_000 to "16K", 32_000 to "32K")
@@ -151,17 +153,17 @@ internal fun MemoryPanelContent(
             }
         }
 
-        // 1 & 2 & 3. 核心配置（原生 Switch + 快捷档位 + 二级页入口）
+        // 1 & 3. 注入设置（COUI 原生 Switch + COUI 原生 Slider）
         item {
             Group(
-                title = "长期记忆",
-                footer = "核心区每次对话都会注入；细节区留在文件里，助手需要时自己读。",
+                title = "注入设置",
+                footer = "核心区每次对话自动注入；细节区留在文件中，助手按需读取。",
             ) {
                 Item(
                     title = { Text(text = "启用记忆注入", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                     summary = {
                         Text(
-                            text = if (s.memoryEnabled) "每次新建会话时自动注入核心区记忆" else "已暂停注入，历史记忆文件仍会保留",
+                            text = if (s.memoryEnabled) "新会话自动注入核心区记忆" else "已暂停注入，记忆文件仍保留",
                             kind = CouiTextKind.ItemSummary,
                             color = cs.onSurfaceVariant,
                         )
@@ -175,45 +177,52 @@ internal fun MemoryPanelContent(
                     onClick = { s.applyMemoryEnabled(!s.memoryEnabled) },
                 )
                 Divider()
-                SettingItem(
-                    title = "注入字数上限",
-                    summary = "约 ${formatApproxTokens(s.memoryBudget)} tokens · 点击可自定义数值",
-                    value = "${s.memoryBudget} 字",
-                    valueColor = cs.onSurfaceVariant,
-                    onClick = { dlg.editMemoryBudget = true },
-                )
-                // 3. 快捷档位行
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
-                    MEMORY_BUDGET_PRESETS.forEach { (chars, label) ->
-                        val active = s.memoryBudget == chars
-                        Button(
-                            text = label,
-                            style = if (active) CouiButtonStyle.Primary else CouiButtonStyle.Secondary,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                s.applyMemoryBudget(chars)
-                                Toast.makeText(ctx, "已设为 $chars 字（约 ${formatApproxTokens(chars)} tokens）", Toast.LENGTH_SHORT).show()
-                            },
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(text = "注入字数上限", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                        Text(
+                            text = "${s.memoryBudget} 字 · ≈${formatApproxTokens(s.memoryBudget)} tokens",
+                            kind = CouiTextKind.ItemValue,
+                            color = cs.accent,
+                            modifier = Modifier.clickable { dlg.editMemoryBudget = true },
                         )
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Slider(
+                        value = s.memoryBudget.toFloat(),
+                        onValueChange = { raw ->
+                            val snapped = ((raw / 2000f).roundToInt() * 2000)
+                                .coerceIn(MemoryStore.MIN_BUDGET_CHARS, MemoryStore.MAX_BUDGET_CHARS)
+                            if (snapped != s.memoryBudget) s.applyMemoryBudget(snapped)
+                        },
+                        valueRange = MemoryStore.MIN_BUDGET_CHARS.toFloat()..MemoryStore.MAX_BUDGET_CHARS.toFloat(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-                Divider()
+            }
+        }
+
+        // 2. 记忆管理（独立纯白分组，避免混排导致底色异常）
+        item {
+            Group(title = "记忆管理") {
                 SettingItem(
-                    title = "记忆文件（MEMORY.md）",
-                    summary = "进入全屏编辑器查看或修改核心区与细节区原文",
+                    title = "记忆文件",
+                    summary = "全屏编辑 MEMORY.md 原文",
                     value = "${s.memoryTotalChars} 字",
                     valueColor = cs.onSurfaceVariant,
                     onClick = { onNavigate(SettingsPage.MemoryEditor) },
                 )
-                Divider()
                 SettingItem(
                     title = "快速追加一条",
-                    summary = "选择分类标签并写入核心区",
+                    summary = "按分类标签写入核心区",
                     value = "新增",
                     valueColor = cs.accent,
                     onClick = { onNavigate(SettingsPage.MemoryAdd) },
