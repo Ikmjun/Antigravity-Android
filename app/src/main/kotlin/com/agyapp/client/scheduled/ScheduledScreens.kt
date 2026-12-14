@@ -268,105 +268,166 @@ fun ScheduledTaskEditor(
                         value = prompt,
                         onValueChange = { prompt = it },
                         placeholder = "用一句话描述，越具体越好",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(12.dp))
-
-            FieldLabel("运行时间", cs)
-            SegmentedControl(
-                labels = listOf("每天", "工作日", "每周", "间隔", "一次性", "Cron"),
-                selectedIndex = kind.ordinal.coerceIn(0, 5),
-                onSelected = { idx ->
-                    kind = ScheduledTaskTriggerKind.entries.getOrNull(idx) ?: ScheduledTaskTriggerKind.DAILY
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-
-            when (kind) {
-                ScheduledTaskTriggerKind.DAILY,
-                ScheduledTaskTriggerKind.WEEKDAYS,
-                ScheduledTaskTriggerKind.WEEKLY -> {
-                    Text(
-                        text = "触发时间：${"%02d".format(hour)}:${"%02d".format(minute)}",
-                        kind = CouiTextKind.ItemSummary,
-                        color = cs.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(text = "−1 小时", onClick = {
-                            val total = (hour * 60 + minute - 60 + 1440) % 1440
-                            hour = total / 60
-                            minute = total % 60
-                        })
-                        Button(text = "+1 小时", onClick = {
-                            val total = (hour * 60 + minute + 60) % 1440
-                            hour = total / 60
-                            minute = total % 60
-                        })
-                        Button(text = "+15 分钟", onClick = {
-                            val total = (hour * 60 + minute + 15) % 1440
-                            hour = total / 60
-                            minute = total % 60
-                        })
-                    }
-                }
-                ScheduledTaskTriggerKind.INTERVAL -> {
-                    Text(
-                        text = "每隔 ${ScheduledTaskScheduleCalculator.formatInterval(intervalMinutes)}",
-                        kind = CouiTextKind.ItemSummary,
-                        color = cs.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(30, 60, 180).forEach { m ->
-                            Button(text = "${m}分", onClick = { intervalMinutes = m })
-                        }
-                    }
-                }
-                ScheduledTaskTriggerKind.CRON -> {
-                    com.itos.coui.textfield.TextField(
-                        value = cron,
-                        onValueChange = { cron = it },
-                        placeholder = "0 9 * * 1-5",
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                ScheduledTaskTriggerKind.ONCE -> {
-                    Text(
-                        text = "一次性任务：保存后按「一次性」规则在下一次整点触发",
-                        kind = CouiTextKind.ItemSummary,
-                        color = cs.onSurfaceVariant,
+            }
+        }
+
+        item {
+            val scheduleFooter = when {
+                validationError != null -> validationError
+                nextRun != null -> {
+                    val label = runCatching {
+                        ScheduledTaskScheduleCalculator.formatNextRunLabel(nextRun, System.currentTimeMillis())
+                    }.getOrNull().orEmpty()
+                    if (label.isNotEmpty()) "下次运行：$label" else null
+                }
+                else -> null
+            }
+            Group(title = "运行时间", footer = scheduleFooter) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val row1Kinds = listOf(
+                        ScheduledTaskTriggerKind.DAILY,
+                        ScheduledTaskTriggerKind.WEEKDAYS,
+                        ScheduledTaskTriggerKind.WEEKLY,
+                    )
+                    val row2Kinds = listOf(
+                        ScheduledTaskTriggerKind.INTERVAL,
+                        ScheduledTaskTriggerKind.ONCE,
+                        ScheduledTaskTriggerKind.CRON,
+                    )
+                    SegmentedControl(
+                        labels = listOf("每天", "工作日", "每周"),
+                        selectedIndex = row1Kinds.indexOf(kind),
+                        onSelected = { idx -> row1Kinds.getOrNull(idx)?.let { kind = it } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    SegmentedControl(
+                        labels = listOf("间隔", "一次性", "Cron"),
+                        selectedIndex = row2Kinds.indexOf(kind),
+                        onSelected = { idx -> row2Kinds.getOrNull(idx)?.let { kind = it } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    when (kind) {
+                        ScheduledTaskTriggerKind.DAILY,
+                        ScheduledTaskTriggerKind.WEEKDAYS,
+                        ScheduledTaskTriggerKind.WEEKLY -> {
+                            Text(
+                                text = "触发时间：${"%02d".format(hour)}:${"%02d".format(minute)}",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    text = "−1 小时",
+                                    onClick = {
+                                        val total = (hour * 60 + minute - 60 + 1440) % 1440
+                                        hour = total / 60
+                                        minute = total % 60
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    text = "+1 小时",
+                                    onClick = {
+                                        val total = (hour * 60 + minute + 60) % 1440
+                                        hour = total / 60
+                                        minute = total % 60
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    text = "+15 分钟",
+                                    onClick = {
+                                        val total = (hour * 60 + minute + 15) % 1440
+                                        hour = total / 60
+                                        minute = total % 60
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        ScheduledTaskTriggerKind.INTERVAL -> {
+                            Text(
+                                text = "每隔 ${ScheduledTaskScheduleCalculator.formatInterval(intervalMinutes)}",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(30, 60, 180).forEach { m ->
+                                    Button(
+                                        text = "${m}分",
+                                        onClick = { intervalMinutes = m },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                        ScheduledTaskTriggerKind.CRON -> {
+                            com.itos.coui.textfield.TextField(
+                                value = cron,
+                                onValueChange = { cron = it },
+                                placeholder = "0 9 * * 1-5",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        ScheduledTaskTriggerKind.ONCE -> {
+                            Text(
+                                text = "一次性任务：保存后按「一次性」规则在下一次整点触发",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Group(title = "通知方式") {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    SegmentedControl(
+                        labels = listOf("每次都通知", "有变化才通知", "静默"),
+                        selectedIndex = delivery.ordinal.coerceIn(0, 2),
+                        onSelected = { idx ->
+                            delivery = ScheduledTaskDeliveryMode.entries.getOrNull(idx) ?: ScheduledTaskDeliveryMode.ALWAYS
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
+        }
 
-            if (validationError != null) {
-                Spacer(Modifier.height(8.dp))
-                Text(text = validationError, kind = CouiTextKind.ItemSummary, color = cs.accent)
-            } else if (nextRun != null) {
-                Spacer(Modifier.height(8.dp))
-                val label = runCatching {
-                    ScheduledTaskScheduleCalculator.formatNextRunLabel(nextRun, System.currentTimeMillis())
-                }.getOrNull().orEmpty()
-                Text(text = "下次运行：$label", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-            }
-
-            Spacer(Modifier.height(12.dp))
-            FieldLabel("通知方式", cs)
-            SegmentedControl(
-                labels = listOf("每次都通知", "有变化才通知", "静默"),
-                selectedIndex = delivery.ordinal.coerceIn(0, 2),
-                onSelected = { idx ->
-                    delivery = ScheduledTaskDeliveryMode.entries.getOrNull(idx) ?: ScheduledTaskDeliveryMode.ALWAYS
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(12.dp))
-            FieldLabel("能力边界", cs)
-            SwitchRow("网页搜索", browser) { browser = it }
-            SwitchRow("读取设备信息", deviceRead) { deviceRead = it }
-            SwitchRow("终端与文件", terminal) { terminal = it }
-                }
+        item {
+            Group(title = "能力边界") {
+                com.itos.coui.layout.Item(
+                    title = { Text(text = "网页搜索", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    trailing = { Switch(checked = browser, onCheckedChange = { browser = it }) },
+                    onClick = { browser = !browser },
+                )
+                com.itos.coui.layout.Divider()
+                com.itos.coui.layout.Item(
+                    title = { Text(text = "读取设备信息", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    trailing = { Switch(checked = deviceRead, onCheckedChange = { deviceRead = it }) },
+                    onClick = { deviceRead = !deviceRead },
+                )
+                com.itos.coui.layout.Divider()
+                com.itos.coui.layout.Item(
+                    title = { Text(text = "终端与文件", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    trailing = { Switch(checked = terminal, onCheckedChange = { terminal = it }) },
+                    onClick = { terminal = !terminal },
+                )
             }
         }
         item {
