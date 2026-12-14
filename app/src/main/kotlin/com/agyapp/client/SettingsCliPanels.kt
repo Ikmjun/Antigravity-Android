@@ -331,16 +331,34 @@ fun AgentsListPanel(s: AgySession) {
     val clipboard = LocalClipboardManager.current
     var agents by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var refreshNonce by remember { mutableStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(refreshNonce) {
+        loading = true
         agents = withContext(Dispatchers.IO) { s.agentsList() }
         loading = false
     }
 
     Group(title = "当前子代理") {
         Item(
-            title = { Text(text = s.selectedAgent.ifBlank { "默认" }, kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-            summary = { Text(text = "点击下方列表可切换子代理（新会话生效）", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            title = {
+                Text(
+                    text = s.selectedAgent.ifBlank { "默认主代理" },
+                    kind = CouiTextKind.ItemTitle,
+                    color = cs.onSurface,
+                )
+            },
+            summary = {
+                Text(
+                    text = if (s.selectedAgent.isBlank()) {
+                        "未指定子代理，新会话将使用内置主代理"
+                    } else {
+                        "已指定子代理，切换后将在新会话中生效"
+                    },
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurfaceVariant,
+                )
+            },
             trailing = {
                 if (s.selectedAgent.isNotBlank()) {
                     Button(
@@ -348,8 +366,15 @@ fun AgentsListPanel(s: AgySession) {
                         style = CouiButtonStyle.Secondary,
                         onClick = {
                             s.updateCliSettings(selectedAgent = "")
-                            Toast.makeText(ctx, "已恢复默认子代理，新会话生效", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, "已恢复默认主代理，新会话生效", Toast.LENGTH_SHORT).show()
                         },
+                    )
+                } else {
+                    Button(
+                        text = if (loading) "读取中…" else "刷新",
+                        style = CouiButtonStyle.Secondary,
+                        enabled = !loading,
+                        onClick = { refreshNonce++ },
                     )
                 }
             },
@@ -360,13 +385,30 @@ fun AgentsListPanel(s: AgySession) {
 
     Group(title = "可用子代理（${agents.size}）") {
         when {
-            loading -> Item(title = { Text(text = "正在读取子代理列表…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) })
-            agents.isEmpty() -> Item(title = { Text(text = "当前 CLI 未返回可用子代理", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) })
+            loading -> Item(
+                title = { Text(text = "正在读取子代理列表…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            )
+            agents.isEmpty() -> Item(
+                title = { Text(text = "暂无自定义子代理", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                summary = {
+                    Text(
+                        text = "当前 CLI 未检测到自定义子代理，对话将默认使用内置主代理。配置自定义子代理后可点击上方「刷新」重新读取。",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                    )
+                },
+            )
             else -> agents.forEachIndexed { idx, (name, desc) ->
                 if (idx > 0) Divider()
                 val active = s.selectedAgent == name
                 Item(
-                    title = { Text(text = name, kind = CouiTextKind.ItemTitle, color = if (active) cs.accent else cs.onSurface) },
+                    title = {
+                        Text(
+                            text = if (active) "$name（当前）" else name,
+                            kind = CouiTextKind.ItemTitle,
+                            color = if (active) cs.accent else cs.onSurface,
+                        )
+                    },
                     summary = if (desc.isNotBlank()) {
                         { Text(text = desc, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) }
                     } else null,
