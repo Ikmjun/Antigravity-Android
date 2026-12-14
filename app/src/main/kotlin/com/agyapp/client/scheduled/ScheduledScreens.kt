@@ -291,27 +291,41 @@ fun ScheduledTaskEditor(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val row1Kinds = listOf(
-                        ScheduledTaskTriggerKind.DAILY,
-                        ScheduledTaskTriggerKind.WEEKDAYS,
-                        ScheduledTaskTriggerKind.WEEKLY,
+                        ScheduledTaskTriggerKind.DAILY to "每天",
+                        ScheduledTaskTriggerKind.WEEKDAYS to "工作日",
+                        ScheduledTaskTriggerKind.WEEKLY to "每周",
                     )
                     val row2Kinds = listOf(
-                        ScheduledTaskTriggerKind.INTERVAL,
-                        ScheduledTaskTriggerKind.ONCE,
-                        ScheduledTaskTriggerKind.CRON,
+                        ScheduledTaskTriggerKind.INTERVAL to "间隔",
+                        ScheduledTaskTriggerKind.ONCE to "一次性",
+                        ScheduledTaskTriggerKind.CRON to "Cron",
                     )
-                    SegmentedControl(
-                        labels = listOf("每天", "工作日", "每周"),
-                        selectedIndex = row1Kinds.indexOf(kind),
-                        onSelected = { idx -> row1Kinds.getOrNull(idx)?.let { kind = it } },
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                    SegmentedControl(
-                        labels = listOf("间隔", "一次性", "Cron"),
-                        selectedIndex = row2Kinds.indexOf(kind),
-                        onSelected = { idx -> row2Kinds.getOrNull(idx)?.let { kind = it } },
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        row1Kinds.forEach { (k, label) ->
+                            Button(
+                                text = label,
+                                style = if (kind == k) com.itos.coui.button.CouiButtonStyle.Primary else com.itos.coui.button.CouiButtonStyle.Secondary,
+                                onClick = { kind = k },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        row2Kinds.forEach { (k, label) ->
+                            Button(
+                                text = label,
+                                style = if (kind == k) com.itos.coui.button.CouiButtonStyle.Primary else com.itos.coui.button.CouiButtonStyle.Secondary,
+                                onClick = { kind = k },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
 
                     when (kind) {
                         ScheduledTaskTriggerKind.DAILY,
