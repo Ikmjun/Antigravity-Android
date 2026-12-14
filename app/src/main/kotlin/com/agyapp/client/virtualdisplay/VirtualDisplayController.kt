@@ -87,6 +87,7 @@ internal object VirtualDisplayController {
         val manager = appContext.getSystemService(DisplayManager::class.java) ?: return null
         // 创建可包含 Binder 与 Root 等待；发布状态和释放不等待这把创建锁。
         synchronized(creationLock) {
+            runCatching { lastCleanupThread?.join(3_000L) }
             val existing = synchronized(lock) { sessionState.active }
             if (existing != null) {
                 val bridge = synchronized(lock) { displayResources?.bridge }
@@ -558,9 +559,12 @@ internal object VirtualDisplayController {
             detached
         }
         if (resources != null) {
-            thread(name = "eta-vd-cleanup", isDaemon = true) { resources.close() }
+            lastCleanupThread = thread(name = "eta-vd-cleanup", isDaemon = true) { resources.close() }
         }
     }
+
+    @Volatile
+    private var lastCleanupThread: Thread? = null
 
     private fun onFrameAvailable(reader: ImageReader) {
         val image = try {

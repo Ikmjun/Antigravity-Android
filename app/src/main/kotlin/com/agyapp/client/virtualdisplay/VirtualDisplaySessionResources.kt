@@ -32,12 +32,25 @@ internal class VirtualDisplaySessionResources(
                 }
             }
         }
+        val oldDisplayId = bridge?.displayId ?: virtualDisplay?.display?.displayId ?: -1
         closePart { listener?.let { manager?.unregisterDisplayListener(it) } }
         closePart { reader?.setOnImageAvailableListener(null, null) }
         closePart { reader?.close() }
         closePart { frameWorker?.quitSafely() }
         closePart { virtualDisplay?.release() }
         closePart { bridge?.close() }
+        if (oldDisplayId > 0 && manager != null) {
+            closePart {
+                val deadline = System.currentTimeMillis() + 2_000L
+                while (System.currentTimeMillis() < deadline) {
+                    if (manager.getDisplay(oldDisplayId) == null) return@closePart
+                    Thread.sleep(100L)
+                }
+                if (manager.getDisplay(oldDisplayId) != null) {
+                    AndroidAgentLogger.warn("display leak id=$oldDisplayId")
+                }
+            }
+        }
     }
 }
 
@@ -58,6 +71,8 @@ internal class RootVirtualDisplayBridge private constructor(
         } catch (_: Exception) {
             // 断开的管道交给下面的进程树回收处理。
         }
+        // 先等待子进程自行调用 releaseVirtualDisplay 并正常退出，超时后再强杀
+        runCatching { process.waitFor(1_500L, TimeUnit.MILLISECONDS) }
         supervisor.beginClosing()
         try {
             if (process.isAlive) supervisor.terminateAndReap(process) else supervisor.reapProcess(process)
