@@ -145,7 +145,7 @@ internal fun ToolsPanel(
                                         if (stat.running > 0) append(" · 进行中 ${stat.running}")
                                     },
                                     kind = CouiTextKind.ItemSummary,
-                                    color = if (stat.failed > 0) CouiDestructive else cs.onSurfaceVariant,
+                                    color = cs.onSurfaceVariant,
                                 )
                             }
                             Spacer(Modifier.width(8.dp))

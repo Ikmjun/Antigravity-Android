@@ -1,5 +1,6 @@
 package com.agyapp.client
 
+import com.itos.coui.shape.CouiShape
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -561,7 +562,7 @@ internal fun PluginAuthSheet(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CouiShape(12.dp, 3f))
                         .background(cs.onSurface.copy(alpha = 0.05f))
                         .padding(10.dp),
                 ) {
@@ -659,7 +660,7 @@ private fun InputField(
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(CouiShape(12.dp, 3f))
             .background(CouiTheme.colorScheme.onSurface.copy(alpha = 0.05f))
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {

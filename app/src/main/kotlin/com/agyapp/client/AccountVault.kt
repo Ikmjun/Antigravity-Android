@@ -115,9 +115,11 @@ object AccountVault {
     }
 
     private fun extractAccessToken(obj: JSONObject): String {
-        return obj.optString("access_token")
-            .ifBlank { obj.optString("token") }
-            .ifBlank { obj.optString("refresh_token") }
+        // 新版 CLI（consumer 登录）把凭据包在 {"token":{...}} 里，旧版是扁平结构，两种都要认
+        val src = obj.optJSONObject("token") ?: obj
+        return src.optString("access_token")
+            .ifBlank { src.optString("token") }
+            .ifBlank { src.optString("refresh_token") }
     }
 
     private fun extractEmail(obj: JSONObject): String {
@@ -458,16 +460,52 @@ object AccountVault {
         val obj = readActiveToken() ?: return "未登录"
         val access = extractAccessToken(obj)
         if (access.isBlank()) return "Token 损坏"
-        val expiryMs = obj.optLong("expiry_date", 0L)
-            .takeIf { it > 0L }
-            ?: (obj.optLong("expires_at", 0L) * 1000L).takeIf { it > 0L }
-            ?: 0L
+        val expiryMs = readExpiryMs(obj)
         return if (expiryMs > 0L) {
             val leftMin = (expiryMs - System.currentTimeMillis()) / 60_000L
             if (leftMin > 0) "已登录 · 约 ${leftMin} 分钟后自动刷新" else "已登录 · 待刷新"
         } else {
             "已登录 · 凭证有效"
         }
+    }
+
+    /**
+     * 读取凭据过期时间（毫秒）。兼容三种写法：
+     * 旧的 `expiry_date`、`expires_at`（可能是秒），以及新版 CLI 的 ISO 字符串 `expiry`。
+     */
+    private fun readExpiryMs(obj: JSONObject): Long {
+        val src = obj.optJSONObject("token") ?: obj
+        src.optLong("expiry_date", 0L).takeIf { it > 0L }?.let { return it }
+        src.optLong("expires_at", 0L)
+            .takeIf { it > 0L }
+            ?.let { return if (it < 100_000_000_000L) it * 1000L else it }
+        val iso = src.optString("expiry")
+        if (iso.isNotBlank()) {
+            runCatching { return java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli() }
+            runCatching { return java.time.Instant.parse(iso).toEpochMilli() }
+        }
+        return 0L
+    }
+
+    /**
+     * 当前激活凭据文件缺失时，从 vault 里最近的一份复制回来。
+     *
+     * 背景：CLI 在 access_token 过期后可能直接把凭据文件删掉（实测 2026-12-14），
+     * 于是 App 读到 null 就显示「未登录」，而 vault 里其实还留着带 refresh_token 的副本。
+     * 复制回去之后 CLI 下次启动会自行用 refresh_token 续期。
+     */
+    fun restoreActiveTokenFromVault(): Boolean {
+        if (java.io.File(ACTIVE_TOKEN).isFile) return false
+        val vaultDir = java.io.File(VAULT_DIR)
+        val latest = vaultDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".token") }
+            ?.maxByOrNull { it.lastModified() }
+            ?: return false
+        val dir = ACTIVE_TOKEN.substringBeforeLast('/')
+        val (code, _) = execSu(
+            "mkdir -p ${shq(dir)} && cp -f ${shq(latest.absolutePath)} ${shq(ACTIVE_TOKEN)} && chmod 600 ${shq(ACTIVE_TOKEN)}",
+        )
+        return code == 0
     }
 
     /** 一键检测 OAuth / Google API 连通性。 */

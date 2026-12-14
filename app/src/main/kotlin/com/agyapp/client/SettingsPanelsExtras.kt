@@ -118,7 +118,7 @@ internal fun ExtensionsPanel(
                         item {
                             Group(title = "插件市场") {
                                 Item(
-                                    title = { Text(text = "浏览插件市场", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+                                    title = { Text(text = "浏览插件市场", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                                     summary = {
                                         Text(
                                             text = "119 个可安装插件，点一下即装；装完点卡片可授权",
@@ -245,8 +245,10 @@ internal fun McpPanel(
                                 )
                                 s.mcpServers.forEach { mcp ->
                                     Divider()
+                                    val mcpParts = mcp.split(Regex("\\s{2,}")).filter { it.isNotBlank() }
                                     SettingItem(
-                                        title = "MCP · $mcp",
+                                        title = mcpParts.firstOrNull().orEmpty(),
+                                        summary = mcpParts.drop(1).joinToString(" · ").ifBlank { null },
                                         value = "移除",
                                         valueColor = CouiDestructive,
                                         onClick = { dlg.pendingDeleteMcp = mcp },
@@ -297,42 +299,14 @@ internal fun CronPanel(
     onImportSessions: () -> Unit,
     onNavigate: (SettingsPage) -> Unit,
 ) {
-    val cs = CouiTheme.colorScheme
-    SettingsLazyList(pad) {
-                        item {
-                            val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
-                            Group(title = "定时任务（${s.cronTasks.size}）") {
-                                SettingItem(
-                                    title = "添加定时任务",
-                                    value = "新增",
-                                    valueColor = cs.accent,
-                                    onClick = { dlg.newCron = true },
-                                )
-                                s.cronTasks.forEach { task ->
-                                    val nextMs = CronScheduler.nextTrigger(task.schedule)
-                                    val nextText = if (nextMs != null) {
-                                        "下次：${fmt.format(Date(nextMs))}"
-                                    } else {
-                                        "下次：--"
-                                    }
-                                    Divider()
-                                    SettingItem(
-                                        title = task.prompt,
-                                        summary = "${task.schedule} · $nextText",
-                                        value = "删除",
-                                        valueColor = CouiDestructive,
-                                        onClick = { s.removeCronTask(task.id) },
-                                    )
-                                }
-                            }
-                        }
-                        item {
-                            CronHistoryCard()
-                        }
-                    }
+    // 定时任务页已换成移植自 Eta 的实现（scheduler 包 + scheduled 包），
+    // 旧的 CronScheduler 界面由它取代；参数保留是为了不改调用方。
+    @Suppress("UNUSED_EXPRESSION")
+    s.hashCode()
+    com.agyapp.client.scheduled.ScheduledTasksScreen(pad)
 }
 
-/** 设置页「Memory」面板 */
+
 @Composable
 internal fun MemoryPanel(
     s: AgySession,

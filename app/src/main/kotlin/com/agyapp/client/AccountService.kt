@@ -445,6 +445,8 @@ fun AgySession.startOAuthLogin() {
 
 fun AgySession.refreshAccounts() {
         Thread {
+            // 激活凭据被 CLI 删掉时先从 vault 恢复，否则列表加载出来就是「未登录」
+            runCatching { AccountVault.restoreActiveTokenFromVault() }
             val list = AccountVault.load(context)
             val activeId = AccountVault.activeAccountId()
             main.post {

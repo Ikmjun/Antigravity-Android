@@ -283,15 +283,6 @@ internal fun HomePanel(
                                 footer = "角色与长期记忆仅在新会话首轮生效",
                             ) {
                                 SettingItem(
-                                    title = "当前模型",
-                                    value = s.model.removePrefix("gemini-4-").removePrefix("gemini-"),
-                                    valueColor = cs.accent,
-                                    icon = CouiIcons.Outlined.WandSpark,
-                                    showArrow = true,
-                                    onClick = { dlg.pickModelDialog = true },
-                                )
-                                Divider()
-                                SettingItem(
                                     title = "角色预设",
                                     value = s.currentPersona().name,
                                     valueColor = cs.onSurfaceVariant,
@@ -375,8 +366,8 @@ internal fun HomePanel(
                                     title = "定时任务",
                                     value = if (s.cronTasks.isEmpty()) "未配置" else "${s.cronTasks.size} 项",
                                     valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.Info,
-                                    showArrow = s.cronTasks.isNotEmpty(),
+                                    icon = CouiIcons.Filled.Bell,
+                                    showArrow = true,
                                     onClick = {
                                         if (s.cronTasks.isEmpty()) {
                                             dlg.newCron = true
@@ -391,7 +382,7 @@ internal fun HomePanel(
                                     title = "子代理",
                                     value = s.selectedAgent.ifBlank { "默认" },
                                     valueColor = if (s.selectedAgent.isNotBlank()) cs.accent else cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.WandSpark,
+                                    icon = CouiIcons.Filled.Users,
                                     showArrow = true,
                                     onClick = { onNavigate(SettingsPage.Agents) },
                                 )
@@ -521,16 +512,10 @@ internal fun HomePanel(
 
                         item {
                             Group(title = "运行环境与关于") {
-                                val envSummary = buildString {
-                                    append(cleanVer)
-                                    if (s.quota.isNotEmpty()) {
-                                        append(" · ")
-                                        append(s.quota)
-                                    }
-                                }
                                 SettingItem(
                                     title = "运行环境与备份更新",
-                                    value = envSummary,
+                                    value = cleanVer,
+                                    summary = s.quota.ifBlank { null },
                                     valueColor = cs.onSurfaceVariant,
                                     icon = CouiIcons.Outlined.Setting,
                                     showArrow = true,
@@ -667,7 +652,7 @@ internal fun AppearancePanel(
                                 ) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            text = "正文字号",
+                                            text = "界面缩放",
                                             kind = CouiTextKind.ItemTitle,
                                             color = cs.onSurface,
                                             modifier = Modifier.weight(1f),

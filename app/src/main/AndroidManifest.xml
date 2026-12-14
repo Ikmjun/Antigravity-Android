@@ -95,6 +95,14 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".scheduled.ScheduledTaskReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.agyapp.client.SCHEDULED_TASK_FIRE" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".AgyAccessibilityService"
             android:exported="true"

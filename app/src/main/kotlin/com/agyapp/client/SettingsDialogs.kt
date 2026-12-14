@@ -290,6 +290,7 @@ internal fun SettingsDialogHost(
                     // 只能看不能带走，加一颗复制全部（贴给别人排查时用得上）
                     neutralAction = CouiDialogAction(
                         text = "复制全部",
+                        style = CouiButtonStyle.Secondary,
                         onClick = {
                             clipLogs.setText(androidx.compose.ui.text.AnnotatedString(text))
                             android.widget.Toast.makeText(ctx, "日志已复制", android.widget.Toast.LENGTH_SHORT).show()
@@ -660,7 +661,7 @@ private fun MemoryEditorDialog(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .background(cs.onSurface.copy(alpha = 0.04f), RoundedCornerShape(10.dp))
+                            .background(cs.onSurface.copy(alpha = 0.04f), CouiShape(10.dp, 3f))
                             .padding(8.dp),
                     ) { inner() }
                 },

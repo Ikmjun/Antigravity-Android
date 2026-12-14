@@ -97,7 +97,7 @@ import kotlin.math.roundToInt
 internal enum class SettingsPage(val title: String) {
     Home("设置"),
     Appearance("外观与主题"),
-    Workspace("工作区与账号"),
+    Workspace("工作区"),
     Extensions("扩展"),
     Tools("工具与开关"),
     PluginMarket("插件市场"),

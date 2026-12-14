@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.PowerManager
 import android.util.Log
+import com.agyapp.client.scheduler.ScheduledTaskAlarmScheduler
 
 /**
  * 进程级单例托管会话与控机 Bridge：
@@ -45,6 +46,9 @@ class AgyApp : Application() {
         Thread({ runCatching { PluginNet.pruneNestedBackups() } }, "agy-plugin-prune").apply { isDaemon = true }.start()
         // 失效 PTY 孤儿清理：后台一次性执行，不拖慢冷启动
         Thread({ runCatching { PtyJanitor.runOnStartup(this) } }, "agy-pty-janitor").apply { isDaemon = true }.start()
+        // 定时任务：进程起来时把闹钟补回日程表。升级安装、强制停止、改系统时间之后
+        // 系统会把 AlarmManager 里的待触发项清掉，不补一次用户会以为任务「不灵了」。
+        Thread({ runCatching { ScheduledTaskAlarmScheduler.rescheduleAll(this) } }, "agy-scheduled-resync").apply { isDaemon = true }.start()
     }
 
     /** 上次运行留下的崩溃记录：只打日志，不弹窗，避免干扰启动流程。 */

@@ -1,5 +1,6 @@
 package com.agyapp.client
 
+import com.itos.coui.shape.CouiShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -550,13 +551,13 @@ private fun FeaturedCard(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(CouiShape(20.dp, 3f))
             .background(
                 Brush.linearGradient(
                     listOf(
-                        Color(0xFF1B2A4A),
-                        Color(0xFF243B63),
-                        Color(0xFF1A2340),
+                        CouiTheme.colorScheme.accent.copy(alpha = 0.18f),
+                        CouiTheme.colorScheme.accent.copy(alpha = 0.14f),
+                        CouiTheme.colorScheme.surface,
                     ),
                 ),
             ),
@@ -575,7 +576,7 @@ private fun FeaturedCard(
                             .align(Alignment.TopStart)
                             .padding(start = (96 * fx).dp, top = (96 * fy).dp)
                             .size(size)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(CouiShape(8.dp, 3f))
                             .background(Color.White.copy(alpha = 0.10f)),
                     )
                 }
@@ -583,9 +584,9 @@ private fun FeaturedCard(
                     Modifier
                         .size(46.dp)
                         .align(Alignment.Center)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CouiShape(12.dp, 3f))
                         .background(Color.White.copy(alpha = 0.14f))
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), CouiShape(12.dp, 3f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     PluginLogo(plugin.logo, 26.dp, imageLoader)
@@ -615,7 +616,7 @@ private fun FeaturedCard(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(if (isInstalled) Color.White.copy(alpha = 0.12f) else Color(0xFF4C8DFF))
+                            .background(if (isInstalled) CouiTheme.colorScheme.onSurface.copy(alpha = 0.12f) else CouiTheme.colorScheme.accent)
                             .clickable(enabled = !isInstalling) { onAdd() }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                     ) {
@@ -662,7 +663,7 @@ private fun PluginCell(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(CouiShape(14.dp, 3f))
             .clickable(enabled = !isInstalling) { onAdd() }
             .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -670,7 +671,7 @@ private fun PluginCell(
         Box(
             Modifier
                 .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(CouiShape(10.dp, 3f))
                 .background(cs.onSurface.copy(alpha = 0.05f)),
             contentAlignment = Alignment.Center,
         ) {
@@ -738,8 +739,8 @@ private fun InstalledRow(
 ) {
     val cs = CouiTheme.colorScheme
     val statusColor = when (health) {
-        is PluginHealth.Usable -> Color(0xFF1B8033)
-        is PluginHealth.NeedsAuth -> Color(0xFFB26A00)
+        is PluginHealth.Usable -> ThemeTokens.Success
+        is PluginHealth.NeedsAuth -> ThemeTokens.Warning
         is PluginHealth.Broken -> CouiDestructive
         // 无法授权是服务端拒绝，跟本机无关，用中性灰表达「没救了但别当故障」
         is PluginHealth.Blocked -> cs.onSurfaceVariant
@@ -757,7 +758,7 @@ private fun InstalledRow(
         Box(
             Modifier
                 .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(CouiShape(10.dp, 3f))
                 .background(cs.onSurface.copy(alpha = 0.05f)),
         )
         Spacer(Modifier.width(12.dp))

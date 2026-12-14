@@ -1,5 +1,6 @@
 package com.agyapp.client
 
+import com.itos.coui.shape.CouiShape
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -247,7 +248,7 @@ private fun UpdateBanner(result: UpdateResult, onOpen: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CouiShape(10.dp, 3f))
             .background(cs.onSurface.copy(alpha = 0.04f))
             .then(if (isAction) Modifier.clickable { onOpen() } else Modifier)
             .padding(horizontal = 12.dp, vertical = 10.dp),
