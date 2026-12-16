@@ -6,7 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -44,11 +46,14 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import kotlinx.coroutines.delay
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
 /**
@@ -103,15 +108,37 @@ private fun parseMarkdownUncached(src: String): List<MdBlock> {
     while (i < lines.size) {
         val line = lines[i]
         when {
-            line.trim().startsWith("\$\$") && line.trim() != "\$\$" -> {
+            line.trim().let { it.startsWith("\$\$") || it.startsWith("\\[") } -> {
                 flushPara()
-                val body = StringBuilder(line.trim().removePrefix("\$\$"))
-                i++
-                while (i < lines.size && !lines[i].contains("\$\$")) {
-                    body.append('\n').append(lines[i]); i++
+                val trimmed = line.trim()
+                val dollar = trimmed.startsWith("\$\$")
+                val open = if (dollar) "\$\$" else "\\["
+                val close = if (dollar) "\$\$" else "\\]"
+                val rest = trimmed.removePrefix(open)
+                val closeIdx = rest.indexOf(close)
+                if (closeIdx >= 0) {
+                    // 单行闭合：$$...$$ 或 \[...\]
+                    blocks.add(MdBlock.Math(rest.substring(0, closeIdx).trim()))
+                    val tail = rest.substring(closeIdx + close.length).trim()
+                    if (tail.isNotEmpty()) blocks.add(MdBlock.Paragraph(tail))
+                } else {
+                    // 多行：一直收，直到某一行出现闭合定界符
+                    val body = StringBuilder(rest)
+                    i++
+                    while (i < lines.size) {
+                        val cur = lines[i]
+                        val idx = cur.indexOf(close)
+                        if (idx >= 0) {
+                            body.append('\n').append(cur.substring(0, idx))
+                            val tail = cur.substring(idx + close.length).trim()
+                            if (tail.isNotEmpty()) blocks.add(MdBlock.Paragraph(tail))
+                            break
+                        }
+                        body.append('\n').append(cur)
+                        i++
+                    }
+                    blocks.add(MdBlock.Math(body.toString().trim()))
                 }
-                if (i < lines.size) body.append('\n').append(lines[i].substringBefore("\$\$"))
-                blocks.add(MdBlock.Math(body.toString().trim()))
             }
 
             line.trimStart().startsWith("```") -> {
@@ -181,33 +208,437 @@ private fun parseMarkdownUncached(src: String): List<MdBlock> {
 
 private val urlRe = Regex("""https?://[^\s。，、）)】」"']+""")
 
-private val supMap = mapOf(
-    '0' to '⁰', '1' to '¹', '2' to '²', '3' to '³', '4' to '⁴', '5' to '⁵', '6' to '⁶', '7' to '⁷', '8' to '⁸', '9' to '⁹',
-    'n' to 'ⁿ', 'i' to 'ⁱ', '+' to '⁺', '-' to '⁻', '=' to '⁼', '(' to '⁽', ')' to '⁾',
-)
-private val subMap = mapOf(
-    '0' to '₀', '1' to '₁', '2' to '₂', '3' to '₃', '4' to '₄', '5' to '₅', '6' to '₆', '7' to '₇', '8' to '₈', '9' to '₉',
-    'n' to 'ₙ', 'i' to 'ᵢ', '+' to '₊', '-' to '₋', '=' to '₌', '(' to '₍', ')' to '₎',
+/** LaTeX 符号对照表：常见运算符、关系、箭头、希腊字母等转 Unicode。 */
+private val latexSymbols: Map<String, String> = mapOf(
+    "times" to "×", "cdot" to "·", "div" to "÷", "pm" to "±", "mp" to "∓",
+    "le" to "≤", "leq" to "≤", "ge" to "≥", "geq" to "≥", "ne" to "≠", "neq" to "≠",
+    "approx" to "≈", "equiv" to "≡", "sim" to "∼", "simeq" to "≃", "propto" to "∝",
+    "ll" to "≪", "gg" to "≫", "prec" to "≺", "succ" to "≻",
+    "in" to "∈", "notin" to "∉", "ni" to "∋", "subset" to "⊂", "supset" to "⊃",
+    "subseteq" to "⊆", "supseteq" to "⊇", "cup" to "∪", "cap" to "∩",
+    "emptyset" to "∅", "varnothing" to "∅", "forall" to "∀", "exists" to "∃",
+    "neg" to "¬", "lnot" to "¬", "land" to "∧", "lor" to "∨", "wedge" to "∧", "vee" to "∨",
+    "therefore" to "∴", "because" to "∵",
+    "to" to "→", "rightarrow" to "→", "leftarrow" to "←", "leftrightarrow" to "↔",
+    "Rightarrow" to "⇒", "Leftarrow" to "⇐", "Leftrightarrow" to "⇔",
+    "implies" to "⇒", "impliedby" to "⇐", "iff" to "⇔", "mapsto" to "↦",
+    "uparrow" to "↑", "downarrow" to "↓", "longrightarrow" to "⟶", "longleftarrow" to "⟵",
+    "sum" to "∑", "prod" to "∏", "coprod" to "∐", "int" to "∫", "iint" to "∬",
+    "iiint" to "∭", "oint" to "∮", "bigcup" to "⋃", "bigcap" to "⋂",
+    "infty" to "∞", "partial" to "∂", "nabla" to "∇", "prime" to "′",
+    "circ" to "∘", "bullet" to "•", "star" to "⋆", "ast" to "∗",
+    "cdots" to "⋯", "ldots" to "…", "dots" to "…", "vdots" to "⋮", "ddots" to "⋱",
+    "angle" to "∠", "perp" to "⊥", "parallel" to "∥", "triangle" to "△",
+    "degree" to "°", "hbar" to "ℏ", "ell" to "ℓ",
+    "lfloor" to "⌊", "rfloor" to "⌋", "lceil" to "⌈", "rceil" to "⌉",
+    "langle" to "⟨", "rangle" to "⟩", "vert" to "|", "Vert" to "‖",
+    "backslash" to "\\",
+    "alpha" to "α", "beta" to "β", "gamma" to "γ", "delta" to "δ", "epsilon" to "ϵ",
+    "varepsilon" to "ε", "zeta" to "ζ", "eta" to "η", "theta" to "θ", "vartheta" to "ϑ",
+    "iota" to "ι", "kappa" to "κ", "lambda" to "λ", "mu" to "μ", "nu" to "ν",
+    "xi" to "ξ", "omicron" to "ο", "pi" to "π", "varpi" to "ϖ", "rho" to "ρ",
+    "varrho" to "ϱ", "sigma" to "σ", "varsigma" to "ς", "tau" to "τ", "upsilon" to "υ",
+    "phi" to "ϕ", "varphi" to "φ", "chi" to "χ", "psi" to "ψ", "omega" to "ω",
+    "Gamma" to "Γ", "Delta" to "Δ", "Theta" to "Θ", "Lambda" to "Λ", "Xi" to "Ξ",
+    "Pi" to "Π", "Sigma" to "Σ", "Upsilon" to "Υ", "Phi" to "Φ", "Psi" to "Ψ",
+    "Omega" to "Ω",
 )
 
-/** 极简 LaTeX → 文本近似：只处理分数、上下标与常见符号，不做真排版。 */
-fun latexLite(src: String): String {
-    var s = src
-    s = Regex("""\\frac\{([^{}]*)\}\{([^{}]*)\}""").replace(s) { "(${it.groupValues[1]})/(${it.groupValues[2]})" }
-    s = Regex("""\\sqrt\{([^{}]*)\}""").replace(s) { "√(${it.groupValues[1]})" }
-    val symbols = mapOf(
-        "\\times" to "×", "\\cdot" to "·", "\\div" to "÷", "\\pm" to "±",
-        "\\le" to "≤", "\\leq" to "≤", "\\ge" to "≥", "\\geq" to "≥", "\\neq" to "≠",
-        "\\approx" to "≈", "\\infty" to "∞", "\\pi" to "π", "\\alpha" to "α",
-        "\\beta" to "β", "\\theta" to "θ", "\\lambda" to "λ", "\\mu" to "μ",
-        "\\sigma" to "σ", "\\Delta" to "Δ", "\\sum" to "∑", "\\int" to "∫",
-    )
-    symbols.forEach { (k, v) -> s = s.replace(k, v) }
-    s = Regex("""\^\{([^{}]*)\}""").replace(s) { r -> r.groupValues[1].map { supMap[it] ?: it }.joinToString("") }
-    s = Regex("""\^([0-9n])""").replace(s) { r -> r.groupValues[1].map { supMap[it] ?: it }.joinToString("") }
-    s = Regex("""_\{([^{}]*)\}""").replace(s) { r -> r.groupValues[1].map { subMap[it] ?: it }.joinToString("") }
-    s = Regex("""_([0-9n])""").replace(s) { r -> r.groupValues[1].map { subMap[it] ?: it }.joinToString("") }
-    return s
+/** 函数名命令：去反斜杠保留字面，并在紧跟字母/数字时补一个空格。 */
+private val latexFunctions: Set<String> = setOf(
+    "ln", "log", "lg", "exp", "sin", "cos", "tan", "cot", "sec", "csc",
+    "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "coth",
+    "lim", "max", "min", "sup", "inf", "det", "dim", "ker", "deg", "arg",
+)
+
+private fun latexSpacing(ch: Char): String? = when (ch) {
+    ',' -> "\u2009"   // thin
+    ':' -> "\u2005"   // medium
+    ';' -> "\u2004"   // thick
+    ' ' -> " "        // "\ "
+    '!' -> ""         // 负间距
+    else -> null
+}
+
+/** 读出 [start]（指向反斜杠）开始的命令，返回（命令名，下一位置）。 */
+private fun readMathCommand(src: String, start: Int): Pair<String, Int> {
+    var j = start + 1
+    if (j >= src.length) return "" to j
+    if (src[j].isLetter()) {
+        while (j < src.length && src[j].isLetter()) j++
+        return src.substring(start + 1, j) to j
+    }
+    return src.substring(j, j + 1) to (j + 1)
+}
+
+/** 读一个参数：{...} 去括号，或单个字符 / 单个命令。 */
+private fun readMathGroup(src: String, start: Int): Pair<String, Int> {
+    var j = start
+    while (j < src.length && src[j] == ' ') j++
+    if (j >= src.length) return "" to j
+    if (src[j] == '{') {
+        var depth = 0
+        var k = j
+        val sb = StringBuilder()
+        while (k < src.length) {
+            val ch = src[k]
+            if (ch == '\\' && k + 1 < src.length) {
+                sb.append(ch).append(src[k + 1])
+                k += 2
+                continue
+            }
+            if (ch == '{') {
+                depth++
+                if (depth > 1) sb.append(ch)
+                k++
+                continue
+            }
+            if (ch == '}') {
+                depth--
+                if (depth == 0) return sb.toString() to (k + 1)
+                sb.append(ch)
+                k++
+                continue
+            }
+            sb.append(ch)
+            k++
+        }
+        return sb.toString() to src.length
+    }
+    if (src[j] == '\\') {
+        val (cmd, after) = readMathCommand(src, j)
+        return "\\$cmd" to after
+    }
+    return src.substring(j, j + 1) to (j + 1)
+}
+
+/** 行内分数 / 根号参数是否需要圆括号包起来。 */
+private fun mathArgNeedsParens(arg: String): Boolean {
+    val t = arg.trim()
+    if (t.length <= 1) return false
+    return !t.all { it.isLetterOrDigit() || it == '.' }
+}
+
+/** 把一个 LaTeX 片段写进 AnnotatedString：上下标用 baselineShift，符号查表。 */
+private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?) {
+    var i = 0
+    val n = src.length
+    while (i < n) {
+        val c = src[i]
+        when {
+            c == '^' || c == '_' -> {
+                val isSup = c == '^'
+                val (inner, next) = readMathGroup(src, i + 1)
+                i = next
+                if (inner.isNotEmpty()) {
+                    val style = (base ?: SpanStyle()).merge(
+                        SpanStyle(
+                            baselineShift = if (isSup) BaselineShift.Superscript else BaselineShift.Subscript,
+                            fontSize = 0.78f.em,
+                        ),
+                    )
+                    withStyle(style) { appendMathText(inner, base) }
+                }
+            }
+            c == '\\' -> {
+                val (cmd, after) = readMathCommand(src, i)
+                i = after
+                if (cmd.length == 1 && !cmd[0].isLetter()) {
+                    latexSpacing(cmd[0])?.let { append(it); continue }
+                    when (cmd[0]) {
+                        '\\' -> append('\n')
+                        '{' -> append('{')
+                        '}' -> append('}')
+                        '%' -> append('%')
+                        '$' -> append('$')
+                        '&' -> append(' ')
+                        '[', ']', '(', ')' -> append(cmd[0])
+                        else -> Unit
+                    }
+                    continue
+                }
+                when (cmd) {
+                    "frac" -> {
+                        val (a, j1) = readMathGroup(src, i)
+                        val (b, j2) = readMathGroup(src, j1)
+                        i = j2
+                        val pa = mathArgNeedsParens(a)
+                        val pb = mathArgNeedsParens(b)
+                        if (pa) append('(')
+                        appendMathText(a, base)
+                        if (pa) append(')')
+                        append('/')
+                        if (pb) append('(')
+                        appendMathText(b, base)
+                        if (pb) append(')')
+                    }
+                    "sqrt" -> {
+                        var j = i
+                        while (j < n && src[j] == ' ') j++
+                        var index: String? = null
+                        if (j < n && src[j] == '[') {
+                            val close = src.indexOf(']', j)
+                            if (close > j) {
+                                index = src.substring(j + 1, close)
+                                j = close + 1
+                            }
+                        }
+                        val (body, j2) = readMathGroup(src, j)
+                        i = j2
+                        if (!index.isNullOrBlank()) {
+                            withStyle(SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = 0.7f.em)) {
+                                appendMathText(index, base)
+                            }
+                        }
+                        append('√')
+                        val pb = mathArgNeedsParens(body)
+                        if (pb) append('(')
+                        appendMathText(body, base)
+                        if (pb) append(')')
+                    }
+                    "text", "textrm", "mathrm", "operatorname", "mathbf", "mathit",
+                    "textbf", "textit", "mathsf", "mathtt", "mbox" -> {
+                        val (body, j2) = readMathGroup(src, i)
+                        i = j2
+                        append(body)
+                    }
+                    "left", "right", "big", "Big", "bigg", "Bigg",
+                    "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr" -> {
+                        var j = i
+                        while (j < n && src[j] == ' ') j++
+                        if (j < n && src[j] == '.') i = j + 1
+                    }
+                    "begin", "end" -> {
+                        val (_, j2) = readMathGroup(src, i)
+                        i = j2
+                    }
+                    "quad" -> append('\u2003')
+                    "qquad" -> { append('\u2003'); append('\u2003') }
+                    "displaystyle", "textstyle", "scriptstyle", "limits", "nolimits",
+                    "notag", "nonumber", "mathstrut", "strut" -> Unit
+                    "hspace", "vspace", "phantom", "hphantom", "vphantom" -> {
+                        val (_, j2) = readMathGroup(src, i)
+                        i = j2
+                    }
+                    else -> {
+                        val sym = latexSymbols[cmd]
+                        when {
+                            sym != null -> append(sym)
+                            cmd in latexFunctions -> {
+                                append(cmd)
+                                if (i < n && src[i].isLetter()) append(' ')
+                            }
+                            else -> append(cmd) // 未知命令：去掉反斜杠原样输出
+                        }
+                    }
+                }
+            }
+            c == '{' -> {
+                val (inner, next) = readMathGroup(src, i)
+                i = next
+                appendMathText(inner, base)
+            }
+            c == '}' -> i++
+            c == '&' -> { append('\u2003'); i++ }
+            c == '~' -> { append('\u00A0'); i++ }
+            c == '\n' -> { append('\n'); i++ }
+            else -> { append(c); i++ }
+        }
+    }
+}
+
+internal fun mathAnnotated(src: String): AnnotatedString =
+    buildAnnotatedString { appendMathText(src, null) }
+
+/** 兼容旧入口：LaTeX → 近似纯文本。 */
+fun latexLite(src: String): String = mathAnnotated(src).text
+
+// ── 块级数学排版（真上下叠排分数 / 根号） ────────────────────────────────
+
+internal sealed interface MathNode {
+    data class Span(val annotated: AnnotatedString) : MathNode
+    data class Row(val children: List<MathNode>) : MathNode
+    data class Frac(val num: MathNode, val den: MathNode) : MathNode
+    data class Sqrt(val body: MathNode, val index: String?) : MathNode
+}
+
+private fun wrapMathRow(nodes: List<MathNode>): MathNode = when (nodes.size) {
+    0 -> MathNode.Span(AnnotatedString(""))
+    1 -> nodes[0]
+    else -> MathNode.Row(nodes)
+}
+
+/** 把块级公式解析成节点树：顶层与参数里的 \frac / \sqrt 变成真排版节点。 */
+internal fun parseMathNodes(src: String): List<MathNode> {
+    val nodes = mutableListOf<MathNode>()
+    val text = StringBuilder()
+    var i = 0
+    val n = src.length
+    fun flush() {
+        if (text.isNotEmpty()) {
+            nodes.add(MathNode.Span(mathAnnotated(text.toString())))
+            text.setLength(0)
+        }
+    }
+    while (i < n) {
+        val c = src[i]
+        if (c == '\\') {
+            val (cmd, after) = readMathCommand(src, i)
+            if (cmd == "frac") {
+                val (a, j1) = readMathGroup(src, after)
+                val (b, j2) = readMathGroup(src, j1)
+                flush()
+                nodes.add(MathNode.Frac(wrapMathRow(parseMathNodes(a)), wrapMathRow(parseMathNodes(b))))
+                i = j2
+                continue
+            }
+            if (cmd == "sqrt") {
+                var j = after
+                while (j < n && src[j] == ' ') j++
+                var index: String? = null
+                if (j < n && src[j] == '[') {
+                    val close = src.indexOf(']', j)
+                    if (close > j) {
+                        index = src.substring(j + 1, close)
+                        j = close + 1
+                    }
+                }
+                val (body, j2) = readMathGroup(src, j)
+                flush()
+                nodes.add(MathNode.Sqrt(wrapMathRow(parseMathNodes(body)), index))
+                i = j2
+                continue
+            }
+            text.append('\\').append(cmd)
+            i = after
+            continue
+        }
+        text.append(c)
+        i++
+    }
+    flush()
+    return nodes
+}
+
+@Composable
+private fun MathNodeView(node: MathNode, color: Color, fontSize: TextUnit, lineHeight: TextUnit) {
+    when (node) {
+        is MathNode.Span -> Text(
+            text = node.annotated,
+            color = color,
+            fontFamily = FontFamily.Serif,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            textAlign = TextAlign.Center,
+        )
+        is MathNode.Row -> Row(verticalAlignment = Alignment.CenterVertically) {
+            node.children.forEach { MathNodeView(it, color, fontSize, lineHeight) }
+        }
+        is MathNode.Frac -> Column(
+            modifier = Modifier.width(IntrinsicSize.Max),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            MathNodeView(node.num, color, fontSize * 0.92f, lineHeight * 0.88f)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 1.dp)
+                    .height(1.2.dp)
+                    .background(color.copy(alpha = 0.85f)),
+            )
+            MathNodeView(node.den, color, fontSize * 0.92f, lineHeight * 0.88f)
+        }
+        is MathNode.Sqrt -> Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!node.index.isNullOrBlank()) {
+                Text(
+                    text = mathAnnotated(node.index),
+                    color = color,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = fontSize * 0.6f,
+                    lineHeight = lineHeight * 0.6f,
+                    modifier = Modifier.align(Alignment.Top),
+                )
+            }
+            Text(
+                text = "√",
+                color = color,
+                fontFamily = FontFamily.Serif,
+                fontSize = fontSize * 1.08f,
+                lineHeight = lineHeight,
+            )
+            Column(Modifier.width(IntrinsicSize.Max)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 3.dp)
+                        .height(1.dp)
+                        .background(color.copy(alpha = 0.85f)),
+                )
+                MathNodeView(node.body, color, fontSize, lineHeight)
+            }
+        }
+    }
+}
+
+/** 块级公式卡片：柔和底色圆角、居中、超长横向滚动、点击复制 LaTeX 原文。 */
+@Composable
+private fun MathBlockCard(
+    body: String,
+    color: Color,
+    accent: Color,
+    isDark: Boolean,
+    fontScale: Float,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onCopy: (String) -> Unit,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val nodes = remember(body) { parseMathNodes(body) }
+    val fontSize = (17f * fontScale).sp
+    val lineHeight = (28f * fontScale).sp
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 10.dp)
+            .clip(shape)
+            .background(accent.copy(alpha = if (isDark) 0.10f else 0.06f))
+            .border(0.5.dp, accent.copy(alpha = 0.16f), shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onCopy(body) },
+    ) {
+        val minWidth = maxWidth
+        Box(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .widthIn(min = minWidth)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                nodes.forEach { MathNodeView(it, color, fontSize, lineHeight) }
+            }
+        }
+    }
+}
+
+/** 找行内 `$...$` 的闭合 `$`：不跨行，开头/结尾不能是空白，`\$` 视为转义。 */
+private fun findInlineMathEnd(text: String, openIdx: Int): Int {
+    val first = openIdx + 1
+    if (first >= text.length || text[first].isWhitespace()) return -1
+    var j = first
+    while (j < text.length) {
+        val c = text[j]
+        if (c == '\n') return -1
+        if (c == '\\') { j += 2; continue }
+        if (c == '$') {
+            if (j > first && !text[j - 1].isWhitespace()) return j
+            return -1
+        }
+        j++
+    }
+    return -1
 }
 
 fun inlineMarkdown(text: String, codeBg: Color, link: Color): AnnotatedString {
@@ -236,6 +667,48 @@ private fun inlineMarkdownUncached(text: String, codeBg: Color, link: Color): An
             }
         }
         when {
+            text.startsWith("\\\$", i) -> { append('$'); i += 2 }
+
+            text.startsWith("$$", i) -> {
+                val end = text.indexOf("$$", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Serif)) {
+                        append(mathAnnotated(text.substring(i + 2, end)))
+                    }
+                    i = end + 2
+                } else { append(text[i]); i++ }
+            }
+
+            text[i] == '$' -> {
+                val end = findInlineMathEnd(text, i)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Serif)) {
+                        append(mathAnnotated(text.substring(i + 1, end)))
+                    }
+                    i = end + 1
+                } else { append(text[i]); i++ }
+            }
+
+            text.startsWith("\\(", i) -> {
+                val end = text.indexOf("\\)", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Serif)) {
+                        append(mathAnnotated(text.substring(i + 2, end)))
+                    }
+                    i = end + 2
+                } else { append(text[i]); i++ }
+            }
+
+            text.startsWith("\\[", i) -> {
+                val end = text.indexOf("\\]", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Serif)) {
+                        append(mathAnnotated(text.substring(i + 2, end)))
+                    }
+                    i = end + 2
+                } else { append(text[i]); i++ }
+            }
+
             text.startsWith("**", i) -> {
                 val end = text.indexOf("**", i + 2)
                 if (end > i + 2) {
@@ -827,15 +1300,15 @@ fun MarkdownBody(
                     }
                 }
 
-                is MdBlock.Math -> Text(
-                    text = latexLite(block.body),
+                is MdBlock.Math -> MathBlockCard(
+                    body = block.body,
                     color = color,
-                    fontFamily = FontFamily.Serif,
-                    fontSize = (16f * fontScale).sp,
-                    lineHeight = (26f * fontScale).sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp),
+                    accent = accent,
+                    isDark = isDark,
+                    fontScale = fontScale,
+                    isFirst = isFirst,
+                    isLast = isLast,
+                    onCopy = onCopy,
                 )
 
                 is MdBlock.Paragraph -> Text(
