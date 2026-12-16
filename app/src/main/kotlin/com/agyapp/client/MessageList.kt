@@ -404,40 +404,59 @@ internal fun TurnRow(
                 animationSpec = CouiExpandSpec,
                 label = "toolsChevron",
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            val anyToolFailed = turn.tools.any { it.failed }
+            val anyToolRunning = turn.tools.any { it.running }
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .pressBounce { toolsGroupExpanded = !toolsGroupExpanded }
-                    .clip(CouiPageDefaults.shape)
-                    .background(cs.card)
-                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
+                    .padding(top = 2.dp),
             ) {
-                Icon(
-                    imageVector = CouiIcons.Outlined.Info,
-                    contentDescription = null,
-                    tint = if (turn.tools.any { it.failed }) CouiDestructive else cs.accent,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = if (toolsGroupExpanded) {
-                        "已执行 ${turn.tools.size} 步 · 点击收起轨迹"
-                    } else {
-                        "已执行 ${turn.tools.size} 步 · 点击展开轨迹"
-                    },
-                    kind = CouiTextKind.ItemSummary,
-                    color = cs.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    imageVector = CouiIcons.Outlined.Next,
-                    contentDescription = if (toolsGroupExpanded) "收起执行轨迹" else "展开执行轨迹",
-                    tint = Color.Unspecified,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .size(20.dp)
-                        .graphicsLayer { rotationZ = toolsChevron },
+                        .fillMaxWidth()
+                        .pressBounce { toolsGroupExpanded = !toolsGroupExpanded }
+                        .padding(vertical = 8.dp),
+                ) {
+                    // 状态前缀：失败 ! / 运行中 ● / 全成功 ✓（成功不上色，只给弱化符号）
+                    androidx.compose.material3.Text(
+                        text = when {
+                            anyToolFailed -> "!"
+                            anyToolRunning -> "●"
+                            else -> "✓"
+                        },
+                        color = when {
+                            anyToolFailed -> CouiDestructive
+                            anyToolRunning -> cs.accent
+                            else -> cs.onSurfaceVariant.copy(alpha = 0.6f)
+                        },
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    androidx.compose.material3.Text(
+                        text = "已执行 ${turn.tools.size} 步",
+                        color = cs.onSurface,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Next,
+                        contentDescription = if (toolsGroupExpanded) "收起执行轨迹" else "展开执行轨迹",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = toolsChevron },
+                    )
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(cs.outlineVariant.copy(alpha = 0.36f)),
                 )
             }
             AnimatedVisibility(

@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,6 +94,17 @@ internal fun toolCompactDetail(name: String, rawDetail: String): String {
         return cleaned
     }
 
+    // 进度回执类：原始 detail 是 "Run update_steps"，对用户没有信息量
+    if ("update_steps" in lowName || detail.contains("update_steps")) {
+        return "已更新步骤进度"
+    }
+
+    // 命令类：压成单行摘要，超过 72 字符硬截断
+    if ("command" in lowName || "exec" in lowName || "bash" in lowName || "shell" in lowName || "terminal" in lowName) {
+        val flat = detail.replace(Regex("\\s+"), " ").trim()
+        return if (flat.length <= 72) flat else flat.take(72) + "…"
+    }
+
     // 常见 phone-ctl 命令语义摘要
     if (detail.contains("phone-ctl")) {
         return when {
@@ -111,7 +123,12 @@ internal fun toolCompactDetail(name: String, rawDetail: String): String {
 
 private sealed interface ToolTimelineEntry {
     data class Single(val index: Int, val call: ToolCall) : ToolTimelineEntry
-    data class Group(val groupKey: String, val displayName: String, val items: List<Pair<Int, ToolCall>>) : ToolTimelineEntry
+    data class Group(
+        val groupKey: String,
+        val displayName: String,
+        val sampleDetail: String,
+        val items: List<Pair<Int, ToolCall>>,
+    ) : ToolTimelineEntry
 }
 
 /**
@@ -145,9 +162,11 @@ internal fun ToolCallTimeline(
                     if (nxtCollapsible && toolDisplayName(nxt.name) == title) j++ else break
                 }
                 val count = j - i
-                if (count >= 3) {
+                if (count >= 2) {
                     val key = "${i}_${title}"
-                    add(ToolTimelineEntry.Group(key, title, (i until j).map { it to tools[it] }))
+                    val last = tools[j - 1]
+                    val sample = toolCompactDetail(last.name, last.detail)
+                    add(ToolTimelineEntry.Group(key, title, sample, (i until j).map { it to tools[it] }))
                 } else {
                     for (k in i until j) add(ToolTimelineEntry.Single(k, tools[k]))
                 }
@@ -156,6 +175,7 @@ internal fun ToolCallTimeline(
         }
     }
 
+    val cs = CouiTheme.colorScheme
     Column(modifier = Modifier.animateContentSize(CouiMotion.ContentSizeSpring)) {
         entries.forEach { entry ->
             when (entry) {
@@ -168,12 +188,29 @@ internal fun ToolCallTimeline(
                         CollapsedToolGroupRow(
                             displayName = entry.displayName,
                             sampleName = entry.items.first().second.name,
+                            sampleDetail = entry.sampleDetail,
                             count = entry.items.size,
                             onExpand = { expandedGroups[entry.groupKey] = true },
                         )
                     } else {
-                        entry.items.forEach { (idx, call) ->
-                            ToolCard(call, onImageClick, onCopy) { onToggle(idx) }
+                        // 展开的组：左侧 2dp accent 竖条 + 4% 淡底，一眼看出这组到哪结束
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .background(cs.accent.copy(alpha = 0.04f)),
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(2.dp)
+                                    .fillMaxHeight()
+                                    .background(cs.accent.copy(alpha = 0.55f)),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                entry.items.forEach { (idx, call) ->
+                                    ToolCard(call, onImageClick, onCopy) { onToggle(idx) }
+                                }
+                            }
                         }
                     }
                 }
@@ -186,11 +223,11 @@ internal fun ToolCallTimeline(
 private fun CollapsedToolGroupRow(
     displayName: String,
     sampleName: String,
+    sampleDetail: String,
     count: Int,
     onExpand: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    val isDark = isSystemInDarkTheme()
     val (badgeLabel, badgeColor) = remember(sampleName, cs.accent, cs.onSurfaceVariant) {
         toolBadge(sampleName, cs.accent, cs.onSurfaceVariant)
     }
@@ -199,53 +236,69 @@ private fun CollapsedToolGroupRow(
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .clickable { onExpand() }
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+        // 与单条步骤同款的时间线：1dp 细线贯穿 + 弱化灰点
+        Box(
             modifier = Modifier.width(18.dp).fillMaxHeight(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Spacer(Modifier.height(5.dp))
             Box(
                 Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(ThemeTokens.success(isDark)),
+                    .padding(top = 7.dp)
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(cs.outlineVariant.copy(alpha = 0.36f)),
             )
-            Spacer(Modifier.height(4.dp))
             Box(
                 Modifier
-                    .width(1.5.dp)
-                    .weight(1f)
-                    .background(cs.outlineVariant.copy(alpha = 0.5f)),
+                    .padding(top = 8.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(cs.onSurfaceVariant.copy(alpha = 0.40f)),
             )
         }
         Spacer(Modifier.width(8.dp))
-        Row(
-            Modifier.weight(1f).padding(bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .clip(CouiShape(6.dp, 3f))
-                    .background(badgeColor.copy(alpha = 0.14f))
-                    .border(0.7.dp, badgeColor.copy(alpha = 0.36f), CouiShape(6.dp, 3f))
-                    .padding(horizontal = 5.dp, vertical = 1.dp),
-            ) {
+        Column(Modifier.weight(1f).padding(bottom = 2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(CouiShape(6.dp, 3f))
+                        .background(badgeColor.copy(alpha = 0.10f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                ) {
+                    androidx.compose.material3.Text(
+                        text = badgeLabel,
+                        color = badgeColor,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
                 androidx.compose.material3.Text(
-                    text = badgeLabel,
-                    color = badgeColor,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
+                    text = "$displayName ×$count",
+                    color = cs.onSurface,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(text = "›", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+            }
+            if (sampleDetail.isNotBlank()) {
+                Spacer(Modifier.height(1.dp))
+                androidx.compose.material3.Text(
+                    text = sampleDetail,
+                    color = cs.onSurfaceVariant.copy(alpha = 0.92f),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.width(6.dp))
-            Text(text = "$displayName ×$count", kind = CouiTextKind.ItemSummary, color = cs.onSurface)
-            Spacer(Modifier.width(6.dp))
-            Text(text = "点击展开", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-            Spacer(Modifier.weight(1f))
-            Text(text = "›", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
         }
     }
 }
@@ -273,7 +326,8 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
     val dotColor = when {
         call.failed -> errColor
         call.running -> cs.accent
-        else -> ThemeTokens.success(isDark)
+        // 成功是默认态，不上色：弱化灰点，把颜色留给运行中 / 失败
+        else -> cs.onSurfaceVariant.copy(alpha = 0.40f)
     }
 
     val displayName = remember(call.name) { toolDisplayName(call.name) }
@@ -290,26 +344,27 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .clickable { onToggle() }
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+        // 时间线：1dp 细线从顶部贯到底，状态点压在线上面（不再点与线之间留空隙）
+        Box(
             modifier = Modifier.width(18.dp).fillMaxHeight(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Spacer(Modifier.height(5.dp))
             Box(
                 Modifier
-                    .size(8.dp)
-                    .graphicsLayer { alpha = dotAlpha }
+                    .padding(top = 7.dp)
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(cs.outlineVariant.copy(alpha = 0.36f)),
+            )
+            Box(
+                Modifier
+                    .padding(top = 8.dp)
+                    .size(if (call.running || call.failed) 8.dp else 6.dp)
+                    .graphicsLayer { alpha = if (call.running) dotAlpha else 1f }
                     .clip(CircleShape)
                     .background(dotColor),
-            )
-            Spacer(Modifier.height(4.dp))
-            Box(
-                Modifier
-                    .width(1.5.dp)
-                    .weight(1f)
-                    .background(cs.outlineVariant.copy(alpha = 0.5f)),
             )
         }
         Spacer(Modifier.width(8.dp))
@@ -320,7 +375,7 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
                     if (!call.running) Modifier.animateContentSize(CouiMotion.ContentSizeSpring)
                     else Modifier,
                 )
-                .padding(bottom = 4.dp),
+                .padding(bottom = 2.dp),
         ) {
             val (badgeLabel, badgeColor) = remember(call.name, cs.accent, cs.onSurfaceVariant) {
                 toolBadge(call.name, cs.accent, cs.onSurfaceVariant)
@@ -336,25 +391,33 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .clip(CouiShape(6.dp, 3f))
-                        .background(badgeColor.copy(alpha = 0.16f))
-                        .border(0.7.dp, badgeColor.copy(alpha = 0.42f), CouiShape(6.dp, 3f))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                        .background(badgeColor.copy(alpha = 0.10f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
                 ) {
                     androidx.compose.material3.Text(
                         text = badgeLabel,
                         color = badgeColor,
                         fontSize = 10.sp,
                         lineHeight = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
                 Spacer(Modifier.width(6.dp))
-                Text(text = displayName, kind = CouiTextKind.ItemSummary, color = cs.onSurface)
+                androidx.compose.material3.Text(
+                    text = displayName,
+                    color = cs.onSurface,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                )
                 if (statusText.isNotEmpty()) {
                     Spacer(Modifier.width(6.dp))
-                    Text(
+                    androidx.compose.material3.Text(
                         text = statusText,
-                        kind = CouiTextKind.GroupFooter,
                         color = dotColor,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -367,12 +430,15 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
             }
             if (call.detail.isNotEmpty()) {
                 if (!expanded) {
-                    Text(
+                    androidx.compose.material3.Text(
                         text = compactDetail,
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.onSurfaceVariant,
+                        color = cs.onSurfaceVariant.copy(alpha = 0.92f),
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontFamily = FontFamily.Monospace,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 1.dp),
                     )
                 } else {
                     Spacer(Modifier.height(4.dp))
