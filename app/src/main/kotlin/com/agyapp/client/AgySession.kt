@@ -376,13 +376,11 @@ class AgySession(internal val context: Context) {
         loadCustomWorkspaces(prefs.getString("custom_workspaces", null))
         loadSavedFlows(prefs.getString("saved_flows", null))
         loadCliSettingsFromPrefs(prefs)
-        // 下面这些要开虚拟屏 / 读磁盘：全部挪到 IO 线程，主线程只负责启动首帧
-        ioPool.execute {
-            if (virtualDisplayMode) {
-                val id = runCatching { VirtualDisplayManager.ensureStarted(context) }.getOrDefault(-1)
-                if (id >= 0) main.post { virtualDisplayId = id }
-            }
-        }
+        // 下面这些要读磁盘：全部挪到 IO 线程，主线程只负责启动首帧
+        // 注意：virtual_display_mode 只是「允许 agent 使用虚拟屏」的开关，不是「自动打开」。
+        // 以前这里在冷启动时 if (virtualDisplayMode) ensureStarted()，结果只要开关开着，
+        // 每次冷启动都会弹出一块虚拟屏 + 悬浮窗。现在只由 /vdisplay/start、/vdisplay/show
+        // 或用户主动操作创建。
         ioPool.execute {
             runCatching { MemoryStore.ensureInitialized(context) }
             val memText = runCatching { MemoryStore.read(context) }.getOrDefault("")
