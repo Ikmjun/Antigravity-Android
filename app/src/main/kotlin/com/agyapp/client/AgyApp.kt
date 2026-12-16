@@ -66,6 +66,8 @@ class AgyApp : Application() {
 
     fun setForeground(fg: Boolean) {
         appForeground = fg
+        // 回到前台就后台预热 ACP 常驻进程：把首条消息的冷启动（su + initialize）挪到用户输入之前
+        if (fg) runCatching { session.warmupAcp() }
         syncBridgeState()
     }
 

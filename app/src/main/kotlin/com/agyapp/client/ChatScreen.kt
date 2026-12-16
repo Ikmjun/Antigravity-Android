@@ -53,7 +53,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -88,6 +88,7 @@ import androidx.core.view.WindowCompat
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -350,9 +351,9 @@ fun AgyScreen(
             snapshotFlow {
                 val last = s.turns.lastOrNull()
                 Triple(s.turns.size, last?.text?.length ?: 0, last?.tools?.size ?: 0)
-            }.collectLatest { (size, _, _) ->
+            }.conflate().collectLatest { (size, _, _) ->
                 if (size > 0 && isAtBottom) {
-                    delay(40)
+                    delay(80)
                     listState.scrollToItem(size - 1)
                 }
             }
@@ -414,9 +415,11 @@ fun AgyScreen(
         ) {
             // 页面整体的采样源：给「回到最新」按钮和顶部 toast 胶囊采背景
             val pageBackdrop = rememberCouiBackdrop()
+            val imeInsets = com.itos.coui.layout.rememberCouiImeInsets()
             Scaffold(
                 modifier = Modifier
-                    .imePadding()
+                    .background(cs.background)
+                    .windowInsetsPadding(imeInsets)
                     .couiBackdrop(pageBackdrop),
                 topBar = {
                     val currentTitle = s.sessions
@@ -1041,7 +1044,7 @@ private fun ScrollToBottomButton(
     val fabStyle = remember(baseStyle, dark, cs.accent) {
         baseStyle.copy(
             material = { CouiFabDefaults.material(cs.accent.copy(alpha = 0.92f), dark) },
-            contentColor = Color.White,
+            contentColor = cs.onAccent,
         )
     }
     if (Build.VERSION.SDK_INT >= 34) {
@@ -1053,7 +1056,7 @@ private fun ScrollToBottomButton(
             Icon(
                 imageVector = CouiIcons.Outlined.Next,
                 contentDescription = "回到最新",
-                tint = Color.White,
+                tint = cs.onAccent,
                 modifier = Modifier
                     .size(24.dp)
                     .graphicsLayer { rotationZ = 90f },
@@ -1071,7 +1074,7 @@ private fun ScrollToBottomButton(
             Icon(
                 imageVector = CouiIcons.Outlined.Next,
                 contentDescription = "回到最新",
-                tint = Color.White,
+                tint = cs.onAccent,
                 modifier = Modifier
                     .size(24.dp)
                     .graphicsLayer { rotationZ = 90f },

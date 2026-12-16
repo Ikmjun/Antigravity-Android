@@ -874,7 +874,7 @@ private fun highlightCodeUncached(code: String, lang: String, isDark: Boolean): 
 }
 
 /** 超过这个字符数就认为"流式解析有成本"，开始降频采样。 */
-private const val STREAM_PARSE_HEAVY_CHARS = 4000
+private const val STREAM_PARSE_HEAVY_CHARS = 800
 
 /** 长文本流式渲染的采样间隔。 */
 private const val STREAM_PARSE_SAMPLE_MS = 140L

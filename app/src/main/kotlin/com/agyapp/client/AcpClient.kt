@@ -24,10 +24,16 @@ class AcpClient(
     private val nextId = AtomicInteger(1)
     private val pending = HashMap<Int, (JSONObject?) -> Unit>()
     private val lock = Any()
+    /** 解析与派发从读线程挪到单线程队列：读循环只负责收行，图片解码/JSON 解析都不再阻塞后续 chunk。 */
+    @Volatile
+    private var worker: java.util.concurrent.ExecutorService? = null
 
     fun start(command: String): Boolean {
         stop()
         return runCatching {
+            worker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+                Thread(r, "acp-dispatch").apply { isDaemon = true }
+            }
             val pf = "${RuntimeEnv.agyRoot()}/acp_client_${System.nanoTime()}.pid"
             pidFilePath = pf
             // 仅记录本次 client 启动的精确 PID，后续 stop() 只杀该 PID 及其后代，绝不宽匹配误杀其他进程
@@ -115,6 +121,8 @@ class AcpClient(
         }
         proc = null
         out = null
+        worker?.let { runCatching { it.shutdownNow() } }
+        worker = null
         synchronized(lock) { pending.clear() }
     }
 
@@ -130,22 +138,27 @@ class AcpClient(
     }
 
     private fun readLoop(p: Process) {
+        val w = worker
         runCatching {
             BufferedReader(InputStreamReader(p.inputStream, Charsets.UTF_8)).useLines { lines ->
                 for (line in lines) {
                     val s = line.trim()
                     if (!s.startsWith("{")) continue
-                    val o = runCatching { JSONObject(s) }.getOrNull() ?: continue
-                    val id = o.optInt("id", -1)
-                    if (id >= 0 && (o.has("result") || o.has("error"))) {
-                        val cb = synchronized(lock) { pending.remove(id) }
-                        cb?.invoke(o)
-                    } else {
-                        onServer(o)
-                    }
+                    if (w == null) dispatchLine(s) else runCatching { w.execute { dispatchLine(s) } }
                 }
             }
         }
-        onExit("agy acp 已退出")
+        if (w == null) onExit("agy acp 已退出") else runCatching { w.execute { onExit("agy acp 已退出") } }
+    }
+
+    private fun dispatchLine(s: String) {
+        val o = runCatching { JSONObject(s) }.getOrNull() ?: return
+        val id = o.optInt("id", -1)
+        if (id >= 0 && (o.has("result") || o.has("error"))) {
+            val cb = synchronized(lock) { pending.remove(id) }
+            cb?.invoke(o)
+        } else {
+            onServer(o)
+        }
     }
 }

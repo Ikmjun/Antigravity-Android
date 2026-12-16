@@ -103,7 +103,7 @@ internal class RunCtx(
     val sessionId: String,
     var index: Int,
     val prompt: String = "",
-    val imageFiles: List<Pair<String, String>> = emptyList(),
+    var imageFiles: List<Pair<String, String>> = emptyList(),
     val retried: Boolean = false,
 ) {
     val acc = StringBuilder()
@@ -282,6 +282,8 @@ class AgySession(internal val context: Context) {
 
     internal var client: AcpClient? = null
     internal val acpSessions = HashMap<String, String>()   // 我们的会话 id -> ACP session id
+    /** 已下发给 ACP 的模型：同一个 acp session 不重复 notify set_model */
+    internal val acpModelSynced = HashMap<String, String>()
     internal val runs = HashMap<String, RunCtx>()          // 我们的会话 id -> 进行中的 run
     internal val waiting = HashMap<String, MutableList<Pair<String, List<Uri>>>>() // 同会话排队
     internal val justCompacted = HashSet<String>()         // 已自动压缩过的会话，防止连续触发
@@ -325,7 +327,7 @@ class AgySession(internal val context: Context) {
             if (c == null || !c.alive()) {
                 return
             }
-            val idleLimitMs = if (isPowerSaveMode(context)) 20_000L else 60_000L
+            val idleLimitMs = if (isPowerSaveMode(context)) 120_000L else 300_000L
             val idleMs = System.currentTimeMillis() - lastActiveAt
             if (runs.isEmpty() && pendingPerm == null && idleMs > idleLimitMs) {
                 killCliIdle()
@@ -349,6 +351,7 @@ class AgySession(internal val context: Context) {
         val c = client
         client = null
         acpSessions.clear()
+        acpModelSynced.clear()
         main.post { acpState = "已休眠" }
         ioPool.execute {
             runCatching {

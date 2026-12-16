@@ -195,25 +195,32 @@ internal fun AgySession.scheduleStreamFlush(sessionId: String, ctx: RunCtx) {
         if (streamFlushPending.putIfAbsent(sessionId, true) != null) return
         main.postDelayed({
             streamFlushPending.remove(sessionId)
-            // 只做 UI 状态刷新（每 chunk 一次），不写盘；写盘由 AgySession.save() 的 800ms 防抖统一负责。
-            // 截断在这里生效，保证进入 State 的流式文本有上限。
-            val (textSnap, thoughtSnap) = synchronized(ctx) {
-                // 长度没变就不用再 toString()：1MB 的正文每 50ms 复制一次是白费
-                if (ctx.acc.length == ctx.lastFlushLen && ctx.thoughtAcc.length == ctx.lastFlushThoughtLen) {
+            // 只做 UI 状态刷新；写盘由 AgySession.save() 的 800ms 防抖统一负责。
+            // 100ms 一次（原来 50ms）：既保留"流式"观感，又把主线程整段拷贝/解析的次数砍半。
+            // 锁里只做长度判断 + 拷贝，clamp 放到锁外，尽量缩短与读线程 append 的争用。
+            val (textRaw, thoughtRaw) = synchronized(ctx) {
+                val textChanged = ctx.acc.length != ctx.lastFlushLen
+                val thoughtChanged = ctx.thoughtAcc.length != ctx.lastFlushThoughtLen
+                if (!textChanged && !thoughtChanged) {
                     null to null
                 } else {
                     ctx.lastFlushLen = ctx.acc.length
                     ctx.lastFlushThoughtLen = ctx.thoughtAcc.length
-                    clampStreamText(ctx.acc.toString()) to clampStreamText(ctx.thoughtAcc.toString())
+                    (if (textChanged) ctx.acc.toString() else null) to
+                        (if (thoughtChanged) ctx.thoughtAcc.toString() else null)
                 }
             }
-            if (textSnap == null || thoughtSnap == null) return@postDelayed
+            if (textRaw == null && thoughtRaw == null) return@postDelayed
+            val textSnap = textRaw?.let { clampStreamText(it) }
+            val thoughtSnap = thoughtRaw?.let { clampStreamText(it) }
             getTurn(sessionId, ctx.index)?.let { old ->
-                if (old.text != textSnap || old.thoughtText != thoughtSnap) {
-                    setTurn(sessionId, ctx.index, old.copy(text = textSnap, thoughtText = thoughtSnap))
+                val newText = textSnap ?: old.text
+                val newThought = thoughtSnap ?: old.thoughtText
+                if (old.text != newText || old.thoughtText != newThought) {
+                    setTurn(sessionId, ctx.index, old.copy(text = newText, thoughtText = newThought))
                 }
             }
-        }, 50L)
+        }, 100L)
     }
 
 internal fun AgySession.shouldAutoRetry(errMsg: String): Boolean {
@@ -398,6 +405,7 @@ internal fun AgySession.ensureClient(): Boolean {
             "exec $NATIVE acp"
         if (!c.start(cmd)) return false
         client = c
+        acpModelSynced.clear()
         touchActivity()
         main.post { scheduleIdleCheck() }
         main.post { acpState = "启动中…" }
@@ -501,7 +509,10 @@ internal fun AgySession.ensureSession(session: Session): String? {
         if (models.isEmpty()) ioPool.execute { runCatching { loadModels() } }
         val wanted = session.model ?: model
         if (wanted.isNotEmpty()) {
-            client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))
+            if (acpModelSynced[sid] != wanted) {
+                client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))
+                acpModelSynced[sid] = wanted
+            }
             session.model = wanted
         }
         return sid
@@ -621,7 +632,7 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                     }.orEmpty()
                 }.take(120)
                 val outText = StringBuilder()
-                var imgPath: String? = null
+                var imgB64: String? = null
                 update.optJSONArray("content")?.let { arr ->
                     for (k in 0 until arr.length()) {
                         val item = arr.optJSONObject(k) ?: continue
@@ -629,35 +640,46 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                         inner.optString("text").takeIf { it.isNotEmpty() }?.let { outText.append(it).append('\n') }
                         if (inner.optString("type") == "image" || inner.optString("mimeType").startsWith("image/")) {
                             val b64 = inner.optString("data")
-                            if (b64.isNotEmpty()) {
-                                imgPath = runCatching {
-                                    val f = File(context.cacheDir, "tool-" + System.currentTimeMillis() + ".png")
-                                    f.writeBytes(Base64.decode(b64, Base64.DEFAULT))
-                                    f.absolutePath
-                                }.getOrNull()
-                            }
+                            if (b64.isNotEmpty()) imgB64 = b64
                         }
                     }
                 }
                 val done = status == "completed" || status == "failed"
                 RunService.updateStatus(if (done) "agy · 生成中" else "agy · $name")
-                main.post {
-                    val cur = getTurn(sessionId, ctx.index) ?: return@post
-                    val list = cur.tools.toMutableList()
-                    val idx = ctx.toolIds[tcId]
-                    if (idx == null) {
-                        ctx.toolIds[tcId] = list.size
-                        list.add(ToolCall(name, detail, "", !done, status == "failed"))
-                    } else if (idx < list.size) {
-                        list[idx] = list[idx].copy(
-                            running = !done,
-                            failed = status == "failed",
-                            detail = if (detail.isNotEmpty()) detail else list[idx].detail,
-                            output = if (outText.isNotEmpty()) outText.toString().trimEnd() else list[idx].output,
-                            imagePath = imgPath ?: list[idx].imagePath,
-                        )
+                val outputNow = outText.toString().trimEnd()
+                fun applyToolUpdate(imgPath: String?) {
+                    main.post {
+                        val cur = getTurn(sessionId, ctx.index) ?: return@post
+                        val list = cur.tools.toMutableList()
+                        val idx = ctx.toolIds[tcId]
+                        if (idx == null) {
+                            ctx.toolIds[tcId] = list.size
+                            list.add(ToolCall(name, detail, "", !done, status == "failed", imagePath = imgPath))
+                        } else if (idx < list.size) {
+                            list[idx] = list[idx].copy(
+                                running = !done,
+                                failed = status == "failed",
+                                detail = if (detail.isNotEmpty()) detail else list[idx].detail,
+                                output = if (outputNow.isNotEmpty()) outputNow else list[idx].output,
+                                imagePath = imgPath ?: list[idx].imagePath,
+                            )
+                        }
+                        setTurn(sessionId, ctx.index, cur.copy(tools = list))
                     }
-                    setTurn(sessionId, ctx.index, cur.copy(tools = list))
+                }
+                val b64 = imgB64
+                if (b64 != null) {
+                    // 图片解码/落盘交给 IO 线程，不再在读线程里同步做大文件写
+                    ioPool.execute {
+                        val imgPath = runCatching {
+                            val f = File(context.cacheDir, "tool-" + System.currentTimeMillis() + ".png")
+                            f.writeBytes(Base64.decode(b64, Base64.DEFAULT))
+                            f.absolutePath
+                        }.getOrNull()
+                        applyToolUpdate(imgPath)
+                    }
+                } else {
+                    applyToolUpdate(null)
                 }
             }
 

@@ -16,117 +16,21 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
     }
     // 角色设定只在首轮带一次：它是稳定的人设，重复注入没有信息增量。
     val personaPrompt = if (isFirstTurn) currentPersona().prompt.trim() else ""
-    // 长期记忆：**每轮都注入核心区**，并按预算截断。
-    //
-    // 两层设计（对齐成熟 Agent 客户端的做法）：
-    //  · 核心区（MEMORY.md 里 `# 核心记忆` 那段）——每次全量注入，放最常用的稳定事实；
-    //  · 细节区（其余内容）——不占 prompt，改为告诉 Agent 文件在哪，需要时自己读。
-    //
-    // 之前只在首轮注入（isFirstTurn），做长任务（实测有 127 步的会话）时到中后段
-    // AI 早就"忘了"开头的学号、姓名、格式要求，只能反复重说。
-    val coreText = if (memoryEnabled) {
-        runCatching { MemoryStore.coreSection(context, memoryBudget) }.getOrDefault("")
-    } else ""
-    val memFile = runCatching { MemoryStore.file(context).absolutePath }.getOrDefault("")
-
-    val acpPrompt = if (prompt.isNotBlank() && (personaPrompt.isNotEmpty() || coreText.isNotEmpty())) {
-        buildString {
-            if (personaPrompt.isNotEmpty()) {
-                append("[角色设定] ")
-                append(personaPrompt)
-                append("\n\n")
-            }
-            if (coreText.isNotEmpty()) {
-                append("[长期记忆·核心]\n")
-                append(coreText)
-                append("\n")
-                // 告诉 Agent 细节在哪、怎么读——这是"按需读取"能成立的前提
-                if (memFile.isNotEmpty()) {
-                    append("[记忆文件] 完整记忆（含更细的记录）在 ")
-                    append(memFile)
-                    append("，需要时自行读取；有新发现值得长期记住的内容，可在核心区追加。\n\n")
-                }
-            }
-            append(prompt)
-        }
-    } else {
-        prompt
-    }
-    val attachDir = File(context.cacheDir, "attachments").apply { mkdirs() }
-    val copiedImages = mutableListOf<Pair<String, String>>()
-    val copiedFiles = mutableListOf<TurnFileAttachment>()
-    val filePromptBlocks = mutableListOf<String>()
-
-    images.forEachIndexed { idxImg, uri ->
-        safeRunUnit("Attachment.copy") {
-            val mime = resolveAttachmentMime(uri)
-            val name = resolveAttachmentName(uri, mime, idxImg)
-            if (mime.startsWith("image/", ignoreCase = true)) {
-                val compressed = compressImageAttachment(uri, attachDir, idxImg)
-                if (compressed != null) {
-                    copiedImages.add(compressed to "image/jpeg")
-                }
-            } else {
-                val safeExt = name.substringAfterLast('.', "").takeIf { it.isNotBlank() && it.length <= 10 }
-                    ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).orEmpty()
-                val base = name.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_").take(40).ifBlank { "file" }
-                val outName = if (safeExt.isNotBlank()) "${base}_${System.currentTimeMillis()}_$idxImg.$safeExt" else "${base}_${System.currentTimeMillis()}_$idxImg"
-                val outFile = File(attachDir, outName)
-                context.contentResolver.openInputStream(uri)?.use { ins ->
-                    outFile.outputStream().use { outs -> ins.copyTo(outs) }
-                }
-                if (outFile.exists()) {
-                    val size = outFile.length()
-                    copiedFiles.add(TurnFileAttachment(name = name, sizeBytes = size, mime = mime, path = outFile.absolutePath))
-                    val isText = isTextAttachment(mime, safeExt)
-                    if (isText) {
-                        val maxBytes = 20 * 1024
-                        val rawBytes = outFile.inputStream().use { ins ->
-                            val buf = ByteArray(maxBytes)
-                            val read = ins.read(buf)
-                            if (read > 0) buf.copyOf(read) else ByteArray(0)
-                        }
-                        val textContent = rawBytes.toString(Charsets.UTF_8)
-                        val truncHint = if (size > maxBytes) "\n...（已截断，仅展示前 20 KB，完整文件位于 ${outFile.absolutePath}）" else ""
-                        filePromptBlocks.add("[附件] $name\n```\n$textContent$truncHint\n```")
-                    } else {
-                        filePromptBlocks.add("[附件] $name（路径：${outFile.absolutePath}），需要时用 read_file 读取")
-                    }
-                }
-            }
-        }
-    }
-    val finalAcpPrompt = if (filePromptBlocks.isEmpty()) {
-        acpPrompt
-    } else {
-        buildString {
-            if (acpPrompt.isNotBlank()) {
-                append(acpPrompt)
-                append("\n\n")
-            }
-            append(filePromptBlocks.joinToString("\n\n"))
-        }
-    }
-    val paths = copiedImages.map { it.first }
     if (isDefaultSessionTitle(session.title) && prompt.isNotBlank()) {
         val autoTitle = prompt.trim().replace(Regex("\\s+"), " ").take(12)
         if (autoTitle.isNotEmpty()) {
             session.title = autoTitle
         }
     }
-    val bubbleText = when {
-        prompt.isNotEmpty() -> prompt
-        copiedFiles.isNotEmpty() -> "（文件）"
-        else -> "（图片）"
-    }
+    val host = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
+
+    // 先把「用户气泡 + 助手占位」挂上屏；记忆读取、附件转存/压缩、工作区文档检查
+    // 全部下沉到后台线程，点发送后主线程不再卡在文件 I/O、Bitmap 解码与 su 调用上。
     val userTurn = Turn(
         Role.User,
-        bubbleText,
+        if (prompt.isNotEmpty()) prompt else "（图片）",
         clock.format(Date()),
         id = java.util.UUID.randomUUID().toString(),
-        imagePath = paths.firstOrNull(),
-        imagePaths = paths,
-        files = copiedFiles,
     )
     val agentTurn = Turn(
         Role.Agent,
@@ -141,8 +45,7 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
         session.turns = session.turns + userTurn + agentTurn
     }
     val idx = if (session.id == currentId) turns.lastIndex else session.turns.lastIndex
-    ensureWorkspaceDocs(workspaces.getOrElse(session.workspace) { workspaces[0] }.host)
-    val ctx = RunCtx(session.id, idx, prompt, copiedImages, retried = false)
+    val ctx = RunCtx(session.id, idx, prompt, emptyList(), retried = false)
     runs[session.id] = ctx
     if (!runningSessions.contains(session.id)) runningSessions.add(session.id)
     touchActivity()
@@ -151,8 +54,119 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
     RunService.start(context)
     save()
 
+    // Git 快照与 prompt 发送并行：不再把 4 条 su 命令排在 runPrompt 前面
+    Thread { captureGitSnapshot(session, ctx) }.start()
+
     Thread {
-        captureGitSnapshot(session, ctx)
+        // 长期记忆：**每轮都注入核心区**，并按预算截断。
+        //
+        // 两层设计（对齐成熟 Agent 客户端的做法）：
+        //  · 核心区（MEMORY.md 里 `# 核心记忆` 那段）——每次全量注入，放最常用的稳定事实；
+        //  · 细节区（其余内容）——不占 prompt，改为告诉 Agent 文件在哪，需要时自己读。
+        val coreText = if (memoryEnabled) {
+            runCatching { MemoryStore.coreSection(context, memoryBudget) }.getOrDefault("")
+        } else ""
+        val memFile = runCatching { MemoryStore.file(context).absolutePath }.getOrDefault("")
+        val acpPrompt = if (prompt.isNotBlank() && (personaPrompt.isNotEmpty() || coreText.isNotEmpty())) {
+            buildString {
+                if (personaPrompt.isNotEmpty()) {
+                    append("[角色设定] ")
+                    append(personaPrompt)
+                    append("\n\n")
+                }
+                if (coreText.isNotEmpty()) {
+                    append("[长期记忆·核心]\n")
+                    append(coreText)
+                    append("\n")
+                    // 告诉 Agent 细节在哪、怎么读——这是"按需读取"能成立的前提
+                    if (memFile.isNotEmpty()) {
+                        append("[记忆文件] 完整记忆（含更细的记录）在 ")
+                        append(memFile)
+                        append("，需要时自行读取；有新发现值得长期记住的内容，可在核心区追加。\n\n")
+                    }
+                }
+                append(prompt)
+            }
+        } else {
+            prompt
+        }
+        val attachDir = File(context.cacheDir, "attachments").apply { mkdirs() }
+        val copiedImages = mutableListOf<Pair<String, String>>()
+        val copiedFiles = mutableListOf<TurnFileAttachment>()
+        val filePromptBlocks = mutableListOf<String>()
+
+        images.forEachIndexed { idxImg, uri ->
+            safeRunUnit("Attachment.copy") {
+                val mime = resolveAttachmentMime(uri)
+                val name = resolveAttachmentName(uri, mime, idxImg)
+                if (mime.startsWith("image/", ignoreCase = true)) {
+                    val compressed = compressImageAttachment(uri, attachDir, idxImg)
+                    if (compressed != null) {
+                        copiedImages.add(compressed to "image/jpeg")
+                    }
+                } else {
+                    val safeExt = name.substringAfterLast('.', "").takeIf { it.isNotBlank() && it.length <= 10 }
+                        ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).orEmpty()
+                    val base = name.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_").take(40).ifBlank { "file" }
+                    val outName = if (safeExt.isNotBlank()) "${base}_${System.currentTimeMillis()}_$idxImg.$safeExt" else "${base}_${System.currentTimeMillis()}_$idxImg"
+                    val outFile = File(attachDir, outName)
+                    context.contentResolver.openInputStream(uri)?.use { ins ->
+                        outFile.outputStream().use { outs -> ins.copyTo(outs) }
+                    }
+                    if (outFile.exists()) {
+                        val size = outFile.length()
+                        copiedFiles.add(TurnFileAttachment(name = name, sizeBytes = size, mime = mime, path = outFile.absolutePath))
+                        val isText = isTextAttachment(mime, safeExt)
+                        if (isText) {
+                            val maxBytes = 20 * 1024
+                            val rawBytes = outFile.inputStream().use { ins ->
+                                val buf = ByteArray(maxBytes)
+                                val read = ins.read(buf)
+                                if (read > 0) buf.copyOf(read) else ByteArray(0)
+                            }
+                            val textContent = rawBytes.toString(Charsets.UTF_8)
+                            val truncHint = if (size > maxBytes) "\n...（已截断，仅展示前 20 KB，完整文件位于 ${outFile.absolutePath}）" else ""
+                            filePromptBlocks.add("[附件] $name\n```\n$textContent$truncHint\n```")
+                        } else {
+                            filePromptBlocks.add("[附件] $name（路径：${outFile.absolutePath}），需要时用 read_file 读取")
+                        }
+                    }
+                }
+            }
+        }
+        val finalAcpPrompt = if (filePromptBlocks.isEmpty()) {
+            acpPrompt
+        } else {
+            buildString {
+                if (acpPrompt.isNotBlank()) {
+                    append(acpPrompt)
+                    append("\n\n")
+                }
+                append(filePromptBlocks.joinToString("\n\n"))
+            }
+        }
+        val paths = copiedImages.map { it.first }
+        ctx.imageFiles = copiedImages
+        // 附件信息回填用户气泡（主线程）
+        val bubble = when {
+            prompt.isNotEmpty() -> prompt
+            copiedFiles.isNotEmpty() -> "（文件）"
+            else -> "（图片）"
+        }
+        main.post {
+            val ui = idx - 1
+            if (ui >= 0) {
+                getTurn(session.id, ui)?.let { old ->
+                    setTurn(session.id, ui, old.copy(
+                        text = bubble,
+                        imagePath = paths.firstOrNull(),
+                        imagePaths = paths,
+                        files = copiedFiles,
+                    ))
+                }
+            }
+        }
+        ensureWorkspaceDocs(host)
         runPrompt(session, finalAcpPrompt, copiedImages)
     }.start()
 }

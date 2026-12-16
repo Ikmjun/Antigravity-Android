@@ -62,10 +62,11 @@ internal object ChatErrorPresenter {
      * 判据：每行都以告警符号开头，或整体命中已知规则且不算长（超长正文里的偶发命中不算）。
      */
     fun looksLikeError(text: String): Boolean {
+        // 长文本最先短路：流式每 100ms 就会拿整段正文跑一次，别先 split + 正则
+        if (text.length > 600) return false
         val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
         if (lines.isEmpty()) return false
         if (lines.all { prefix.containsMatchIn(it) }) return true
-        if (text.length > 600) return false
         return rules.any { it.pattern.containsMatchIn(text) }
     }
 

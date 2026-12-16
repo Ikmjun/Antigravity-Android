@@ -457,6 +457,11 @@ internal val mdImagePathRe = Regex("""!\[[^\]]*]\(([^)]+)\)|file://([^\s)"'<>]+\
 
 internal fun extractLocalImagePaths(text: String): List<String> {
     if (text.isEmpty()) return emptyList()
+    // 流式输出每 100ms 都会重跑本函数：先做一次 O(1) 的字符探测，绝大多数正文直接短路
+    if (!text.contains("![") && !text.contains("file://") &&
+        !text.contains(".png", true) && !text.contains(".jpg", true) &&
+        !text.contains(".jpeg", true) && !text.contains(".webp", true) && !text.contains(".gif", true)
+    ) return emptyList()
     val out = mutableListOf<String>()
     for (m in mdImagePathRe.findAll(text)) {
         val raw = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim().removePrefix("file://")
