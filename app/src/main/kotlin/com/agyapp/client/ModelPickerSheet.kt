@@ -416,8 +416,9 @@ internal fun modelCapabilityTag(title: String): String? {
     val low = title.lowercase()
     return when {
         "neon" in low -> "均衡推理"
-        "carbon" in low -> "极速响应"
-        "hydrogen" in low -> "深度思考"
+        // 官方定位：Carbon 是最深、最慢的长程推理档，Hydrogen 才是日常快速执行档
+        "carbon" in low -> "深度推理"
+        "hydrogen" in low -> "极速响应"
         "pro" in low || "orchestrator" in low -> "多模态编排"
         "flash" in low -> "轻量极速"
         else -> null
