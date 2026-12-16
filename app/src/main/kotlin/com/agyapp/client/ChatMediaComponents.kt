@@ -96,18 +96,26 @@ internal fun Thumb(path: String, onClick: () -> Unit) {
     val cached = remember(path) { thumbCache.get(path) }
     val bmp by produceState(initialValue = cached, key1 = path) {
         if (value == null) {
-            val decoded = withContext(Dispatchers.IO) { decodeSampledBitmap(path, 480) }
+            val decoded = withContext(Dispatchers.IO) { decodeSampledBitmap(path, 720) }
             if (decoded != null) thumbCache.put(path, decoded)
             value = decoded
         }
     }
     val img = bmp ?: return
+    // 按原图比例撑成大图：横图宽最多 240dp，竖图高最多 320dp（原来固定 120dp 高，横图只有一小条）
+    val ratio = (if (img.height > 0) img.width.toFloat() / img.height else 1f).coerceIn(0.2f, 5f)
+    val maxW = 240.dp
+    val maxH = 320.dp
+    val boxRatio = maxW.value / maxH.value
+    val boxW = if (ratio >= boxRatio) maxW else maxH * ratio
+    val boxH = if (ratio >= boxRatio) maxW / ratio else maxH
     Image(
         bitmap = img.asImageBitmap(),
         contentDescription = null,
+        contentScale = ContentScale.Crop,
         modifier = Modifier
             .padding(top = 6.dp)
-            .height(120.dp)
+            .size(boxW, boxH)
             .clip(CouiShape(10.dp, 3f))
             .clickable { onClick() },
     )

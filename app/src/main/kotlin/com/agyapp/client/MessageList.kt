@@ -143,7 +143,24 @@ internal fun TurnRow(
                     )
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                if (turn.text.isNotEmpty()) {
+                val mdImages = remember(turn.text) {
+                    extractLocalImagePaths(turn.text)
+                }
+                val toolImages = remember(turn.tools) {
+                    turn.tools.mapNotNull { it.imagePath }.filter { it.isNotBlank() }
+                }
+                val allImages = remember(turn.imagePaths, turn.imagePath, mdImages, toolImages) {
+                    buildList {
+                        if (turn.imagePaths.isNotEmpty()) addAll(turn.imagePaths)
+                        else turn.imagePath?.let { add(it) }
+                        addAll(mdImages)
+                        addAll(toolImages)
+                    }.distinct()
+                }
+                // 只发了图片/文件时 PromptDispatcher 写的 bubbleText 是「（图片）/（文件）」占位：
+                // 附件已经能看，这行字没必要再占一行气泡
+                val hidePlaceholder = isAttachmentPlaceholder(turn.text) && (allImages.isNotEmpty() || turn.files.isNotEmpty())
+                if (turn.text.isNotEmpty() && !hidePlaceholder) {
                     SelectionContainer {
                         androidx.compose.material3.Text(
                             text = turn.text,
@@ -153,20 +170,6 @@ internal fun TurnRow(
                         )
                     }
                 }
-                val mdImages = remember(turn.text) {
-            extractLocalImagePaths(turn.text)
-        }
-        val toolImages = remember(turn.tools) {
-            turn.tools.mapNotNull { it.imagePath }.filter { it.isNotBlank() }
-        }
-        val allImages = remember(turn.imagePaths, turn.imagePath, mdImages, toolImages) {
-            buildList {
-                if (turn.imagePaths.isNotEmpty()) addAll(turn.imagePaths)
-                else turn.imagePath?.let { add(it) }
-                addAll(mdImages)
-                addAll(toolImages)
-            }.distinct()
-        }
                 if (allImages.isNotEmpty()) {
                     ImageGallery(allImages, onImageClick)
                 }
@@ -712,4 +715,10 @@ private fun tailNonBlankLines(text: String, count: Int = 2): String {
         sb.append(picked[idx])
     }
     return sb.toString()
+}
+
+/** 「只发了图片/文件」时 PromptDispatcher 填的占位气泡文本。 */
+private fun isAttachmentPlaceholder(text: String): Boolean {
+    val t = text.trim()
+    return t == "（图片）" || t == "(图片)" || t == "（文件）" || t == "(文件)"
 }
