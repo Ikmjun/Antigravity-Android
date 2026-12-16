@@ -1,31 +1,19 @@
 package com.agyapp.client
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -36,10 +24,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Item
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -131,10 +122,61 @@ private sealed interface ToolTimelineEntry {
     ) : ToolTimelineEntry
 }
 
+/** 连续 2 条及以上「已完成且同类」的常规步骤折叠成一行；进行中 / 失败 / 带图 / 已展开的保持独立。 */
+private fun buildToolTimelineEntries(tools: List<ToolCall>): List<ToolTimelineEntry> {
+    val out = mutableListOf<ToolTimelineEntry>()
+    var i = 0
+    while (i < tools.size) {
+        val cur = tools[i]
+        val collapsible = !cur.running && !cur.failed && cur.imagePath == null && !cur.expanded
+        if (!collapsible) {
+            out.add(ToolTimelineEntry.Single(i, cur))
+            i++
+            continue
+        }
+        val title = toolDisplayName(cur.name)
+        var j = i + 1
+        while (j < tools.size) {
+            val nxt = tools[j]
+            val nxtCollapsible = !nxt.running && !nxt.failed && nxt.imagePath == null && !nxt.expanded
+            if (nxtCollapsible && toolDisplayName(nxt.name) == title) j++ else break
+        }
+        val count = j - i
+        if (count >= 2) {
+            val key = "${i}_${title}"
+            val last = tools[j - 1]
+            val sample = toolCompactDetail(last.name, last.detail)
+            out.add(ToolTimelineEntry.Group(key, title, sample, (i until j).map { it to tools[it] }))
+        } else {
+            for (k in i until j) out.add(ToolTimelineEntry.Single(k, tools[k]))
+        }
+        i = j
+    }
+    return out
+}
+
 /**
- * 工具调用时间线：自动将连续 3 条及以上「已完成且同类」的常规步骤折叠为 1 行，
- * 进行中 / 失败 / 带图 / 已展开的条目始终独立显示。
+ * 工具轨迹的白卡容器。
+ *
+ * 不用 COUI Group：Group 自带 horizontalMargin 16dp 和顶部 groupSpacing 16dp，
+ * 而 TurnRow 已经统一留了 16dp 外边距，再套一层会让卡片左右各缩 16dp、和
+ * 思考卡 / 正文对不齐。这里只保留 Group 的视觉（圆角 + 卡片底色），外边距交给宿主。
  */
+@Composable
+internal fun ToolsGroupCard(
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(CouiPageDefaults.shape)
+            .background(CouiTheme.colorScheme.card),
+        content = content,
+    )
+}
+
+/** 工具调用列表：白卡包住一组 Item。 */
 @Composable
 internal fun ToolCallTimeline(
     tools: List<ToolCall>,
@@ -142,42 +184,24 @@ internal fun ToolCallTimeline(
     onCopy: (String) -> Unit,
     onToggle: (Int) -> Unit,
 ) {
-    val expandedGroups = remember(tools.size) { mutableStateMapOf<String, Boolean>() }
-    val entries = remember(tools) {
-        buildList<ToolTimelineEntry> {
-            var i = 0
-            while (i < tools.size) {
-                val cur = tools[i]
-                val collapsible = !cur.running && !cur.failed && cur.imagePath == null && !cur.expanded
-                if (!collapsible) {
-                    add(ToolTimelineEntry.Single(i, cur))
-                    i++
-                    continue
-                }
-                val title = toolDisplayName(cur.name)
-                var j = i + 1
-                while (j < tools.size) {
-                    val nxt = tools[j]
-                    val nxtCollapsible = !nxt.running && !nxt.failed && nxt.imagePath == null && !nxt.expanded
-                    if (nxtCollapsible && toolDisplayName(nxt.name) == title) j++ else break
-                }
-                val count = j - i
-                if (count >= 2) {
-                    val key = "${i}_${title}"
-                    val last = tools[j - 1]
-                    val sample = toolCompactDetail(last.name, last.detail)
-                    add(ToolTimelineEntry.Group(key, title, sample, (i until j).map { it to tools[it] }))
-                } else {
-                    for (k in i until j) add(ToolTimelineEntry.Single(k, tools[k]))
-                }
-                i = j
-            }
-        }
+    ToolsGroupCard {
+        ToolTimelineItems(tools, onImageClick, onCopy, onToggle)
     }
+}
 
-    val cs = CouiTheme.colorScheme
-    Column(modifier = Modifier.animateContentSize(CouiMotion.ContentSizeSpring)) {
-        entries.forEach { entry ->
+/** Group 内的 Item 序列（不含 Group 外壳），宿主可把头的 Item 和它放进同一张卡。 */
+@Composable
+internal fun ToolTimelineItems(
+    tools: List<ToolCall>,
+    onImageClick: (String) -> Unit,
+    onCopy: (String) -> Unit,
+    onToggle: (Int) -> Unit,
+) {
+    val expandedGroups = remember(tools.size) { mutableStateMapOf<String, Boolean>() }
+    val entries = remember(tools) { buildToolTimelineEntries(tools) }
+    Column {
+        entries.forEachIndexed { index, entry ->
+            if (index > 0) Divider()
             when (entry) {
                 is ToolTimelineEntry.Single -> {
                     ToolCard(entry.call, onImageClick, onCopy) { onToggle(entry.index) }
@@ -193,29 +217,28 @@ internal fun ToolCallTimeline(
                             onExpand = { expandedGroups[entry.groupKey] = true },
                         )
                     } else {
-                        // 展开的组：左侧 2dp accent 竖条 + 4% 淡底，一眼看出这组到哪结束
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min)
-                                .background(cs.accent.copy(alpha = 0.04f)),
-                        ) {
-                            Box(
-                                Modifier
-                                    .width(2.dp)
-                                    .fillMaxHeight()
-                                    .background(cs.accent.copy(alpha = 0.55f)),
-                            )
-                            Column(Modifier.weight(1f)) {
-                                entry.items.forEach { (idx, call) ->
-                                    ToolCard(call, onImageClick, onCopy) { onToggle(idx) }
-                                }
-                            }
+                        entry.items.forEachIndexed { i, (idx, call) ->
+                            if (i > 0) Divider()
+                            ToolCard(call, onImageClick, onCopy) { onToggle(idx) }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** 工具徽标：COUI Text 的角色字号，10% 淡底色块。 */
+@Composable
+private fun ToolBadge(label: String, color: Color) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .clip(CouiShape(6.dp, 3f))
+            .background(color.copy(alpha = 0.10f))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    ) {
+        Text(text = label, kind = CouiTextKind.GroupFooter, color = color, maxLines = 1)
     }
 }
 
@@ -231,282 +254,190 @@ private fun CollapsedToolGroupRow(
     val (badgeLabel, badgeColor) = remember(sampleName, cs.accent, cs.onSurfaceVariant) {
         toolBadge(sampleName, cs.accent, cs.onSurfaceVariant)
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .clickable { onExpand() }
-            .padding(vertical = 2.dp),
-    ) {
-        // 与单条步骤同款的时间线：1dp 细线贯穿 + 弱化灰点
-        Box(
-            modifier = Modifier.width(18.dp).fillMaxHeight(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Box(
-                Modifier
-                    .padding(top = 7.dp)
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .background(cs.outlineVariant.copy(alpha = 0.36f)),
+    Item(
+        icon = { ToolBadge(badgeLabel, badgeColor) },
+        title = {
+            Text(
+                text = "$displayName ×$count",
+                kind = CouiTextKind.ItemTitle,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Box(
-                Modifier
-                    .padding(top = 8.dp)
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(cs.onSurfaceVariant.copy(alpha = 0.40f)),
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f).padding(bottom = 2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .clip(CouiShape(6.dp, 3f))
-                        .background(badgeColor.copy(alpha = 0.10f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                ) {
-                    androidx.compose.material3.Text(
-                        text = badgeLabel,
-                        color = badgeColor,
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                androidx.compose.material3.Text(
-                    text = "$displayName ×$count",
-                    color = cs.onSurface,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(text = "›", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-            }
-            if (sampleDetail.isNotBlank()) {
-                Spacer(Modifier.height(1.dp))
-                androidx.compose.material3.Text(
+        },
+        summary = if (sampleDetail.isNotBlank()) {
+            {
+                Text(
                     text = sampleDetail,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.92f),
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontFamily = FontFamily.Monospace,
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-    }
+        } else null,
+        trailing = {
+            androidx.compose.material3.Icon(
+                imageVector = CouiIcons.Outlined.Next,
+                contentDescription = null,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        onClick = onExpand,
+    )
 }
 
-/** 时间轴式工具调用节点：左侧细竖线串联彩色状态点，点击展开详情与输出。 */
+/** 工具调用节点：COUI Item；点开后在 summary 槽里展示命令、输出与复制入口。 */
 @Composable
 internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (String) -> Unit, onToggle: () -> Unit) {
     val cs = CouiTheme.colorScheme
-    val isDark = isSystemInDarkTheme()
     val expanded = call.expanded
+    val errColor = CouiDestructive
+    val displayName = remember(call.name) { toolDisplayName(call.name) }
+    val compactDetail = remember(call.name, call.detail) { toolCompactDetail(call.name, call.detail) }
+    val (badgeLabel, badgeColor) = remember(call.name, cs.accent, cs.onSurfaceVariant) {
+        toolBadge(call.name, cs.accent, cs.onSurfaceVariant)
+    }
     val statusText = when {
         call.running -> "运行中"
         call.failed -> "失败"
         else -> ""
     }
-    val dotAlpha = if (call.running) {
-        rememberInfiniteTransition(label = "toolDot").animateFloat(
-            initialValue = 0.3f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-            label = "alpha",
-        ).value
-    } else 1f
-    val errColor = CouiDestructive
-    val dotColor = when {
-        call.failed -> errColor
-        call.running -> cs.accent
-        // 成功是默认态，不上色：弱化灰点，把颜色留给运行中 / 失败
-        else -> cs.onSurfaceVariant.copy(alpha = 0.40f)
-    }
-
-    val displayName = remember(call.name) { toolDisplayName(call.name) }
-    val compactDetail = remember(call.name, call.detail) { toolCompactDetail(call.name, call.detail) }
-
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
         animationSpec = CouiMotion.IconRotateSpring,
         label = "toolChevron",
     )
+    val hasSummary = expanded || compactDetail.isNotEmpty() || (call.failed && call.output.isNotBlank())
 
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .clickable { onToggle() }
-            .padding(vertical = 2.dp),
-    ) {
-        // 时间线：1dp 细线从顶部贯到底，状态点压在线上面（不再点与线之间留空隙）
-        Box(
-            modifier = Modifier.width(18.dp).fillMaxHeight(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Box(
-                Modifier
-                    .padding(top = 7.dp)
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .background(cs.outlineVariant.copy(alpha = 0.36f)),
-            )
-            Box(
-                Modifier
-                    .padding(top = 8.dp)
-                    .size(if (call.running || call.failed) 8.dp else 6.dp)
-                    .graphicsLayer { alpha = if (call.running) dotAlpha else 1f }
-                    .clip(CircleShape)
-                    .background(dotColor),
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(
-            Modifier
-                .weight(1f)
-                .then(
-                    if (!call.running) Modifier.animateContentSize(CouiMotion.ContentSizeSpring)
-                    else Modifier,
-                )
-                .padding(bottom = 2.dp),
-        ) {
-            val (badgeLabel, badgeColor) = remember(call.name, cs.accent, cs.onSurfaceVariant) {
-                toolBadge(call.name, cs.accent, cs.onSurfaceVariant)
-            }
-            val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = CouiMotion.IconRotateSpring,
-        label = "toolChevron",
-    )
-
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .clip(CouiShape(6.dp, 3f))
-                        .background(badgeColor.copy(alpha = 0.10f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                ) {
-                    androidx.compose.material3.Text(
-                        text = badgeLabel,
-                        color = badgeColor,
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                androidx.compose.material3.Text(
+    Item(
+        icon = { ToolBadge(badgeLabel, badgeColor) },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
                     text = displayName,
+                    kind = CouiTextKind.ItemTitle,
                     color = cs.onSurface,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (statusText.isNotEmpty()) {
                     Spacer(Modifier.width(6.dp))
-                    androidx.compose.material3.Text(
+                    Text(
                         text = statusText,
-                        color = dotColor,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = FontWeight.Medium,
+                        kind = CouiTextKind.ItemSummary,
+                        color = if (call.failed) errColor else cs.accent,
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "›",
-                    kind = CouiTextKind.GroupFooter,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
-                )
             }
-            if (call.detail.isNotEmpty()) {
-                if (!expanded) {
-                    androidx.compose.material3.Text(
-                        text = compactDetail,
-                        color = cs.onSurfaceVariant.copy(alpha = 0.92f),
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 1.dp),
-                    )
+        },
+        summary = if (hasSummary) {
+            {
+                if (expanded) {
+                    Column {
+                        if (call.detail.isNotEmpty()) {
+                            androidx.compose.material3.Text(
+                                text = call.detail,
+                                color = cs.onSurface,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 8,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CouiShape(8.dp, 3f))
+                                    .background(cs.card.copy(alpha = 0.65f))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                        }
+                        if (call.imagePath != null) {
+                            Thumb(call.imagePath) { onImageClick(call.imagePath) }
+                        }
+                        if (call.detail.isNotEmpty() || call.output.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (call.detail.isNotEmpty()) {
+                                    Text(
+                                        text = "复制命令",
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier.clickable { onCopy(call.detail) },
+                                    )
+                                }
+                                if (call.output.isNotBlank()) {
+                                    Text(
+                                        text = "复制输出",
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = cs.accent,
+                                        modifier = Modifier.clickable { onCopy(call.output) },
+                                    )
+                                }
+                            }
+                        }
+                        if (call.output.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            val shown = call.output.trim().lines().take(24)
+                            val outShape = CouiShape(10.dp, 3f)
+                            androidx.compose.material3.Text(
+                                text = shown.joinToString("\n"),
+                                color = if (call.failed) errColor else cs.onSurfaceVariant,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(outShape)
+                                    .background(if (call.failed) errColor.copy(alpha = 0.08f) else cs.card.copy(alpha = 0.75f))
+                                    .then(if (call.failed) Modifier.border(0.7.dp, errColor.copy(alpha = 0.4f), outShape) else Modifier)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 } else {
-                    Spacer(Modifier.height(4.dp))
-                    androidx.compose.material3.Text(
-                        text = call.detail,
-                        color = cs.onSurface,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 8,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CouiShape(8.dp, 3f))
-                            .background(cs.card.copy(alpha = 0.65f))
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                    )
+                    Column {
+                        if (compactDetail.isNotEmpty()) {
+                            Text(
+                                text = compactDetail,
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (call.failed && call.output.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            val shown = call.output.trim().lines().take(3)
+                            val outShape = CouiShape(10.dp, 3f)
+                            androidx.compose.material3.Text(
+                                text = shown.joinToString("\n"),
+                                color = errColor,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(outShape)
+                                    .background(errColor.copy(alpha = 0.08f))
+                                    .border(0.7.dp, errColor.copy(alpha = 0.4f), outShape)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 }
             }
-            if (call.imagePath != null) {
-                Thumb(call.imagePath) { onImageClick(call.imagePath) }
-            }
-            if (expanded && (call.detail.isNotEmpty() || call.output.isNotBlank())) {
-                Spacer(Modifier.height(4.dp))
-                val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = CouiMotion.IconRotateSpring,
-        label = "toolChevron",
+        } else null,
+        trailing = {
+            androidx.compose.material3.Icon(
+                imageVector = CouiIcons.Outlined.Next,
+                contentDescription = null,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer { rotationZ = chevronRotation },
+            )
+        },
+        onClick = onToggle,
     )
-
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (call.detail.isNotEmpty()) {
-                        Text(
-                            text = "复制命令",
-                            kind = CouiTextKind.GroupFooter,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.clickable { onCopy(call.detail) },
-                        )
-                    }
-                    if (call.output.isNotBlank()) {
-                        Text(
-                            text = "复制输出",
-                            kind = CouiTextKind.GroupFooter,
-                            color = cs.accent,
-                            modifier = Modifier.clickable { onCopy(call.output) },
-                        )
-                    }
-                }
-            }
-            if (call.output.isNotBlank() && (expanded || call.failed)) {
-                Spacer(Modifier.height(4.dp))
-                val lines = call.output.trim().lines()
-                val shown = if (expanded) lines.take(24) else lines.take(3)
-                val outShape = CouiShape(10.dp, 3f)
-                androidx.compose.material3.Text(
-                    text = shown.joinToString("\n"),
-                    color = if (call.failed) errColor else cs.onSurfaceVariant,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(outShape)
-                        .background(if (call.failed) errColor.copy(alpha = 0.08f) else cs.card.copy(alpha = 0.75f))
-                        .then(if (call.failed) Modifier.border(0.7.dp, errColor.copy(alpha = 0.4f), outShape) else Modifier)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-        }
-    }
 }

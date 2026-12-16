@@ -279,7 +279,7 @@ internal fun TurnRow(
 
         if (turn.thoughtText.isNotBlank()) {
             val thoughtScroll = rememberScrollState()
-            // 贴底跟随：距底部 120px（约 40dp）以内视为"看最新内容"。用户上滑后自动为 false，
+            // 贴底跟随：距底部 120px（约 40dp）以内视为“看最新内容”。用户上滑后自动为 false，
             // 由 derivedStateOf 自然失效，不需要额外的锁。
             val followTail by remember(turnIndex) {
                 derivedStateOf { thoughtScroll.maxValue - thoughtScroll.value <= 120 }
@@ -290,66 +290,50 @@ internal fun TurnRow(
                     thoughtScroll.animateScrollTo(thoughtScroll.maxValue)
                 }
             }
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    // 外间距在 clip 之前：卡片之间留出 12dp 呼吸，不要两块白板焊在一起
-                    .padding(bottom = 4.dp)
-                    .clip(CouiPageDefaults.shape)
-                    .background(cs.card)
-                    .clickable(interactionSource = null, indication = null) { thoughtExpanded = !thoughtExpanded }
-                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = when {
-                            turn.running && thoughtExpanded -> "正在深度思考 · 点击收起"
-                            turn.running -> "正在深度思考…"
-                            thoughtExpanded -> "已深度思考 · 点击收起"
-                            else -> "已深度思考 · 点击展开"
-                        },
-                        kind = CouiTextKind.GroupFooter,
-                        color = if (turn.running) cs.accent else cs.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "复制",
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(start = 8.dp)
-                            .clickable {
-                                AgentHaptics.tap(hapticCtx)
-                                onCopyBlock(turn.thoughtText)
-                            }
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                    )
-                    // 单箭头语义：收起时朝下、展开后朝上；跟手风琴共用同一条 COUI 弹簧
-                    val thoughtChevron by animateFloatAsState(
-                        targetValue = if (thoughtExpanded) 270f else 90f,
-                        animationSpec = CouiExpandSpec,
-                        label = "thoughtChevron",
-                    )
-                    Icon(
-                        imageVector = CouiIcons.Outlined.Next,
-                        contentDescription = if (thoughtExpanded) "收起思考过程" else "展开思考过程",
-                        tint = Color.Unspecified,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .graphicsLayer { rotationZ = thoughtChevron },
-                    )
-                }
+            val thoughtChevron by animateFloatAsState(
+                targetValue = if (thoughtExpanded) 270f else 90f,
+                animationSpec = CouiExpandSpec,
+                label = "thoughtChevron",
+            )
+            ToolsGroupCard(Modifier.padding(bottom = 4.dp)) {
+                com.itos.coui.layout.Item(
+                    title = {
+                        Text(
+                            text = when {
+                                turn.running && thoughtExpanded -> "正在深度思考 · 点击收起"
+                                turn.running -> "正在深度思考…"
+                                thoughtExpanded -> "已深度思考 · 点击收起"
+                                else -> "已深度思考 · 点击展开"
+                            },
+                            kind = CouiTextKind.ItemTitle,
+                            color = if (turn.running) cs.accent else cs.onSurface,
+                        )
+                    },
+                    trailing = {
+                        Icon(
+                            imageVector = CouiIcons.Outlined.Next,
+                            contentDescription = if (thoughtExpanded) "收起思考过程" else "展开思考过程",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .graphicsLayer { rotationZ = thoughtChevron },
+                        )
+                    },
+                    onClick = { thoughtExpanded = !thoughtExpanded },
+                )
                 // COUI 手风琴：高度弹簧 + 淡入淡出，不再是瞬间跳开
                 AnimatedVisibility(
                     visible = thoughtExpanded,
                     enter = expandVertically(CouiExpandSpecSize) + fadeIn(CouiExpandSpec),
                     exit = shrinkVertically(CouiExpandSpecSize) + fadeOut(CouiExpandSpec),
                 ) {
-                    Column {
-                        Spacer(Modifier.height(5.dp))
+                    Column(
+                        Modifier.padding(
+                            start = CouiPageDefaults.rowPadding,
+                            end = CouiPageDefaults.rowPadding,
+                            bottom = CouiPageDefaults.contentPadding,
+                        ),
+                    ) {
                         val thoughtChunks = remember(turn.thoughtText) { chunkThoughtText(turn.thoughtText) }
                         if (thoughtChunks.size > 1) {
                             // 分段渲染 + 限高滚动：单个 Paragraph 扛几万字符排版会卡主线程
@@ -376,19 +360,29 @@ internal fun TurnRow(
                                 color = cs.onSurfaceVariant,
                             )
                         }
+                        Spacer(Modifier.height(4.dp))
+                        com.itos.coui.button.Button(
+                            text = "复制",
+                            style = com.itos.coui.button.CouiButtonStyle.Transparent,
+                            onClick = { onCopyBlock(turn.thoughtText) },
+                        )
                     }
                 }
                 if (!thoughtExpanded && turn.running) {
                     // 只从尾部反向扫描取最后两个非空行，running 时文本每帧都可能变但重算只有 O(尾部)
                     val thoughtPreview = remember(turn.thoughtText) { tailNonBlankLines(turn.thoughtText) }
                     if (thoughtPreview.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = thoughtPreview,
                             kind = CouiTextKind.GroupFooter,
                             color = cs.onSurfaceVariant.copy(alpha = 0.85f),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(
+                                start = CouiPageDefaults.rowPadding,
+                                end = CouiPageDefaults.rowPadding,
+                                bottom = CouiPageDefaults.contentPadding,
+                            ),
                         )
                     }
                 }
@@ -396,9 +390,12 @@ internal fun TurnRow(
 
         }
 
-        val shouldCollapseTools = turn.tools.size >= 3 && !turn.running
+        // 运行中也收成「已执行 N 步」头卡（前缀 ● 表示仍在执行），不再平铺整个时间线
+        val shouldCollapseTools = turn.tools.size >= 3
+        LaunchedEffect(turn.running) {
+            if (turn.running) toolsGroupExpanded = false
+        }
         if (shouldCollapseTools) {
-            // 展开态/收起态共用同一张头卡，箭头跟着手风琴走同一条 COUI 弹簧
             val toolsChevron by animateFloatAsState(
                 targetValue = if (toolsGroupExpanded) 270f else 90f,
                 animationSpec = CouiExpandSpec,
@@ -406,70 +403,59 @@ internal fun TurnRow(
             )
             val anyToolFailed = turn.tools.any { it.failed }
             val anyToolRunning = turn.tools.any { it.running }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pressBounce { toolsGroupExpanded = !toolsGroupExpanded }
-                        .padding(vertical = 8.dp),
-                ) {
-                    // 状态前缀：失败 ! / 运行中 ● / 全成功 ✓（成功不上色，只给弱化符号）
-                    androidx.compose.material3.Text(
-                        text = when {
-                            anyToolFailed -> "!"
-                            anyToolRunning -> "●"
-                            else -> "✓"
-                        },
-                        color = when {
-                            anyToolFailed -> CouiDestructive
-                            anyToolRunning -> cs.accent
-                            else -> cs.onSurfaceVariant.copy(alpha = 0.6f)
-                        },
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    androidx.compose.material3.Text(
-                        text = "已执行 ${turn.tools.size} 步",
-                        color = cs.onSurface,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = CouiIcons.Outlined.Next,
-                        contentDescription = if (toolsGroupExpanded) "收起执行轨迹" else "展开执行轨迹",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .graphicsLayer { rotationZ = toolsChevron },
-                    )
-                }
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(cs.outlineVariant.copy(alpha = 0.36f)),
+            ToolsGroupCard {
+                com.itos.coui.layout.Item(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // 状态前缀：失败 ! / 运行中 ● / 全成功 ✓（成功不上色，只给弱化符号）
+                            Text(
+                                text = when {
+                                    anyToolFailed -> "!"
+                                    anyToolRunning -> "●"
+                                    else -> "✓"
+                                },
+                                kind = CouiTextKind.GroupFooter,
+                                color = when {
+                                    anyToolFailed -> CouiDestructive
+                                    anyToolRunning -> cs.accent
+                                    else -> cs.onSurfaceVariant.copy(alpha = 0.6f)
+                                },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "已执行 ${turn.tools.size} 步",
+                                kind = CouiTextKind.ItemTitle,
+                                color = cs.onSurface,
+                            )
+                        }
+                    },
+                    trailing = {
+                        Icon(
+                            imageVector = CouiIcons.Outlined.Next,
+                            contentDescription = if (toolsGroupExpanded) "收起执行轨迹" else "展开执行轨迹",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .graphicsLayer { rotationZ = toolsChevron },
+                        )
+                    },
+                    onClick = { toolsGroupExpanded = !toolsGroupExpanded },
                 )
-            }
-            AnimatedVisibility(
-                visible = toolsGroupExpanded,
-                enter = expandVertically(CouiExpandSpecSize) + fadeIn(CouiExpandSpec),
-                exit = shrinkVertically(CouiExpandSpecSize) + fadeOut(CouiExpandSpec),
-            ) {
-                Column {
-                    ToolCallTimeline(turn.tools, onImageClick, onCopyBlock, onToggleTool)
+                AnimatedVisibility(
+                    visible = toolsGroupExpanded,
+                    enter = expandVertically(CouiExpandSpecSize) + fadeIn(CouiExpandSpec),
+                    exit = shrinkVertically(CouiExpandSpecSize) + fadeOut(CouiExpandSpec),
+                ) {
+                    Column {
+                        com.itos.coui.layout.Divider()
+                        ToolTimelineItems(turn.tools, onImageClick, onCopyBlock, onToggleTool)
+                    }
                 }
             }
         } else {
-            ToolCallTimeline(turn.tools, onImageClick, onCopyBlock, onToggleTool)
+            ToolsGroupCard {
+                ToolTimelineItems(turn.tools, onImageClick, onCopyBlock, onToggleTool)
+            }
         }
 
         if (turn.text.isNotEmpty()) {
