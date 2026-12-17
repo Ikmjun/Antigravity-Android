@@ -13,7 +13,8 @@ if [ -z "$NEW" ]; then
     exit 1
 fi
 COMMIT=0
-for a in "${@:2}"; do
+for a in "$@"; do
+    [ "$a" = "$1" ] && continue
     case "$a" in
         --commit) COMMIT=1 ;;
         *) echo "未知参数: $a" >&2; exit 1 ;;
