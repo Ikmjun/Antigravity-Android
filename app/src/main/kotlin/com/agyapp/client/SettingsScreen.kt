@@ -113,6 +113,7 @@ internal enum class SettingsPage(val title: String, val depth: Int = 1) {
     Runtime("运行环境与备份"),
     LinuxEnv("Linux 环境"),
     Agents("子代理"),
+    AddSubagent("新建子代理", depth = 2),
     DiagnosticLogs("诊断日志", depth = 2),
     CliChangelog("CLI 更新日志", depth = 2),
     AddPersona("新增自定义角色", depth = 2),
@@ -153,6 +154,7 @@ internal fun SettingsScreen(
                 SettingsPage.AddPersona -> page = SettingsPage.Personas
                 SettingsPage.AddMcp -> page = SettingsPage.Mcp
                 SettingsPage.AddWorkspace -> page = SettingsPage.Workspace
+                SettingsPage.AddSubagent -> page = SettingsPage.Agents
                 else -> page = SettingsPage.Home
             }
         }
@@ -175,6 +177,7 @@ internal fun SettingsScreen(
                 SettingsPage.AddPersona -> page = SettingsPage.Personas
                 SettingsPage.AddMcp -> page = SettingsPage.Mcp
                 SettingsPage.AddWorkspace -> page = SettingsPage.Workspace
+                SettingsPage.AddSubagent -> page = SettingsPage.Agents
                 else -> page = SettingsPage.Home
             }
         }
@@ -401,8 +404,13 @@ internal fun SettingsScreen(
                         onNavigate = { page = it },
                     )
                     SettingsPage.Agents -> SettingsLazyList(pad) {
-                        item { AgentsListPanel(s) }
+                        item { AgentsListPanel(s, onOpenCreate = { page = SettingsPage.AddSubagent }) }
                     }
+                    SettingsPage.AddSubagent -> AddSubagentScreen(
+                        s = s,
+                        pad = pad,
+                        onDone = { page = SettingsPage.Agents },
+                    )
 
                     SettingsPage.About -> AboutPanel(pad)
                 }

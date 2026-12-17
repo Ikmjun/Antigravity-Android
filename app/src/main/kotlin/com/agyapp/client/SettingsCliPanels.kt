@@ -329,14 +329,13 @@ fun PluginManagerPanel(s: AgySession) {
  * 而是直接扫描 CLI 的 agents/<name>.md 定义（见 [SubagentStore]）。
  */
 @Composable
-fun AgentsListPanel(s: AgySession) {
+fun AgentsListPanel(s: AgySession, onOpenCreate: () -> Unit = {}) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
     var agents by remember { mutableStateOf<List<SubagentDef>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var refreshNonce by remember { mutableStateOf(0) }
-    var creating by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<SubagentDef?>(null) }
     var importable by remember { mutableStateOf<List<SubagentDef>>(emptyList()) }
     val scope = rememberCoroutineScope()
@@ -420,7 +419,7 @@ fun AgentsListPanel(s: AgySession) {
                         color = cs.onSurfaceVariant,
                     )
                 },
-                onClick = { creating = true },
+                onClick = onOpenCreate,
             )
             else -> agents.forEachIndexed { idx, def ->
                 if (idx > 0) Divider()
@@ -441,7 +440,7 @@ fun AgentsListPanel(s: AgySession) {
                                 }
                                 if (def.tools.isNotEmpty()) {
                                     Text(
-                                        text = "工具：${def.tools.joinToString(" · ")}",
+                                        text = "工具：${def.tools.joinToString(" · ") { SubagentStore.toolLabel(it) }}",
                                         kind = CouiTextKind.GroupFooter,
                                         color = cs.onSurfaceVariant,
                                     )
@@ -464,7 +463,7 @@ fun AgentsListPanel(s: AgySession) {
         if (agents.isNotEmpty()) {
             Divider()
             Item(
-                title = { Text(text = "移除子代理…", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                title = { Text(text = "删除子代理", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                 onClick = { deleting = agents.firstOrNull() },
             )
         }
@@ -476,7 +475,7 @@ fun AgentsListPanel(s: AgySession) {
         Item(
             title = { Text(text = "新建子代理", kind = CouiTextKind.ItemTitle, color = cs.accent) },
             summary = { Text(text = "填写名称、描述、工具与系统提示词，保存为 agents/<name>.md", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
-            onClick = { creating = true },
+            onClick = onOpenCreate,
         )
         Divider()
         Item(
@@ -509,20 +508,6 @@ fun AgentsListPanel(s: AgySession) {
         )
     }
 
-    if (creating) {
-        AddSubagentDialog(
-            onDismiss = { creating = false },
-            onSave = { name, desc, tools, body ->
-                scope.launch {
-                    val ok = withContext(Dispatchers.IO) { SubagentStore.save(name, desc, tools, body) }
-                    creating = false
-                    Toast.makeText(ctx, if (ok) "已保存子代理：$name" else "保存失败", Toast.LENGTH_SHORT).show()
-                    if (ok) refreshNonce++
-                }
-            },
-        )
-    }
-
     deleting?.let { target ->
         Dialog(
             onDismissRequest = { deleting = null },
@@ -548,63 +533,6 @@ fun AgentsListPanel(s: AgySession) {
                 kind = CouiTextKind.ItemSummary,
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-            )
-        }
-    }
-}
-
-/** 新建子代理的 COUI 对话框：名称、描述、工具多选、系统提示词。 */
-@Composable
-private fun AddSubagentDialog(
-    onDismiss: () -> Unit,
-    onSave: (name: String, desc: String, tools: List<String>, body: String) -> Unit,
-) {
-    val cs = CouiTheme.colorScheme
-    var name by remember { mutableStateOf("") }
-    var desc by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf("") }
-    val tools = remember { mutableStateListOf<String>() }
-    val allTools = remember { SubagentStore.allTools() }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        title = "新建子代理",
-        dismissAction = CouiDialogAction("取消", onClick = onDismiss),
-        confirmAction = CouiDialogAction(
-            text = "保存",
-            style = CouiButtonStyle.Primary,
-            enabled = name.isNotBlank(),
-            onClick = { onSave(name.trim(), desc.trim(), tools.toList(), body) },
-        ),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 420.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            com.itos.coui.textfield.TextField(value = name, onValueChange = { name = it }, placeholder = "名称（如 code-reviewer）")
-            com.itos.coui.textfield.TextField(value = desc, onValueChange = { desc = it }, placeholder = "描述（什么时候用这个子代理）")
-            Text(text = "可用工具（可多选）", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
-            allTools.forEach { t ->
-                Item(
-                    title = { Text(text = t, kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                    trailing = {
-                        Switch(
-                            checked = tools.contains(t),
-                            onCheckedChange = { on -> if (on) tools.add(t) else tools.remove(t) },
-                        )
-                    },
-                    onClick = { if (tools.contains(t)) tools.remove(t) else tools.add(t) },
-                )
-            }
-            com.itos.coui.textfield.TextField(
-                value = body,
-                onValueChange = { body = it },
-                placeholder = "系统提示词（这个子代理的角色与做事方式）",
-                modifier = Modifier.fillMaxWidth().height(120.dp),
             )
         }
     }

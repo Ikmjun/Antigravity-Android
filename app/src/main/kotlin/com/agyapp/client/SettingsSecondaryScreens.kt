@@ -23,6 +23,7 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 全屏二级页：诊断日志（最近 80 行）。 */
@@ -394,6 +395,134 @@ internal fun AddWorkspaceScreen(
                         s.addWorkspace(label.trim(), host.trim())
                         Toast.makeText(ctx, "已添加工作区：${label.trim()}", Toast.LENGTH_SHORT).show()
                         onDone()
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 全屏二级页：新建子代理（COUI Group + 标题输入 TextField + Checkbox 多选 + 保存）。 */
+@Composable
+internal fun AddSubagentScreen(
+    s: AgySession,
+    pad: PaddingValues,
+    onDone: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val cs = CouiTheme.colorScheme
+    var name by remember { mutableStateOf("") }
+    var desc by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+    val tools = remember { mutableStateListOf("read_file") }
+    val allTools = remember { SubagentStore.allTools() }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    SettingsLazyList(pad) {
+        item {
+            Group(title = "基本信息", footer = "名称不能为空；保存为 ~/.gemini/config/agents/<name>.md") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    com.itos.coui.textfield.TextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = name,
+                        onValueChange = { name = it },
+                        title = "名称",
+                        placeholder = "例如 code-reviewer（建议英文，用于选择时显示）",
+                        maxLines = 1,
+                    )
+                    com.itos.coui.textfield.TextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = desc,
+                        onValueChange = { desc = it },
+                        title = "描述",
+                        placeholder = "什么时候该用这个子代理",
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        item {
+            Group(
+                title = "可用工具",
+                footer = "默认只勾选读取文件；需要它改文件或跑命令再打开对应项。",
+            ) {
+                allTools.forEachIndexed { idx, tool ->
+                    if (idx > 0) Divider()
+                    val checked = tools.contains(tool)
+                    Item(
+                        title = {
+                            Text(
+                                text = SubagentStore.toolLabel(tool),
+                                kind = CouiTextKind.ItemTitle,
+                                color = cs.onSurface,
+                            )
+                        },
+                        summary = {
+                            Text(
+                                text = SubagentStore.toolSummary(tool) + "（" + tool + "）",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                        },
+                        trailing = {
+                            com.itos.coui.checkbox.Checkbox(checked = checked)
+                        },
+                        onClick = { if (checked) tools.remove(tool) else tools.add(tool) },
+                    )
+                }
+            }
+        }
+        item {
+            Group(title = "系统提示词", footer = "这个子代理的角色、边界与做事方式。") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    com.itos.coui.textfield.TextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = body,
+                        onValueChange = { body = it },
+                        placeholder = "你是代码审查助手，负责检查改动中的正确性与风险……",
+                        minLines = 6,
+                        maxLines = 12,
+                    )
+                }
+            }
+        }
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    text = "取消",
+                    style = CouiButtonStyle.Secondary,
+                    modifier = Modifier.weight(1f),
+                    onClick = onDone,
+                )
+                Button(
+                    text = if (saving) "保存中…" else "保存子代理",
+                    style = CouiButtonStyle.Primary,
+                    enabled = !saving && name.trim().isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        saving = true
+                        val n = name.trim()
+                        val d = desc.trim()
+                        val b = body.trim()
+                        val list = tools.toList()
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching { SubagentStore.save(n, d, list, b) }.getOrDefault(false)
+                            }
+                            saving = false
+                            Toast.makeText(
+                                ctx,
+                                if (ok) "已保存子代理：$n（新会话生效）" else "保存失败，请检查运行时环境",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            if (ok) onDone()
+                        }
                     },
                 )
             }

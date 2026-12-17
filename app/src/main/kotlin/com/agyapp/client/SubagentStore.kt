@@ -155,6 +155,27 @@ internal object SubagentStore {
 
     fun allTools(): List<String> = KNOWN_TOOLS
 
+    /** 工具的中文说明：列表里显示中文，写入 frontmatter 时用英文 ID。 */
+    fun toolLabel(id: String): String = when (id) {
+        "read_file" -> "读取文件"
+        "write_file" -> "写入文件"
+        "edit_file" -> "编辑文件"
+        "run_command" -> "执行命令"
+        "search_web" -> "联网搜索"
+        "manage_task" -> "任务管理"
+        else -> id
+    }
+
+    fun toolSummary(id: String): String = when (id) {
+        "read_file" -> "查看文件内容、搜索文件"
+        "write_file" -> "新建或覆盖文件"
+        "edit_file" -> "修改文件内容"
+        "run_command" -> "执行终端命令"
+        "search_web" -> "联网搜索与网页抓取"
+        "manage_task" -> "创建/更新任务清单"
+        else -> id
+    }
+
     /** 列出可导入的 Claude Code 子代理（~/.claude/agents/<name>.md）。 */
     fun importableFromClaude(): List<SubagentDef> {
         val dirs = listOf(
