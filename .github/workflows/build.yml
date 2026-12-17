@@ -44,6 +44,20 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
+      # 固定签名证书：secrets 里存了构建机的 debug.keystore（base64）。
+      # 没有它时 CI 每次用随机 debug 密钥，用户装新版本会报签名不一致。
+      - name: Expose signing secrets
+        run: |
+          if [ -n "${{ secrets.AGY_KEYSTORE_B64 }}" ]; then
+            echo "AGY_KEYSTORE_B64=${{ secrets.AGY_KEYSTORE_B64 }}" >> "$GITHUB_ENV"
+            echo "AGY_KEYSTORE_PASSWORD=${{ secrets.AGY_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "AGY_KEY_ALIAS=${{ secrets.AGY_KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "AGY_KEY_PASSWORD=${{ secrets.AGY_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "using fixed signing keystore"
+          else
+            echo "no AGY_KEYSTORE_B64 secret; falling back to debug signing"
+          fi
+
       # 仓库里的 gradle.properties 指向了本机 arm64 的 aapt2（tools/bin/aapt2），
       # 在 x86-64 的 runner 上不存在。这里用 -P 覆盖为空，让 AGP 使用 maven 自带的 aapt2。
       - name: Create local.properties
