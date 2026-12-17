@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -323,23 +324,41 @@ fun PluginManagerPanel(s: AgySession) {
 
 /**
  * 子代理列表子页（COUI 原生 Group + Item）。
+ *
+ * 数据不是来自 `antigravity agents`（实测该命令不输出内容、还会让界面一直转圈），
+ * 而是直接扫描 CLI 的 agents/<name>.md 定义（见 [SubagentStore]）。
  */
 @Composable
 fun AgentsListPanel(s: AgySession) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
-    val clipboard = LocalClipboardManager.current
-    var agents by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var agents by remember { mutableStateOf<List<SubagentDef>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var refreshNonce by remember { mutableStateOf(0) }
+    var creating by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<SubagentDef?>(null) }
+    var importable by remember { mutableStateOf<List<SubagentDef>>(emptyList()) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(refreshNonce) {
         loading = true
-        agents = withContext(Dispatchers.IO) { s.agentsList() }
+        loadError = null
+        val r = withContext(Dispatchers.IO) {
+            runCatching {
+                val host = s.workspaces.getOrNull(s.workIndex)?.host
+                SubagentStore.list(ctx, host)
+            }
+        }
         loading = false
+        r.onSuccess { agents = it }
+        r.onFailure { loadError = it.message ?: "读取失败" }
     }
 
-    Group(title = "当前子代理") {
+    Group(
+        title = "当前子代理",
+        footer = if (s.selectedAgent.isNotBlank()) "新会话生效" else null,
+    ) {
         Item(
             title = {
                 Text(
@@ -369,13 +388,6 @@ fun AgentsListPanel(s: AgySession) {
                             Toast.makeText(ctx, "已恢复默认主代理，新会话生效", Toast.LENGTH_SHORT).show()
                         },
                     )
-                } else {
-                    Button(
-                        text = if (loading) "读取中…" else "刷新",
-                        style = CouiButtonStyle.Secondary,
-                        enabled = !loading,
-                        onClick = { refreshNonce++ },
-                    )
                 }
             },
         )
@@ -383,7 +395,18 @@ fun AgentsListPanel(s: AgySession) {
 
     Spacer(Modifier.height(12.dp))
 
-    Group(title = "可用子代理（${agents.size}）") {
+    Group(
+        title = "可用子代理（${agents.size}）",
+        headerActions = {
+            Button(
+                text = if (loading) "读取中…" else "刷新",
+                style = CouiButtonStyle.Secondary,
+                enabled = !loading,
+                onClick = { refreshNonce++ },
+            )
+        },
+        footer = loadError?.let { "读取失败：$it（点右上角刷新重试）" },
+    ) {
         when {
             loading -> Item(
                 title = { Text(text = "正在读取子代理列表…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
@@ -392,42 +415,197 @@ fun AgentsListPanel(s: AgySession) {
                 title = { Text(text = "暂无自定义子代理", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                 summary = {
                     Text(
-                        text = "当前 CLI 未检测到自定义子代理，对话将默认使用内置主代理。配置自定义子代理后可点击上方「刷新」重新读取。",
+                        text = "还没有可用的自定义子代理，对话将默认使用内置主代理。可以点下方「新建子代理」创建一个。",
                         kind = CouiTextKind.ItemSummary,
                         color = cs.onSurfaceVariant,
                     )
                 },
+                onClick = { creating = true },
             )
-            else -> agents.forEachIndexed { idx, (name, desc) ->
+            else -> agents.forEachIndexed { idx, def ->
                 if (idx > 0) Divider()
-                val active = s.selectedAgent == name
+                val active = s.selectedAgent == def.name
                 Item(
                     title = {
                         Text(
-                            text = if (active) "$name（当前）" else name,
+                            text = if (active) "✓ ${def.name}" else def.name,
                             kind = CouiTextKind.ItemTitle,
-                            color = if (active) cs.accent else cs.onSurface,
+                            color = cs.onSurface,
                         )
                     },
-                    summary = if (desc.isNotBlank()) {
-                        { Text(text = desc, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) }
+                    summary = if (def.description.isNotBlank() || def.tools.isNotEmpty()) {
+                        {
+                            Column {
+                                if (def.description.isNotBlank()) {
+                                    Text(text = def.description, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                                }
+                                if (def.tools.isNotEmpty()) {
+                                    Text(
+                                        text = "工具：${def.tools.joinToString(" · ")}",
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     } else null,
                     trailing = {
-                        Button(
-                            text = "复制",
-                            style = CouiButtonStyle.Secondary,
-                            onClick = {
-                                clipboard.setText(AnnotatedString(name))
-                                Toast.makeText(ctx, "已复制 $name", Toast.LENGTH_SHORT).show()
-                            },
-                        )
+                        if (active) {
+                            Text(text = "当前", kind = CouiTextKind.ItemValue, color = cs.accent)
+                        }
                     },
                     onClick = {
-                        s.updateCliSettings(selectedAgent = name)
-                        Toast.makeText(ctx, "已设为子代理：$name（新会话生效）", Toast.LENGTH_SHORT).show()
+                        s.updateCliSettings(selectedAgent = def.name)
+                        Toast.makeText(ctx, "已设为子代理：${def.name}（新会话生效）", Toast.LENGTH_SHORT).show()
                     },
                 )
             }
+        }
+        if (agents.isNotEmpty()) {
+            Divider()
+            Item(
+                title = { Text(text = "移除子代理…", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                onClick = { deleting = agents.firstOrNull() },
+            )
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    Group(title = "管理与导入") {
+        Item(
+            title = { Text(text = "新建子代理", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+            summary = { Text(text = "填写名称、描述、工具与系统提示词，保存为 agents/<name>.md", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            onClick = { creating = true },
+        )
+        Divider()
+        Item(
+            title = { Text(text = "从 Claude Code 导入", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+            summary = {
+                Text(
+                    text = if (importable.isEmpty()) "扫描 ~/.claude/agents/*.md（暂时没有找到）"
+                    else "发现 ${importable.size} 个子代理，点击导入",
+                    kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant,
+                )
+            },
+            onClick = {
+                scope.launch {
+                    val found = withContext(Dispatchers.IO) { SubagentStore.importableFromClaude() }
+                    importable = found
+                    if (found.isEmpty()) {
+                        Toast.makeText(ctx, "没有找到 ~/.claude/agents/*.md", Toast.LENGTH_SHORT).show()
+                    } else {
+                        var ok = 0
+                        withContext(Dispatchers.IO) {
+                            found.forEach { d ->
+                                if (SubagentStore.save(d.name, d.description, SubagentStore.mapClaudeTools(d.tools), d.body)) ok++
+                            }
+                        }
+                        Toast.makeText(ctx, "已导入 $ok 个子代理", Toast.LENGTH_SHORT).show()
+                        refreshNonce++
+                    }
+                }
+            },
+        )
+    }
+
+    if (creating) {
+        AddSubagentDialog(
+            onDismiss = { creating = false },
+            onSave = { name, desc, tools, body ->
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { SubagentStore.save(name, desc, tools, body) }
+                    creating = false
+                    Toast.makeText(ctx, if (ok) "已保存子代理：$name" else "保存失败", Toast.LENGTH_SHORT).show()
+                    if (ok) refreshNonce++
+                }
+            },
+        )
+    }
+
+    deleting?.let { target ->
+        Dialog(
+            onDismissRequest = { deleting = null },
+            title = "移除子代理",
+            dismissAction = CouiDialogAction("取消", onClick = { deleting = null }),
+            confirmAction = CouiDialogAction(
+                text = "移除",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    val d = target
+                    deleting = null
+                    scope.launch {
+                        if (d != null) withContext(Dispatchers.IO) { SubagentStore.delete(d) }
+                        if (s.selectedAgent == d?.name) s.updateCliSettings(selectedAgent = "")
+                        Toast.makeText(ctx, "已移除 ${d?.name ?: ""}", Toast.LENGTH_SHORT).show()
+                        refreshNonce++
+                    }
+                },
+            ),
+        ) {
+            Text(
+                text = "确定删除子代理「${target.name}」的定义文件吗？删除后需要重新创建才能使用。",
+                kind = CouiTextKind.ItemSummary,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** 新建子代理的 COUI 对话框：名称、描述、工具多选、系统提示词。 */
+@Composable
+private fun AddSubagentDialog(
+    onDismiss: () -> Unit,
+    onSave: (name: String, desc: String, tools: List<String>, body: String) -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    var name by remember { mutableStateOf("") }
+    var desc by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+    val tools = remember { mutableStateListOf<String>() }
+    val allTools = remember { SubagentStore.allTools() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        title = "新建子代理",
+        dismissAction = CouiDialogAction("取消", onClick = onDismiss),
+        confirmAction = CouiDialogAction(
+            text = "保存",
+            style = CouiButtonStyle.Primary,
+            enabled = name.isNotBlank(),
+            onClick = { onSave(name.trim(), desc.trim(), tools.toList(), body) },
+        ),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            com.itos.coui.textfield.TextField(value = name, onValueChange = { name = it }, placeholder = "名称（如 code-reviewer）")
+            com.itos.coui.textfield.TextField(value = desc, onValueChange = { desc = it }, placeholder = "描述（什么时候用这个子代理）")
+            Text(text = "可用工具（可多选）", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+            allTools.forEach { t ->
+                Item(
+                    title = { Text(text = t, kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    trailing = {
+                        Switch(
+                            checked = tools.contains(t),
+                            onCheckedChange = { on -> if (on) tools.add(t) else tools.remove(t) },
+                        )
+                    },
+                    onClick = { if (tools.contains(t)) tools.remove(t) else tools.add(t) },
+                )
+            }
+            com.itos.coui.textfield.TextField(
+                value = body,
+                onValueChange = { body = it },
+                placeholder = "系统提示词（这个子代理的角色与做事方式）",
+                modifier = Modifier.fillMaxWidth().height(120.dp),
+            )
         }
     }
 }
