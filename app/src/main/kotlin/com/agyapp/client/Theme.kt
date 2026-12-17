@@ -19,16 +19,21 @@ val ScreenTitleStyle = TextStyle(
     lineHeight = 38.sp,
 )
 
+/**
+ * 顶栏标题：必须继承 COUI 顶栏通过 ProvideCouiContent 下发的 LocalCouiTextStyle，
+ * 否则 LargeTopAppBar 的「大标题 → 小标题」缩放/收起不会生效（规格要求 title 槽继承组件样式）。
+ */
 @Composable
 fun ScreenTitle(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = CouiTheme.colorScheme.onSurface,
 ) {
+    val style = com.itos.coui.theme.LocalCouiTextStyle.current
     Text(
         text = text,
         modifier = modifier,
-        style = ScreenTitleStyle,
+        style = if (style.fontSize == androidx.compose.ui.unit.TextUnit.Unspecified) ScreenTitleStyle else style,
         color = color,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

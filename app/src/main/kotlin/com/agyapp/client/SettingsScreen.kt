@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -85,6 +86,8 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
+import com.itos.coui.topappbar.CouiTopAppBarDefaults
+import com.itos.coui.topappbar.LargeTopAppBar
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
 import java.text.SimpleDateFormat
@@ -202,10 +205,14 @@ internal fun SettingsScreen(
             s.runtimeReady,
         ).count { it }
 
+        // COUI 大标题折叠：设置页用 LargeTopAppBar + 滚动连接，滚动时大标题收为小标题，
+        // 正文顶部不再被 30sp 固定标题压住（此前用固定 TopAppBar 的 52dp 高度 + 30sp 标题导致遮挡）
+        val appBarScroll = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior()
         Scaffold(
             topBar = {
-                TopAppBar(
+                LargeTopAppBar(
                     useCouiBlur = true,
+                    scrollBehavior = appBarScroll,
                     title = { ScreenTitle(text = page.title) },
                     navigationIcon = {
                         if (Build.VERSION.SDK_INT >= 34) {
@@ -240,6 +247,9 @@ internal fun SettingsScreen(
             // AnimatedContent 默认会按内容尺寸测量，过渡期间可能把子节点放到无界高度下，
             // 里面是 LazyColumn（SettingsLazyList）就会崩在 checkScrollableContainerConstraints。
             // 显式 fillMaxSize 给它一个有界约束，同时让页面撑满。
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalSettingsTopBarScroll provides Modifier.nestedScroll(appBarScroll.nestedScrollConnection),
+            ) {
             AnimatedContent(
                 targetState = page,
                 modifier = Modifier.fillMaxSize(),
@@ -398,6 +408,7 @@ internal fun SettingsScreen(
                 }
                 }
             }
+            }
 
             SettingsDialogHost(s = s, ctx = ctx, state = dlg)
         }
@@ -410,8 +421,10 @@ internal fun SettingsLazyList(
     content: LazyListScope.() -> Unit,
 ) {
     val overscroll = rememberCouiOverscrollEffect()
+    // 大标题折叠连接：内容滚动时顶栏跟着收放
+    val nested = LocalSettingsTopBarScroll.current
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().then(nested),
         overscrollEffect = overscroll,
         contentPadding = PaddingValues(
             top = pad.calculateTopPadding() + 4.dp,
@@ -420,6 +433,9 @@ internal fun SettingsLazyList(
         content = content,
     )
 }
+
+/** 设置页顶栏的折叠滚动连接；没有时（独立页面）为空 Modifier。 */
+internal val LocalSettingsTopBarScroll = androidx.compose.runtime.compositionLocalOf<Modifier> { Modifier }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

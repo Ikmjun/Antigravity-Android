@@ -308,6 +308,7 @@ internal fun RuntimePanel(
     val cs = CouiTheme.colorScheme
     SettingsLazyList(pad) {
                         item {
+                            Spacer(Modifier.height(8.dp))
                             var compilingArt by remember { mutableStateOf(false) }
                             Group(title = "流畅度优化") {
                                 SettingItem(
@@ -391,8 +392,9 @@ internal fun RuntimePanel(
                             Group(title = "会话维护") {
                                 SettingItem(
                                     title = "清理服务端会话",
-                                    value = s.serverSessionCount?.let { "服务端 $it 条 · 清理" } ?: "清理",
-                                    valueColor = cs.onSurfaceVariant,
+                                    value = "清理",
+                                    valueColor = cs.accent,
+                                    summary = s.serverSessionCount?.let { "服务端共 $it 条会话记录" },
                                     onClick = { dlg.pendingCleanServer = true },
                                 )
                                 Divider()
@@ -409,7 +411,7 @@ internal fun RuntimePanel(
                             // 更新类操作收成两行四颗按钮；不再把 CLI 的原始 stderr 当 footer
                             Group(
                                 title = "备份与更新",
-                                footer = "运行时位于 /data/local/tmp/agy/bin/antigravity。",
+                                footer = "运行时位于 /data/local/tmp/agy/bin/antigravity",
                             ) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -424,6 +426,7 @@ internal fun RuntimePanel(
                                             text = if (s.initializing) "处理中…" else "检查更新",
                                             onClick = { s.updateRuntime() },
                                             enabled = !s.initializing,
+                                            style = CouiButtonStyle.Primary,
                                         )
                                         Button(
                                             modifier = Modifier.weight(1f),
@@ -432,9 +435,12 @@ internal fun RuntimePanel(
                                                 s.initializing -> "处理中…"
                                                 else -> "重装运行时"
                                             },
-                                            onClick = { s.downloadRuntime() },
+                                            // 破坏性操作：二次确认后再覆盖运行时
+                                            onClick = {
+                                                dlg.pendingReinstallRuntime = true
+                                            },
                                             enabled = !s.initializing,
-                                            style = CouiButtonStyle.Primary,
+                                            style = CouiButtonStyle.Secondary,
                                         )
                                     }
                                     // 下载/重装期间用 COUI 的锥光进度条给出确定进度，不再只靠按钮文字变

@@ -106,6 +106,7 @@ internal class SettingsDialogState {
     var pendingDeleteWorkspace by mutableStateOf<String?>(null)
     var pendingDeleteMcp by mutableStateOf<String?>(null)
     var pendingCleanServer by mutableStateOf(false)
+    var pendingReinstallRuntime by mutableStateOf(false)
     var showLoginDialog by mutableStateOf(false)
     var newMcp by mutableStateOf(false)
     var newWorkspace by mutableStateOf(false)
@@ -478,6 +479,30 @@ internal fun SettingsDialogHost(
                 ) {
                     Text(
                         text = "确定移除「$mcp」吗？",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            if (state.pendingReinstallRuntime) {
+                Dialog(
+                    onDismissRequest = { state.pendingReinstallRuntime = false },
+                    title = "重装运行时",
+                    dismissAction = CouiDialogAction("取消", onClick = { state.pendingReinstallRuntime = false }),
+                    confirmAction = CouiDialogAction(
+                        text = "重装",
+                        style = CouiButtonStyle.Primary,
+                        onClick = {
+                            state.pendingReinstallRuntime = false
+                            s.downloadRuntime()
+                        },
+                    ),
+                ) {
+                    Text(
+                        text = "将重新下载并覆盖 /data/local/tmp/agy 里的运行时（安装包约 33 MB，解压后约 242 MB），" +
+                            "不会删除登录态。确定继续？",
                         kind = CouiTextKind.ItemSummary,
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),

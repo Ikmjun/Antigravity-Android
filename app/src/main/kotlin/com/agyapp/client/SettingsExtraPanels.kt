@@ -385,7 +385,10 @@ fun ProcessHealthCard() {
     LaunchedEffect(Unit) { reload() }
 
     val staleCount = list.count { it.stale }
-    Group(title = "进程体检（${list.size} 个相关，${staleCount} 个失效）") {
+    Group(
+        title = "进程体检",
+        footer = "相关进程 ${list.size} 个 · 失效 ${staleCount} 个",
+    ) {
         if (loading) {
             Item(
                 title = { Text(text = "正在扫描 PTY / CLI 进程…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
@@ -429,12 +432,19 @@ fun ProcessHealthCard() {
         Item(
             title = {
                 Text(
-                    text = "一键清理失效进程",
+                    text = "清理失效进程",
                     kind = CouiTextKind.ItemTitle,
-                    color = if (staleCount > 0) ThemeTokens.danger(isDark) else cs.accent,
+                    color = if (staleCount > 0) cs.onSurface else cs.onSurfaceVariant,
                 )
             },
-            summary = { Text(text = "仅清理失效 PTY/孤儿进程，不影响正常 ACP", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            summary = {
+                Text(
+                    text = if (staleCount > 0) "$staleCount 个失效进程，仅清理 PTY/孤儿，不影响正常 ACP"
+                    else "当前没有失效进程，仅清理 PTY/孤儿，不影响正常 ACP",
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurfaceVariant,
+                )
+            },
             onClick = {
                 scope.launch {
                     val res = withContext(Dispatchers.IO) {
