@@ -104,6 +104,18 @@ App 的插件页会自动检测并标注这三档状态（可用 / 待授权 / �
 
 > 换言之：**这是 Google 的政策限制，不是本 App 的缺陷，也无法在客户端侧绕过。**
 
+## 致谢
+
+- **[Mangi-11](https://github.com/Mangi-11)** 与 **Eta** 项目：[Mangi-11/Eta](https://github.com/Mangi-11/Eta)（GPL-3.0）  
+  本应用的虚拟屏控制、定时任务与触感反馈等部分代码移植自 Eta，感谢作者的开源与出色工作。
+
+  <a href="https://github.com/Mangi-11/Eta"><img src="https://github.com/Mangi-11.png" width="72" height="72" alt="Mangi-11" /></a>
+
+- **DroidGravity**（[dharshan-X/droidgravity](https://github.com/dharshan-X/droidgravity)）：`Utils.kt` 部分实现与 resolv.conf 重定向思路
+- **COUI-Kit**（[itoseo/COUI-Kit](https://github.com/itoseo/COUI-Kit)）：界面组件库
+
+完整第三方组件与许可证见 [NOTICE](NOTICE) 与 [OSS_LICENSES.md](OSS_LICENSES.md)。
+
 ## License
 
 [GPL-3.0](LICENSE)
