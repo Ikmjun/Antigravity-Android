@@ -552,6 +552,33 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                 }
             }
             val req = PermRequest(id, tool?.optString("name").orEmpty(), tool?.optString("title").orEmpty(), opts)
+
+            // 定时任务能力边界：任务级关掉的类别在审批层直接拒绝（任务跑在后台，不能弹窗等人）。
+            val permAcpSid = p.optString("sessionId")
+            val permSessionId = if (permAcpSid.isNotEmpty()) {
+                acpSessions.entries.firstOrNull { it.value == permAcpSid }?.key
+            } else null
+            val taskCaps = permSessionId?.let { sessionCapabilities[it] }
+            if (taskCaps != null) {
+                val callDetail = buildString {
+                    append(tool?.optString("title").orEmpty())
+                    tool?.optJSONObject("args")?.let { a ->
+                        a.keys().asSequence().forEach { k -> append(' ').append(a.optString(k)) }
+                    }
+                }
+                val reason = com.agyapp.client.scheduler.ScheduledTaskCapabilityGate
+                    .denialReason(taskCaps, req.tool.ifBlank { req.title }, callDetail)
+                if (reason != null) {
+                    val deny = opts.firstOrNull {
+                        it.first.contains("reject", true) || it.first.contains("deny", true) ||
+                            it.first.contains("cancel", true)
+                    }?.first ?: opts.lastOrNull()?.first
+                    noteBlockedTool(req.tool.ifBlank { req.title })
+                    if (deny != null) approveAs(req.requestId, deny)
+                    return
+                }
+            }
+
             // C：工具软开关。被禁用的工具直接拒绝，并记住给模型一句提示；
             // 勾过「自动允许」的工具直接放行，不再打扰用户。
             val policy = ToolPolicyStore.get(context)

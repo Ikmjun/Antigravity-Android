@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -50,6 +52,9 @@ internal fun AboutPanel(pad: PaddingValues) {
     var checking by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateResult?>(null) }
     val ossSheet = remember { mutableStateOf(false) }
+    val ackSheet = remember { mutableStateOf(false) }
+    var diagBusy by remember { mutableStateOf(false) }
+    val diagScope = rememberCoroutineScope()
 
     fun openUrl(url: String) {
         runCatching {
@@ -79,6 +84,29 @@ internal fun AboutPanel(pad: PaddingValues) {
                     valueColor = cs.onSurfaceVariant,
                     showArrow = true,
                     onClick = { openUrl(OssLicenses.APP_LICENSE_URL) },
+                )
+                Divider()
+                SettingItem(
+                    title = "导出诊断包",
+                    value = if (diagBusy) "打包中…" else "日志 / 崩溃 / 设置（脱敏）",
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.Share,
+                    showArrow = true,
+                    onClick = {
+                        if (diagBusy) return@SettingItem
+                        diagBusy = true
+                        diagScope.launch {
+                            val file = withContext(Dispatchers.IO) {
+                                runCatching { DiagnosticsPackage.build(ctx) }.getOrNull()
+                            }
+                            diagBusy = false
+                            if (file != null) {
+                                DiagnosticsPackage.share(ctx, file)
+                            } else {
+                                android.widget.Toast.makeText(ctx, "诊断包生成失败", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
                 )
                 Divider()
                 SettingItem(
@@ -127,6 +155,15 @@ internal fun AboutPanel(pad: PaddingValues) {
                 )
                 Divider()
                 SettingItem(
+                    title = "致谢",
+                    value = "Eta · DroidGravity · COUI-Kit",
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.Favorite,
+                    showArrow = true,
+                    onClick = { ackSheet.value = true },
+                )
+                Divider()
+                SettingItem(
                     title = "项目主页",
                     value = "GitHub",
                     valueColor = cs.accent,
@@ -142,6 +179,7 @@ internal fun AboutPanel(pad: PaddingValues) {
                     onClick = { openUrl("$PROJECT_URL/issues") },
                 )
                 OssLicensesSheet(visible = ossSheet)
+                AcknowledgementsSheet(visible = ackSheet)
             }
         }
     }

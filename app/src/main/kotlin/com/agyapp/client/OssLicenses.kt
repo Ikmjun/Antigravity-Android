@@ -18,6 +18,43 @@ internal object OssLicenses {
     const val APP_LICENSE = "GNU General Public License v3.0"
     const val APP_LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 
+    /** 致谢条目：项目/作者、头像、链接、感谢语。 */
+    data class Acknowledgement(
+        val name: String,
+        val author: String,
+        val url: String,
+        val license: String,
+        val thanks: String,
+        val avatarUrl: String = "",
+    )
+
+    val acknowledgements: List<Acknowledgement> = listOf(
+        Acknowledgement(
+            name = "Eta",
+            author = "Mangi-11",
+            url = "https://github.com/Mangi-11/Eta",
+            license = "GPL-3.0",
+            thanks = "本应用的虚拟屏控制、定时任务与触感反馈等部分代码移植自 Eta。感谢作者的开源与出色工作。",
+            avatarUrl = "https://github.com/Mangi-11.png",
+        ),
+        Acknowledgement(
+            name = "DroidGravity",
+            author = "dharshan-X",
+            url = "https://github.com/dharshan-X/droidgravity",
+            license = "Apache-2.0",
+            thanks = "Utils.kt 部分实现与 resolv.conf 重定向思路参考该项目。",
+            avatarUrl = "https://github.com/dharshan-X.png",
+        ),
+        Acknowledgement(
+            name = "COUI-Kit",
+            author = "itoseo",
+            url = "https://github.com/itoseo/COUI-Kit",
+            license = "MPL-2.0",
+            thanks = "界面组件库，本应用的视觉规范与组件都来自它。",
+            avatarUrl = "https://github.com/itoseo.png",
+        ),
+    )
+
     val components: List<OssComponent> = listOf(
         OssComponent(
             name = "AndroidX Core",

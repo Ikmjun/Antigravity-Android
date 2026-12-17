@@ -261,7 +261,10 @@ fun ScheduledTaskEditor(
     var delivery by remember(key) { mutableStateOf(draft.deliveryMode) }
     var browser by remember(key) { mutableStateOf(draft.capabilities.browserTools) }
     var deviceRead by remember(key) { mutableStateOf(draft.capabilities.deviceReadTools) }
+    var deviceAction by remember(key) { mutableStateOf(draft.capabilities.deviceActionTools) }
     var terminal by remember(key) { mutableStateOf(draft.capabilities.terminalTools) }
+    var mcp by remember(key) { mutableStateOf(draft.capabilities.mcpTools) }
+    var gui by remember(key) { mutableStateOf(draft.capabilities.guiTools) }
 
     val schedule = ScheduledTaskSchedule(
         kind = kind,
@@ -546,7 +549,10 @@ fun ScheduledTaskEditor(
         }
 
         item {
-            Group(title = "能力边界") {
+            Group(
+                title = "能力边界",
+                footer = "只能在全局开关基础上收窄；关掉的能力在审批层直接拒绝，不会弹窗打扰",
+            ) {
                 com.itos.coui.layout.Item(
                     title = { Text(text = "网页搜索", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                     trailing = { Switch(checked = browser, onCheckedChange = { browser = it }) },
@@ -560,9 +566,34 @@ fun ScheduledTaskEditor(
                 )
                 com.itos.coui.layout.Divider()
                 com.itos.coui.layout.Item(
+                    title = { Text(text = "设备动作（修改设置/发短信等）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    trailing = { Switch(checked = deviceAction, onCheckedChange = { deviceAction = it }) },
+                    onClick = { deviceAction = !deviceAction },
+                )
+                com.itos.coui.layout.Divider()
+                com.itos.coui.layout.Item(
                     title = { Text(text = "终端与文件", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                     trailing = { Switch(checked = terminal, onCheckedChange = { terminal = it }) },
                     onClick = { terminal = !terminal },
+                )
+                com.itos.coui.layout.Divider()
+                com.itos.coui.layout.Item(
+                    title = { Text(text = "MCP 插件", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    trailing = { Switch(checked = mcp, onCheckedChange = { mcp = it }) },
+                    onClick = { mcp = !mcp },
+                )
+                com.itos.coui.layout.Divider()
+                com.itos.coui.layout.Item(
+                    title = { Text(text = "控屏操作（phone-ctl）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    summary = {
+                        Text(
+                            text = "默认关闭：熄屏/锁屏时后台安全运行",
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurfaceVariant,
+                        )
+                    },
+                    trailing = { Switch(checked = gui, onCheckedChange = { gui = it }) },
+                    onClick = { gui = !gui },
                 )
             }
         }
@@ -615,7 +646,10 @@ fun ScheduledTaskEditor(
                                     capabilities = draft.capabilities.copy(
                                         browserTools = browser,
                                         deviceReadTools = deviceRead,
+                                        deviceActionTools = deviceAction,
                                         terminalTools = terminal,
+                                        mcpTools = mcp,
+                                        guiTools = gui,
                                     ),
                                     nextRunAt = if (enabled) nextRun else null,
                                 ),

@@ -67,6 +67,57 @@ import kotlinx.coroutines.withContext
 internal object PluginAuth {
 
     private val AUTH_SUBCOMMANDS = listOf("auth login")
+
+    /**
+     * 用户提供的自定义 Google OAuth 客户端（可选）。
+     *
+     * 为什么需要：gmail / gdrive / gdocs / gsheets / gslides 这几个插件的权限属于 Google
+     * Restricted Scopes，官方客户端的 OAuth ID 没通过安全评估，一律 `403 restricted_client`。
+     * 用户可以自己到 Google Cloud 建一个 OAuth 客户端（Desktop 类型），把自建范围里加上
+     * 对应权限，并在测试模式下添加自己的账号，再通过 CLI 的
+     * `auth login --client-id <id> --client-secret <secret>` 走自己的客户端登录。
+     *
+     * 存在 SharedPreferences `agy_plugin_oauth`（只存本机，不外传）。
+     */
+    private const val PREFS = "agy_plugin_oauth"
+    private const val KEY_CLIENT_ID = "client_id"
+    private const val KEY_CLIENT_SECRET = "client_secret"
+
+    data class CustomOAuth(val clientId: String, val clientSecret: String) {
+        val configured: Boolean get() = clientId.isNotBlank() && clientSecret.isNotBlank()
+    }
+
+    fun loadCustomOAuth(pluginName: String): CustomOAuth {
+        val ctx = com.agyapp.client.AppCtx.get() ?: return CustomOAuth("", "")
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return CustomOAuth(
+            clientId = sp.getString("${pluginName}_$KEY_CLIENT_ID", "")?.trim().orEmpty(),
+            clientSecret = sp.getString("${pluginName}_$KEY_CLIENT_SECRET", "")?.trim().orEmpty(),
+        )
+    }
+
+    fun saveCustomOAuth(pluginName: String, clientId: String, clientSecret: String) {
+        val ctx = com.agyapp.client.AppCtx.get() ?: return
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("${pluginName}_$KEY_CLIENT_ID", clientId.trim())
+            .putString("${pluginName}_$KEY_CLIENT_SECRET", clientSecret.trim())
+            .apply()
+    }
+
+    fun clearCustomOAuth(pluginName: String) {
+        val ctx = com.agyapp.client.AppCtx.get() ?: return
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove("${pluginName}_$KEY_CLIENT_ID")
+            .remove("${pluginName}_$KEY_CLIENT_SECRET")
+            .apply()
+    }
+
+    /** 拼接自定义客户端的命令行参数；未配置返回空串。 */
+    fun customOAuthArgs(pluginName: String): String {
+        val c = loadCustomOAuth(pluginName)
+        if (!c.configured) return ""
+        return "--client-id ${shq(c.clientId)} --client-secret ${shq(c.clientSecret)}"
+    }
     private val SUCCESS_MARKERS = listOf("Authentication successful", "Credentials saved")
 
     fun looksSuccess(out: String) = SUCCESS_MARKERS.any { out.contains(it, ignoreCase = true) }
@@ -106,8 +157,9 @@ internal object PluginAuth {
                 t.contains("invalid_scope") ->
                 AuthFailure(
                     title = "Google 拒绝了这个插件申请的权限",
-                    action = "这不是网络或账号问题，重试也没用。该插件需要的权限属于 Google 的受限范围，" +
-                        "官方客户端没有申请资格。只能等插件方解决，或换用不需要这些权限的插件",
+                    action = "该插件需要的权限属于 Google 的受限范围（Restricted Scopes），官方客户端没有申请资格。" +
+                        "可以在下方填写你自己的 Google OAuth 客户端（Google Cloud → 凭据 → OAuth 客户端 ID，类型选「桌面应用」），" +
+                        "用自建客户端重新授权即可；或者换成不需要这些权限的插件",
                     kind = AuthFailure.Kind.ScopeRestricted,
                 )
 
@@ -260,11 +312,20 @@ internal object PluginAuth {
         prepare(pluginName)
         val cli = cliPath(pluginName) ?: return null
         val env = envFor(proxyUrl)
+        val extra = customOAuthArgs(pluginName)
         for (sub in AUTH_SUBCOMMANDS) {
-            runCatching { startProcess("$env $cli $sub") }.getOrNull()?.let { return it }
+            val cmd = if (extra.isNotEmpty()) "$env $cli $sub $extra" else "$env $cli $sub"
+            runCatching { startProcess(cmd) }.getOrNull()?.let { return it }
         }
         return null
     }
+
+    /**
+     * 该插件的授权是否被 Google 的 Restricted Scope 挡住。
+     * 只有官方客户端会碰到；用户配置了自定义 OAuth 客户端时不再算「无解」。
+     */
+    fun isRestrictedByGoogle(pluginName: String): Boolean =
+        pluginName.lowercase() in setOf("gmail", "gdrive", "gdocs", "gsheets", "gslides")
 
     /** 从一行输出里扫出 OAuth 授权 URL；没有返回 null。 */
     fun extractUrl(line: String): String? {
@@ -363,6 +424,16 @@ internal fun PluginAuthSheet(
     var statusLoggedIn by remember(pluginName) { mutableStateOf(false) }
     val outBuf = remember(pluginName) { StringBuilder() }   // 常驻 reader 独占写入，submitCode 只读
     val codeState = rememberTextFieldState("")
+    // 自定义 OAuth 客户端（给被 Google Restricted Scope 挡住的 Google 插件用）
+    var oauthNonce by remember(pluginName) { mutableStateOf(0) }
+    val savedOAuth = remember(pluginName, oauthNonce) { PluginAuth.loadCustomOAuth(pluginName) }
+    val cidState = rememberTextFieldState(savedOAuth.clientId)
+    val secretState = rememberTextFieldState(savedOAuth.clientSecret)
+    LaunchedEffect(pluginName, oauthNonce) {
+        cidState.edit { replace(0, length, savedOAuth.clientId) }
+        secretState.edit { replace(0, length, savedOAuth.clientSecret) }
+    }
+    var showCustomOAuth by remember(pluginName) { mutableStateOf(PluginAuth.isRestrictedByGoogle(pluginName)) }
 
     fun openBrowser(u: String) {
         runCatching {
@@ -391,7 +462,7 @@ internal fun PluginAuthSheet(
     }
 
     // 主流程：清旧凭证 → 起登录 → 常驻读 stdout → 开浏览器 → 轮询状态
-    LaunchedEffect(pluginName) {
+    LaunchedEffect(pluginName, oauthNonce) {
         loading = true
         err = null
         result = null
@@ -550,6 +621,50 @@ internal fun PluginAuthSheet(
 
             err?.let {
                 Text(text = it, kind = CouiTextKind.ItemSummary, color = CouiDestructive)
+            }
+
+            // 被 Google Restricted Scope 拦住的插件：给一条自建 OAuth 客户端的路
+            if (showCustomOAuth || savedOAuth.configured) {
+                Text(
+                    text = "使用自己的 Google OAuth 客户端（可选）",
+                    kind = CouiTextKind.ItemTitle,
+                    color = cs.onSurface,
+                )
+                Text(
+                    text = "在 Google Cloud 控制台 → API 和服务 → 凭据 → 创建 OAuth 客户端 ID，类型选「桌面应用」，" +
+                        "把返回的客户端 ID 与密钥填在这里，再点「保存并重试授权」。填过一次后会自动记住。",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                )
+                InputField(cidState, "OAuth Client ID（xxx.apps.googleusercontent.com）")
+                InputField(secretState, "OAuth Client Secret")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        text = "保存并重试授权",
+                        style = CouiButtonStyle.Secondary,
+                        enabled = cidState.text.isNotBlank() && secretState.text.isNotBlank(),
+                        onClick = {
+                            PluginAuth.saveCustomOAuth(pluginName, cidState.text.toString(), secretState.text.toString())
+                            oauthNonce++
+                        },
+                    )
+                    if (savedOAuth.configured) {
+                        Button(
+                            text = "清除自定义客户端",
+                            style = CouiButtonStyle.Secondary,
+                            onClick = {
+                                PluginAuth.clearCustomOAuth(pluginName)
+                                oauthNonce++
+                            },
+                        )
+                    }
+                }
+            } else {
+                Button(
+                    text = "填自定义 Google OAuth 客户端",
+                    style = CouiButtonStyle.Secondary,
+                    onClick = { showCustomOAuth = true },
+                )
             }
 
             url?.let { u ->

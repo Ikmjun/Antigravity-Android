@@ -110,10 +110,6 @@ class MainActivity : ComponentActivity() {
                                 settingsInitialPage = SettingsPage.Home
                                 showSettings = true
                             },
-                            onOpenAccountSettings = {
-                                settingsInitialPage = SettingsPage.Home
-                                showSettings = true
-                            },
                         )
                     }
                 }

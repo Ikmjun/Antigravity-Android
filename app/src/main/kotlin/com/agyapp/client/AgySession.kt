@@ -282,6 +282,8 @@ class AgySession(internal val context: Context) {
 
     internal var client: AcpClient? = null
     internal val acpSessions = HashMap<String, String>()   // 我们的会话 id -> ACP session id
+    /** 定时任务运行中的会话 → 该任务的能力边界（审批层据此裁剪），任务结束时移除 */
+    internal val sessionCapabilities = java.util.concurrent.ConcurrentHashMap<String, com.agyapp.client.scheduler.ScheduledTaskCapabilities>()
     /** 已下发给 ACP 的模型：同一个 acp session 不重复 notify set_model */
     internal val acpModelSynced = HashMap<String, String>()
     internal val runs = HashMap<String, RunCtx>()          // 我们的会话 id -> 进行中的 run

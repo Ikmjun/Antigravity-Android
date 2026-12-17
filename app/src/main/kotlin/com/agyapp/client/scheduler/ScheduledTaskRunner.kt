@@ -29,8 +29,9 @@ import java.util.concurrent.TimeUnit
  * 会话；这里走 `AgySession.start(session, …)`（内部已支持非当前会话，回合写在 `session.turns`），
  * 后台跑完用户界面不会被顶掉。
  *
- * 任务级能力裁剪（`capabilities.guiTools` 等）暂未接入：agyapp 的工具开关由外部 CLI 的全局
- * 配置决定，单任务收窄需要 CLI 侧支持，先记录在此不做假实现。
+ * 任务级能力裁剪（`capabilities.guiTools` 等）在 ACP 审批层生效：运行前把任务的
+ * capabilities 挂到 [AgySession.sessionCapabilities]，`session/request_permission`
+ * 会按 [ScheduledTaskCapabilityGate] 拒掉被关掉的类别（后台跑不能弹窗等人）。
  */
 internal object ScheduledTaskRunner {
 
@@ -115,8 +116,11 @@ internal object ScheduledTaskRunner {
             return
         }
 
+        // 任务级能力边界：审批层按这个裁剪，任务跑完/中断时清掉
+        session.sessionCapabilities[target.id] = task.capabilities
         val started = runCatching { onMain { session.start(target, task.buildPrompt(), emptyList()) } }
         if (started.isFailure) {
+            session.sessionCapabilities.remove(target.id)
             val msg = started.exceptionOrNull()?.message ?: "启动失败"
             finish(ctx, task.id, ScheduledTaskRunStatus.FAILED, msg, target.id)
             return
@@ -161,6 +165,7 @@ internal object ScheduledTaskRunner {
             ScheduledTaskRunStatus.CANCELLED -> "已取消"
             else -> compact(text)
         }
+        session.sessionCapabilities.remove(target.id)
         finish(ctx, task.id, status, summary, target.id)
     }
 

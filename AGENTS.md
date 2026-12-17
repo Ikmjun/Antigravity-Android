@@ -9,48 +9,40 @@
 
 ## 构建
 
-先用 `uname -m` 之外的方式判断环境：**如果你在 FoldAgy 里工作（本机只有 mksh、没有 JDK/Gradle），
-必须走 chroot；如果已经在 Eta 的 Debian 环境内，可直接用 build.sh。**
-
-### FoldAgy 环境下（推荐，最容易踩坑）
-
-本机 `/data/local/tmp/fold_agy/bin` 里只有 `agy`、`bash`、`ffmpeg`，**没有 java / gradle / aapt2**。
-构建必须在 Eta 的 Debian chroot 里跑：
+### 在 Eta 的 Debian 环境内（日常路径）
 
 ```sh
-sh /data/local/tmp/fold_agy/workspace/build-agyapp.sh          # 增量构建（秒级）
-sh /data/local/tmp/fold_agy/workspace/build-agyapp.sh clean    # 清理后全量
-sh /data/local/tmp/fold_agy/workspace/build-agyapp.sh release   # 构建并装机
+cd /workspace/agyapp
+sh scripts/build_mem.sh       # 扩容 + 回收内存，日常用这个
+sh build.sh assembleDebug     # 调试包
+sh build.sh assembleFast      # 性能包（debuggable=false）
 ```
 
-等价的手动写法：
+产物：`app/build/outputs/apk/debug/app-debug.apk`、`app/build/outputs/apk/fast/app-fast.apk`。
+增量 15 秒级，第一次构建会慢一些。改动后先保证编译通过。
+
+### 在 FoldAgy 或其它没有工具链的环境里
+
+必须走 Eta 的 Debian chroot：
 
 ```sh
 /data/local/tmp/chroot-eta.sh sh -lc 'cd /workspace/agyapp && sh scripts/build_mem.sh'
 ```
 
-注意：
-- chroot 脚本的参数是「命令 + 参数」，**不能把整串 shell 塞进第一个参数**，
-  要写成 `sh -lc '...'`，否则会报 `env: 'xxx': No such file or directory`。
-- chroot 里的工程路径是 `/workspace/agyapp`；FoldAgy 侧同一目录是
-  `/data/local/tmp/eta/agyapp`（工作区里的 `agyapp` 软链指向它）。
-- 这个路径依赖 Eta 的 Debian rootfs
-  （`/data/data/io.github.mangi.eta.coexist/files/terminal/debian/rootfs`），
-  删掉该 rootfs 后构建会失败。
-
-### 已有完整工具链时（Eta 的 Linux 环境内）
-
-```sh
-sh build.sh assembleDebug     # 调试包
-sh build.sh assembleFast      # 性能包（debuggable=false）
-sh scripts/build_mem.sh       # 带内存回收与耗时统计，日常用这个
-```
-
-产物：`app/build/outputs/apk/<variant>/app-debug.apk` 或 `app-fast.apk`。
-
-改动后先确保编译通过。
+注意：chroot 的参数是「命令 + 参数」，**不能把整串 shell 塞进第一个参数**，要写成 `sh -lc '...'`；
+chroot 里的工程路径是 `/workspace/agyapp`；这个路径依赖 Eta 的 Debian rootfs
+（`/data/data/io.github.mangi.eta.coexist/files/terminal/debian/rootfs`），删掉 rootfs 后构建会失败。
 
 ## 发版
+
+一键脚本（推荐）：
+
+```sh
+sh scripts/bump_version.sh 0.2.8   # 改 versionCode+1 / versionName、生成日志草稿并校验
+sh scripts/release.sh v0.2.8      # 打 tag、推送（CI 收到 tag 后自动构建并发布 Release）
+```
+
+手工：
 
 1. 改 `app/build.gradle.kts`：`versionName` 与 `versionCode` 同步递增。
 2. 写 `.github/release-notes-vX.Y.Z.md`（CI 优先用它当 Release 正文）。
@@ -63,6 +55,14 @@ sh scripts/build_mem.sh       # 带内存回收与耗时统计，日常用这个
    ```
 
    tag 推送后 GitHub Actions 自动构建 debug + fast 并发布 Release。
+
+### 签名（发布包必须）
+
+- CI 从 Secrets 读固定签名密钥：`AGY_KEYSTORE_B64`（构建机 `/root/.android/debug.keystore` 的
+  base64）、`AGY_KEYSTORE_PASSWORD`、`AGY_KEY_ALIAS`、`AGY_KEY_PASSWORD`。
+- 证书 SHA-256 固定为 `d0780cbf45fbe54ac399538048bbe345c9b4ea05c885e3ff28f3c4b73b76b79b`。
+  改掉这套 secrets 会导致用户无法覆盖安装（INSTALL_FAILED_UPDATE_INCOMPATIBLE）。
+- 本机 `~/.android/debug.keystore` 与 CI 是同一把（`keytool -list -v` 可查）。
 
 ## 运行时数据
 
