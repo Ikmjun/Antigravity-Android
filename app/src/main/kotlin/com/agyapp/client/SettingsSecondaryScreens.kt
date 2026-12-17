@@ -421,25 +421,25 @@ internal fun AddSubagentScreen(
 
     SettingsLazyList(pad) {
         item {
-            Group(title = "基本信息", footer = "名称不能为空；保存为 ~/.gemini/config/agents/<name>.md") {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    com.itos.coui.textfield.TextField(
-                        modifier = Modifier.fillMaxWidth(),
-                        value = name,
-                        onValueChange = { name = it },
-                        title = "名称",
-                        placeholder = "例如 code-reviewer（建议英文，用于选择时显示）",
-                        maxLines = 1,
-                    )
-                    com.itos.coui.textfield.TextField(
-                        modifier = Modifier.fillMaxWidth(),
-                        value = desc,
-                        onValueChange = { desc = it },
-                        title = "描述",
-                        placeholder = "什么时候该用这个子代理",
-                        maxLines = 1,
-                    )
-                }
+            Group(title = "名称", footer = "必填；建议用英文，列表中按它显示。保存路径 ~/.gemini/config/agents/<name>.md") {
+                com.itos.coui.textfield.UnderlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "例如 code-reviewer",
+                    maxLines = 1,
+                )
+            }
+        }
+        item {
+            Group(title = "描述", footer = "什么时候该用这个子代理，一句话即可。") {
+                com.itos.coui.textfield.UnderlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
+                    value = desc,
+                    onValueChange = { desc = it },
+                    placeholder = "例如 检查改动中的正确性与风险",
+                    maxLines = 1,
+                )
             }
         }
         item {
@@ -475,33 +475,32 @@ internal fun AddSubagentScreen(
         }
         item {
             Group(title = "系统提示词", footer = "这个子代理的角色、边界与做事方式。") {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    com.itos.coui.textfield.TextField(
-                        modifier = Modifier.fillMaxWidth(),
-                        value = body,
-                        onValueChange = { body = it },
-                        placeholder = "你是代码审查助手，负责检查改动中的正确性与风险……",
-                        minLines = 6,
-                        maxLines = 12,
-                    )
-                }
+                com.itos.coui.textfield.UnderlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
+                    value = body,
+                    onValueChange = { body = it },
+                    placeholder = "你是代码审查助手，负责检查改动中的正确性与风险……",
+                    minLines = 5,
+                    maxLines = 10,
+                )
             }
         }
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
                     text = "取消",
-                    style = CouiButtonStyle.Secondary,
-                    modifier = Modifier.weight(1f),
+                    style = CouiButtonStyle.Transparent,
+                    modifier = Modifier.weight(0.6f),
                     onClick = onDone,
                 )
                 Button(
-                    text = if (saving) "保存中…" else "保存子代理",
+                    text = if (saving) "保存中…" else "保存",
                     style = CouiButtonStyle.Primary,
                     enabled = !saving && name.trim().isNotEmpty(),
                     modifier = Modifier.weight(1f),
