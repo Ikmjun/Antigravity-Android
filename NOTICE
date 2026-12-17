@@ -4,6 +4,37 @@ agyapp
 Copyright 2026 agyapp contributors
 
 This product includes software developed by third parties, as listed below.
+agyapp as a whole is distributed under the GNU General Public License v3.0
+(see `LICENSE`), because it contains code derived from GPL-3.0 licensed
+projects listed below.
+
+---
+
+## Eta
+
+- Project: Eta (Android 系统级 AI 助手与移动设备 Agent)
+- Source: https://github.com/Mangi-11/Eta
+- Author: Mangi-11 and Eta contributors
+- License: GNU General Public License v3.0 (GPL-3.0)
+
+The following parts of agyapp are ported from / derived from Eta's source code:
+
+- `app/src/main/kotlin/com/agyapp/client/virtualdisplay/`
+  — 虚拟屏控制逻辑，移植自 `io.github.mangi.eta.agent.virtualdisplay`
+- `app/src/main/kotlin/com/agyapp/client/VirtualDisplayManager.kt`
+  — 虚拟屏对外门面，委托给移植自 Eta 的 `VirtualDisplayController`
+- `app/src/main/kotlin/com/agyapp/client/scheduler/`
+  and `app/src/main/kotlin/com/agyapp/client/scheduled/`
+  — 定时任务调度、存储、执行与界面，基于 Eta 的
+  `io.github.mangi.eta.agent.scheduler` 与 `ScheduledTasksScreen` 移植
+- `app/src/main/kotlin/com/agyapp/client/AgentHaptics.kt`
+  — 触感反馈语义复刻自 Eta
+- `app/src/main/kotlin/com/agyapp/client/MemoryStore.kt`
+  — 默认记忆字数预算与 Eta 的 32000 字上限对齐
+
+These components are distributed under GPL-3.0. Modifications: package
+migration, adaptation to agyapp's session/runtime layer, removal of Eta's
+resource system, and Kotlin API adjustments.
 
 ---
 

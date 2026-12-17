@@ -106,4 +106,4 @@ App 的插件页会自动检测并标注这三档状态（可用 / 待授权 / �
 
 ## License
 
-[Apache-2.0](LICENSE)
+[GPL-3.0](LICENSE)

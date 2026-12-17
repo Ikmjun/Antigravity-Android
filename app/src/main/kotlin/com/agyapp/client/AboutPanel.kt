@@ -74,6 +74,14 @@ internal fun AboutPanel(pad: PaddingValues) {
                 )
                 Divider()
                 SettingItem(
+                    title = "许可证",
+                    value = "GPL-3.0",
+                    valueColor = cs.onSurfaceVariant,
+                    showArrow = true,
+                    onClick = { openUrl(OssLicenses.APP_LICENSE_URL) },
+                )
+                Divider()
+                SettingItem(
                     title = "检查更新",
                     value = when {
                         checking -> "检查中…"

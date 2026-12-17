@@ -15,8 +15,8 @@ internal data class OssComponent(
 internal object OssLicenses {
 
     /** 本应用自身的许可证。 */
-    const val APP_LICENSE = "Apache License 2.0"
-    const val APP_LICENSE_URL = "https://www.apache.org/licenses/LICENSE-2.0"
+    const val APP_LICENSE = "GNU General Public License v3.0"
+    const val APP_LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 
     val components: List<OssComponent> = listOf(
         OssComponent(
@@ -82,6 +82,13 @@ internal object OssLicenses {
             version = "随构建工具链",
             license = "Apache-2.0",
             url = "https://github.com/JetBrains/kotlin",
+        ),
+        OssComponent(
+            name = "Eta（代码移植：虚拟屏 / 定时任务 / 触感）",
+            version = "—",
+            license = "GPL-3.0",
+            url = "https://github.com/Mangi-11/Eta",
+            note = "虚拟屏、定时任务、触感等代码移植自 Eta（Mangi-11/Eta，GPL-3.0）；本应用因此整体以 GPL-3.0 发布",
         ),
         OssComponent(
             name = "DroidGravity",
