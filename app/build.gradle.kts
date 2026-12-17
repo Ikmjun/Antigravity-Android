@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -28,13 +31,27 @@ android {
                 storePassword = System.getenv("AGY_KEYSTORE_PASSWORD") ?: ""
                 keyAlias = System.getenv("AGY_KEY_ALIAS") ?: ""
                 keyPassword = System.getenv("AGY_KEY_PASSWORD") ?: ""
+            } else {
+                // CI 里没有现成文件：把 secrets 里的 base64 keystore 落到临时文件再用，
+                // 保证每次 CI 构建的签名证书一致（否则 debug 签名每次随机生成，
+                // 用户装新版本会报 INSTALL_FAILED_UPDATE_INCOMPATIBLE）。
+                val b64 = System.getenv("AGY_KEYSTORE_B64") ?: ""
+                if (b64.isNotBlank()) {
+                    val out = File(project.layout.buildDirectory.get().asFile, "ci-signing.jks")
+                    out.parentFile.mkdirs()
+                    out.writeBytes(Base64.getDecoder().decode(b64.trim()))
+                    storeFile = out
+                    storePassword = System.getenv("AGY_KEYSTORE_PASSWORD") ?: "android"
+                    keyAlias = System.getenv("AGY_KEY_ALIAS") ?: "androiddebugkey"
+                    keyPassword = System.getenv("AGY_KEY_PASSWORD") ?: "android"
+                }
             }
         }
     }
 
     // 有外部 keystore 就用 shared，否则用 debug 默认签名（开源仓库裸构建可跑）
-    val releaseSigning = if (System.getenv("AGY_KEYSTORE")?.isNotBlank() == true
-        && file(System.getenv("AGY_KEYSTORE")!!).exists()) signingConfigs.getByName("shared")
+    val sharedReady = signingConfigs.getByName("shared").storeFile != null
+    val releaseSigning = if (sharedReady) signingConfigs.getByName("shared")
         else signingConfigs.getByName("debug")
 
     buildTypes {
