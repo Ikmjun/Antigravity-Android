@@ -82,8 +82,8 @@ internal fun QuotaBottomSheet(
                 weeklyPct = cWeekly,
                 weeklyReset = detail.claudeWeeklyReset,
                 isDark = isDark,
-                // CLI 对当前套餐不含的模型组也会返回 100%，但两个重置时间都为空
-                unavailable = detail.claude5hReset.isBlank() && detail.claudeWeeklyReset.isBlank(),
+                // 套餐不含该模型组时，CLI usage 根本不会输出这一组的行（pct 为 null）
+                unavailable = detail.claude5hPct == null && cWeekly == null,
             )
             QuotaGroup(
                 title = "Gemini 模型组",
@@ -92,7 +92,7 @@ internal fun QuotaBottomSheet(
                 weeklyPct = gWeekly,
                 weeklyReset = detail.geminiWeeklyReset,
                 isDark = isDark,
-                unavailable = detail.gemini5hReset.isBlank() && detail.geminiWeeklyReset.isBlank(),
+                unavailable = detail.gemini5hPct == null && gWeekly == null,
             )
         }
     }
