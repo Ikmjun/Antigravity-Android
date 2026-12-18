@@ -67,7 +67,7 @@ internal fun AcknowledgementsSheet(visible: MutableState<Boolean>) {
         ) {
             Group(
                 title = "感谢这些开源项目",
-                footer = "agyapp 以 GPL-3.0 发布，离不开下面这些项目打下的基础。",
+                footer = "agyapp 以 GPL-3.0 发布，以下项目为其奠定了基础。",
             ) {
                 OssLicenses.acknowledgements.forEachIndexed { index, ack ->
                     if (index > 0) Divider()

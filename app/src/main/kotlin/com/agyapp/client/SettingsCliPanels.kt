@@ -186,13 +186,13 @@ fun PluginManagerPanel(s: AgySession) {
     ) {
         Item(
             title = { Text(text = "安装插件", kind = CouiTextKind.ItemTitle, color = cs.accent) },
-            summary = { Text(text = "输入插件名，或从本地 zip 包安装", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            summary = { Text(text = "输入插件名，或选择本地 zip 包", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
             onClick = { showInstallDialog = true },
         )
         Divider()
         Item(
             title = { Text(text = "从文件安装（.zip）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-            summary = { Text(text = "选本地插件包，交给运行时校验并安装", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            summary = { Text(text = "选择本地插件包，由运行时校验后安装", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
             onClick = { zipPicker.launch("application/zip") },
         )
         Divider()
@@ -203,7 +203,7 @@ fun PluginManagerPanel(s: AgySession) {
         Divider()
         Item(
             title = { Text(text = "修复插件网络", kind = CouiTextKind.ItemTitle, color = cs.accent) },
-            summary = { Text(text = "给已装插件的二进制打 resolv.conf 补丁并重写 DNS（登录报错时点一下）", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            summary = { Text(text = "修补插件二进制的 resolv.conf 并重写 DNS（登录报错时使用）", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
             onClick = {
                 statusMsg = "正在修复…"
                 kotlin.concurrent.thread {

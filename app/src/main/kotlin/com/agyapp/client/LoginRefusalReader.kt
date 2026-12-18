@@ -86,7 +86,7 @@ internal object LoginRefusalReader {
                 append("· 账号所在地区暂不支持 Antigravity\n")
                 append("· 账号未完成身份验证（手机号 / 年龄验证等）\n")
                 append("· 账号属于组织或学校托管账号，而非个人账号\n\n")
-                append("换一个正常的个人 Google 账号登录即可。")
+                append("请改用普通的个人 Google 账号。")
             }
         }
 

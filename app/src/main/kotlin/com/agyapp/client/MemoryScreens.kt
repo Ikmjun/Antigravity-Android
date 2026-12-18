@@ -265,7 +265,7 @@ internal fun MemoryPanelContent(
                         },
                         summary = {
                             Text(
-                                text = "点击上方「快速追加一条」添加常用偏好、设备信息或项目规范，助手将在每次对话中自动记住。",
+                                text = "点「快速追加一条」添加常用偏好、设备信息或项目规范，之后每次对话都会带上。",
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.onSurfaceVariant,
                             )
@@ -413,7 +413,7 @@ internal fun MemoryAddScreen(
         item {
             Group(
                 title = "分类标签",
-                footer = "保存时将自动附加 [$selectedTag] 前缀，方便按分类筛选。",
+                footer = "保存时自动加上 [$selectedTag] 前缀，便于按分类筛选。",
             ) {
                 FlowRow(
                     modifier = Modifier

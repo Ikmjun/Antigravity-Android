@@ -82,7 +82,7 @@ internal object ChatErrorPresenter {
             ChatErrorKind.ThirdPartyQuota -> ChatErrorInfo(
                 kind = kind,
                 title = "Claude / GPT 额度已用尽",
-                detail = listOfNotNull(restore, "可以换 Gemini 模型继续，或等额度恢复后再试。").joinToString("，"),
+                detail = listOfNotNull(restore, "可改用 Gemini 模型，或待额度恢复后重试。").joinToString("，"),
                 raw = raw,
                 canRetry = true,
                 canSwitchModel = true,
@@ -106,7 +106,7 @@ internal object ChatErrorPresenter {
             ChatErrorKind.ContentSafety -> ChatErrorInfo(
                 kind = kind,
                 title = "这轮输出被内容安全策略拦截",
-                detail = "平台把生成的整段内容拦下了，常见原因是输出过长或触发过滤。可以把需求拆小再试，或换个模型。",
+                detail = "平台拦截了整段输出，通常因输出过长或命中内容过滤。可拆分需求或更换模型。",
                 raw = raw,
                 canRetry = true,
                 canSwitchModel = true,
@@ -114,7 +114,7 @@ internal object ChatErrorPresenter {
             ChatErrorKind.RetriesExhausted -> ChatErrorInfo(
                 kind = kind,
                 title = "服务端多次重试都失败了",
-                detail = "同一请求重试 4 次仍未成功，通常是输出过长或内容触发过滤。建议把需求拆小，或换个模型再试。",
+                detail = "同一请求重试 4 次仍失败，多因输出过长或触发过滤。建议拆分需求或更换模型。",
                 raw = raw,
                 canRetry = true,
                 canSwitchModel = true,
@@ -139,7 +139,7 @@ internal object ChatErrorPresenter {
                 kind = kind,
                 title = "会话建立失败",
                 detail = buildString {
-                    append("没能和 Antigravity 建立起对话会话。常见原因：\n")
+                    append("无法与 Antigravity 建立会话，常见原因：\n")
                     append("· 账号未登录或登录已失效 —— 到设置里确认账号状态\n")
                     append("· CLI 进程异常退出 —— 重新发一次消息会自动重启\n")
                     append("· 网络中断或代理不可用 —— 检查网络后重试")
@@ -158,7 +158,7 @@ internal object ChatErrorPresenter {
             ChatErrorKind.Unknown -> ChatErrorInfo(
                 kind = kind,
                 title = "本轮执行失败",
-                detail = "未能识别的错误。展开详情可以看到原始信息，方便排查。",
+                detail = "未识别的错误。展开详情可查看原始信息。",
                 raw = raw,
                 canRetry = true,
                 canSwitchModel = false,

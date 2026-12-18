@@ -79,7 +79,7 @@ fun TerminalScreen(onBack: () -> Unit) {
     var useLinux by remember { mutableStateOf(isAgyLinuxInstalled()) }
     var output by remember {
         mutableStateOf(
-            if (isAgyLinuxInstalled()) "已连接 agy 独立 Linux 容器（Ubuntu 24.04 ARM64）。点击右上角可切换 Android Shell。"
+            if (isAgyLinuxInstalled()) "已连接 agy 独立 Linux 容器（Ubuntu 24.04 ARM64）。点右上角切换 Android Shell。"
             else "就绪。输入命令后点击「执行」（su -c，超时 10 秒，最多显示 500 行）。",
         )
     }

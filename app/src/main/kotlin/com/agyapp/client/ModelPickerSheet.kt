@@ -183,7 +183,7 @@ internal fun ModelPickerSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "自动默认 (Antigravity 推荐)",
+                    text = "自动（Antigravity 推荐）",
                     kind = CouiTextKind.ItemTitle,
                     color = if (autoSelected) cs.accent else cs.onSurface,
                 )
@@ -293,7 +293,7 @@ internal fun ModelPickerSheet(
                 }
                 if (isOrchExpanded) {
                     Spacer(Modifier.height(14.dp))
-                    Text(text = "规划器 (Planner)", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                    Text(text = "规划模型", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -345,7 +345,7 @@ internal fun ModelPickerSheet(
                     Divider()
                     Spacer(Modifier.height(14.dp))
 
-                    Text(text = "执行器 (Executor)", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                    Text(text = "执行模型", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -418,9 +418,9 @@ internal fun modelCapabilityTag(title: String): String? {
         "neon" in low -> "均衡推理"
         // 官方定位：Carbon 是最深、最慢的长程推理档，Hydrogen 才是日常快速执行档
         "carbon" in low -> "深度推理"
-        "hydrogen" in low -> "极速响应"
+        "hydrogen" in low -> "快速响应"
         "pro" in low || "orchestrator" in low -> "多模态编排"
-        "flash" in low -> "轻量极速"
+        "flash" in low -> "轻量快速"
         else -> null
     }
 }

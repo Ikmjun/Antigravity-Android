@@ -688,10 +688,10 @@ fun AgyScreen(
                                 modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                                 state = input,
                                 placeholder = when {
-                                    s.running -> "正在跑，可排队..."
-                                    s.isPaused -> "已暂停，输入新指令继续..."
-                                    attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
-                                    else -> "输入指令或问题..."
+                                    s.running -> "正在运行，可继续输入…"
+                                    s.isPaused -> "已暂停，输入指令继续…"
+                                    attachments.isNotEmpty() -> "已添加 ${attachments.size} 个附件…"
+                                    else -> "输入消息…"
                                 },
                                 // 操作行：附件由库画在左，发送/停止由库画在右，
                                 // 左侧「+」也自绘：和发送键共用同一套 48dp 几何，肉眼才落在一条线上
@@ -800,10 +800,10 @@ fun AgyScreen(
                                         if (input.text.isEmpty()) {
                                             androidx.compose.material3.Text(
                                                 text = when {
-                                                    s.running -> "正在跑，可排队..."
-                                                    s.isPaused -> "已暂停，输入新指令继续..."
-                                                    attachments.isNotEmpty() -> "已附 ${attachments.size} 项..."
-                                                    else -> "输入指令或问题..."
+                                                    s.running -> "正在运行，可继续输入…"
+                                                    s.isPaused -> "已暂停，输入指令继续…"
+                                                    attachments.isNotEmpty() -> "已添加 ${attachments.size} 个附件…"
+                                                    else -> "输入消息…"
                                                 },
                                                 color = cs.onSurfaceVariant.copy(alpha = 0.7f),
                                                 fontSize = 16.sp,
@@ -907,11 +907,11 @@ fun AgyScreen(
                                             onImageClick = { overlays.previewImage = it },
                                             onExportArtifact = { path ->
                                                 s.exportArtifact(path)
-                                                showToast("正在导出到 Download…")
+                                                showToast("正在导出到「下载」目录…")
                                             },
                                             onRevert = {
                                                 s.revertTurn(i)
-                                                showToast("正在撤销本次改动…")
+                                                showToast("正在撤销改动…")
                                             },
                                             onViewDiff = {
                                                 overlays.diffPreview = "正在读取 Diff…"

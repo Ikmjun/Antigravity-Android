@@ -157,9 +157,9 @@ internal object PluginAuth {
                 t.contains("invalid_scope") ->
                 AuthFailure(
                     title = "Google 拒绝了这个插件申请的权限",
-                    action = "该插件需要的权限属于 Google 的受限范围（Restricted Scopes），官方客户端没有申请资格。" +
+                    action = "该插件申请的权限属于 Google 受限范围（Restricted Scopes），官方客户端不具备申请资格。" +
                         "可以在下方填写你自己的 Google OAuth 客户端（Google Cloud → 凭据 → OAuth 客户端 ID，类型选「桌面应用」），" +
-                        "用自建客户端重新授权即可；或者换成不需要这些权限的插件",
+                        "请用自建客户端重新授权，或改用无需这些权限的插件",
                     kind = AuthFailure.Kind.ScopeRestricted,
                 )
 

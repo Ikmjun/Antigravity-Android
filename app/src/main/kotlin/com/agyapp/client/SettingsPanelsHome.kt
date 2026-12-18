@@ -374,8 +374,8 @@ internal fun HomePanel(
                                     summary = {
                                         Text(
                                             text = if (s.virtualDisplayMode)
-                                                "已允许 · agent 需要时才会创建虚拟屏"
-                                            else "在离屏虚拟屏中执行 GUI 自动化，不打断前台",
+                                                "已允许：仅在需要时创建虚拟屏"
+                                            else "在后台虚拟屏执行界面操作，不打断前台",
                                             kind = CouiTextKind.ItemSummary,
                                             color = cs.onSurfaceVariant,
                                         )
@@ -393,7 +393,7 @@ internal fun HomePanel(
                                     icon = { SettingIconBadge(CouiIcons.Outlined.LayoutSpliced) },
                                     iconSize = 24.dp,
                                     title = { Text(text = "宽屏自动分屏", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                    summary = { Text(text = "折叠屏内屏打开应用时自动分屏到右侧", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                                    summary = { Text(text = "折叠屏展开时自动分屏到右侧", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
                                     trailing = {
                                         Switch(
                                             checked = s.splitMode,
@@ -409,7 +409,7 @@ internal fun HomePanel(
                                     title = { Text(text = "操作录制（flow 脚本）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                                     summary = {
                                         Text(
-                                            text = if (s.recordingFlow) "正在录制点击步骤，切回关闭即保存" else "手动点一遍流程，自动生成可复用控机脚本",
+                                            text = if (s.recordingFlow) "正在录制点击步骤，关闭即保存" else "手动完成一遍流程，生成可复用的控机脚本",
                                             kind = CouiTextKind.ItemSummary,
                                             color = cs.onSurfaceVariant,
                                         )
@@ -513,7 +513,7 @@ internal fun HomePanel(
                                             color = cs.onSurface,
                                         )
                                         Text(
-                                            text = "任务运行与审批状态实时显示在顶部超级岛",
+                                            text = "在顶部超级岛显示任务与审批状态",
                                             kind = CouiTextKind.ItemSummary,
                                             color = cs.onSurfaceVariant,
                                         )

@@ -64,7 +64,7 @@ internal object PermissionPresets {
         PermissionPreset(
             key = "strict",
             label = "仅可查看",
-            desc = "只读，写文件与执行命令都会被拒绝",
+            desc = "只读：写文件与执行命令均被拒绝",
         ),
         PermissionPreset(
             key = "request-review",
@@ -241,7 +241,7 @@ internal fun SessionPermissionControl(s: AgySession, modifier: Modifier = Modifi
         Dialog(
             onDismissRequest = { pendingConfirm = null },
             title = "切换到${p.label}？",
-            message = "当前会话的所有工具会直接执行，不再弹窗确认。工具可以改文件、跑命令，请只在信任当前任务时开启。",
+            message = "本会话的所有工具将直接执行，不再弹窗确认。工具可修改文件、执行命令，请在确认可信时开启。",
             dismissAction = CouiDialogAction("取消", onClick = { pendingConfirm = null }),
             confirmAction = CouiDialogAction(
                 text = "确定开启",

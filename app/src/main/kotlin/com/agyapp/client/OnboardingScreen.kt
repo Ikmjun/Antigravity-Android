@@ -131,7 +131,7 @@ fun OnboardingScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "运行在手机本体的 AI 控机与效率助手。按下面三步完成初始化即可开箱使用。",
+                            text = "运行在手机本地的 AI 助手，可操控设备、处理任务。按以下三步完成初始化。",
                             kind = CouiTextKind.ItemSummary,
                             color = cs.onSurfaceVariant,
                         )
@@ -146,7 +146,7 @@ fun OnboardingScreen(
                     ) {
                         OnboardingStatusRow(
                             title = "Root 授权",
-                            summary = "用于启动本机内核、虚拟屏与控机脚本",
+                            summary = "用于启动运行时、虚拟屏与控机脚本",
                             ready = s.suReady,
                             readyText = "已就绪",
                             pendingText = "待授权",
@@ -156,7 +156,7 @@ fun OnboardingScreen(
                         Divider()
                         OnboardingStatusRow(
                             title = "无障碍控机服务",
-                            summary = "用于读取界面控件并精准执行点击与输入",
+                            summary = "读取界面控件，执行点击与输入",
                             ready = s.a11yReady,
                             readyText = "已开启",
                             pendingText = "去开启",
@@ -173,7 +173,7 @@ fun OnboardingScreen(
                         Divider()
                         OnboardingStatusRow(
                             title = "悬浮窗权限",
-                            summary = "控机切到其他应用时显示进度与快捷审批",
+                            summary = "在其他应用之上显示进度与快捷审批",
                             ready = overlayOk,
                             readyText = "已开启",
                             pendingText = "去开启",
@@ -202,7 +202,7 @@ fun OnboardingScreen(
                         Divider()
                         OnboardingActionRow(
                             title = "电池优化白名单",
-                            summary = "防止长任务或定时任务在后台被系统清理",
+                            summary = "避免后台任务被系统清理",
                             actionText = "去设置",
                             onClick = {
                                 runCatching {
@@ -220,14 +220,14 @@ fun OnboardingScreen(
                 }
 
                 item {
-                    val persistHint = "运行时与登录态保存在 /data/local/tmp/agy，清除应用数据不会删除；需要重置可在此重新下载或切换账号。"
+                    val persistHint = "运行时与登录态保存在 /data/local/tmp/agy，清除应用数据不会删除。可在此重新下载或切换账号。"
                     Group(
                         title = "第二步 · 运行时与账号登录",
                         footer = if (s.initLog.isNotEmpty()) "${s.initLog}\n$persistHint" else persistHint,
                     ) {
                         OnboardingActionRow(
                             title = "网络代理（可选）",
-                            summary = if (s.proxyUrl.isBlank()) "直连可跳过；如需代理请填写 HTTP/HTTPS 地址" else s.proxyUrl,
+                            summary = if (s.proxyUrl.isBlank()) "可不填；需要代理时填写 HTTP/HTTPS 地址" else s.proxyUrl,
                             actionText = if (s.proxyUrl.isBlank()) "配置" else "修改",
                             onClick = { editProxy = true },
                         )
@@ -237,7 +237,7 @@ fun OnboardingScreen(
                             summary = when {
                                 s.downloadProgress != null && s.initLog.startsWith("下载 ") -> "正在${s.initLog}"
                                 s.downloadProgress != null -> "正在下载 ${(s.downloadProgress!! * 100).toInt()}%"
-                                else -> "自动下载 android_arm64 内核，无需配置 Termux"
+                                else -> "自动下载 ARM64 运行时，无需 Termux"
                             },
                             ready = s.runtimeReady,
                             readyText = "已就绪",
@@ -253,7 +253,7 @@ fun OnboardingScreen(
                         Divider()
                         OnboardingStatusRow(
                             title = "OAuth 账号登录",
-                            summary = "登录后即可调用大模型与同步会话",
+                            summary = "登录后可调用模型并同步会话",
                             ready = s.authReady,
                             readyText = "已登录",
                             pendingText = if (s.oauthInProgress) "登录中…" else "去登录",
@@ -270,7 +270,7 @@ fun OnboardingScreen(
                 item {
                     Group(
                         title = "第三步 · 常用操控速览",
-                        footer = "随时可在「设置」中开启后台虚拟屏控机、管理角色预设与长期记忆。",
+                        footer = "以上功能均可在「设置」中调整。",
                     ) {
                         Item(
                             title = {
@@ -284,7 +284,7 @@ fun OnboardingScreen(
                             },
                             summary = {
                                 Text(
-                                    text = "切换历史会话、搜索正文，底部进入全部设置",
+                                    text = "切换会话、搜索消息，底部进入设置",
                                     kind = CouiTextKind.ItemSummary,
                                     color = cs.onSurfaceVariant,
                                 )
@@ -311,7 +311,7 @@ fun OnboardingScreen(
                             },
                             summary = {
                                 Text(
-                                    text = "一键新建对话，或直接打开内置 Root 终端与浏览器",
+                                    text = "新建对话，或打开内置终端与浏览器",
                                     kind = CouiTextKind.ItemSummary,
                                     color = cs.onSurfaceVariant,
                                 )
@@ -338,7 +338,7 @@ fun OnboardingScreen(
                             },
                             summary = {
                                 Text(
-                                    text = "点 + 可选图、拍照或截屏即问，点模型名切换思考档位",
+                                    text = "点 + 添加图片、文件或拍照；点模型名切换思考档位",
                                     kind = CouiTextKind.ItemSummary,
                                     color = cs.onSurfaceVariant,
                                 )

@@ -98,7 +98,7 @@ internal fun ToolsPanel(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "只统计历史会话里真实调用过的工具；没调用过的不在列表里。",
+                    text = "仅统计历史会话中实际调用过的工具。",
                     kind = CouiTextKind.GroupFooter,
                     color = cs.onSurfaceVariant.copy(alpha = 0.7f),
                 )
@@ -108,7 +108,7 @@ internal fun ToolsPanel(
         if (stats.isEmpty()) {
             item {
                 Text(
-                    text = "还没有工具调用记录。先让 agy 干点活，这里就会有数据。",
+                    text = "暂无调用记录。发起一次对话后，这里会显示统计。",
                     kind = CouiTextKind.ItemSummary,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -157,7 +157,7 @@ internal fun ToolsPanel(
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = if (disabled) "已禁用 · 调用会被直接拒绝" else if (auto) "不弹审批，直接执行" else "走全局审批设置",
+                                text = if (disabled) "已禁用：调用将被拒绝" else if (auto) "免审批，直接执行" else "遵循全局权限设置",
                                 kind = CouiTextKind.GroupFooter,
                                 color = if (disabled) CouiDestructive else cs.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),

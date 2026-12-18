@@ -136,7 +136,7 @@ internal object PluginHealthCheck {
             val what = known ?: scanned.joinToString("、")
             return PluginHealth.Blocked(
                 reason = "Google 拒绝了这个插件申请的权限（$what）。\n" +
-                    "这些属于 Google 的受限权限范围，官方客户端没有申请资格，重新授权也不会成功。",
+                    "这些属于 Google 受限权限范围，官方客户端不具备申请资格，重新授权也不会成功。",
             )
         }
 

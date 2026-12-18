@@ -411,7 +411,7 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             if (installed.isEmpty()) {
                 item {
                     Text(
-                        text = "还没有安装任何插件。切到「市场」挑一个试试。",
+                        text = "尚未安装插件，可在「市场」中选择。",
                         kind = CouiTextKind.ItemSummary,
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),

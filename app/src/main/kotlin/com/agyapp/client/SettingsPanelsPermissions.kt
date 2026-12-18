@@ -206,7 +206,7 @@ internal fun PermissionsPanel(
                         }
 
                         item {
-                            Group(title = "权限模式", footer = "默认权限；聊天输入框旁可单独切换当前会话") {
+                            Group(title = "权限模式", footer = "全局默认权限；当前会话可在输入栏旁单独切换") {
                                 PermissionPresets.all.forEachIndexed { i, preset ->
                                     if (i > 0) Divider()
                                     val current = s.toolPermission == preset.key
@@ -227,7 +227,7 @@ internal fun PermissionsPanel(
                                 Divider()
                                 Item(
                                     title = { Text(text = "终端沙箱隔离", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                    summary = { Text(text = "限制终端命令在安全沙箱内运行", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                                    summary = { Text(text = "终端命令在沙箱内运行", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
                                     trailing = {
                                         Switch(
                                             checked = s.enableTerminalSandbox,
@@ -239,7 +239,7 @@ internal fun PermissionsPanel(
                                 Divider()
                                 Item(
                                     title = { Text(text = "允许访问工作区外", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                    summary = { Text(text = "放开当前工作区目录之外的文件读写", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                                    summary = { Text(text = "允许读写工作区外的文件", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
                                     trailing = {
                                         Switch(
                                             checked = s.allowNonWorkspaceAccess,
@@ -260,7 +260,7 @@ internal fun PermissionsPanel(
         Dialog(
             onDismissRequest = { pendingPerm = null },
             title = "切换到${preset.label}？",
-            message = "所有工具会直接执行，不再弹窗确认。工具可以改文件、跑命令，请只在信任当前任务时开启。",
+            message = "本会话的所有工具将直接执行，不再弹窗确认。工具可修改文件、执行命令，请在确认可信时开启。",
             dismissAction = CouiDialogAction("取消", onClick = { pendingPerm = null }),
             confirmAction = CouiDialogAction(
                 text = "确定开启",
@@ -296,7 +296,7 @@ internal fun RuntimePanel(
                             Group(title = "流畅度优化") {
                                 SettingItem(
                                     title = "一键流畅度优化（ART 预编译）",
-                                    summary = "提前编译本机机器码，提升冷启动与滑动帧率",
+                                    summary = "预编译本机代码，改善冷启动与滑动流畅度",
                                     value = if (compilingArt) "优化中…" else "立即优化",
                                     valueColor = cs.accent,
                                     onClick = {
