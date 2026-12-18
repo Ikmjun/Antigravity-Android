@@ -1,6 +1,9 @@
 package com.agyapp.client
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
@@ -229,28 +232,32 @@ internal fun ToolTimelineItems(
                 }
                 is ToolTimelineEntry.Group -> {
                     val isGroupOpen = expandedGroups[entry.groupKey] == true
-                    AnimatedVisibility(
-                        visible = !isGroupOpen,
-                        enter = fadeIn(ToolExpandSpec),
-                        exit = fadeOut(ToolExpandSpec),
-                    ) {
-                        CollapsedToolGroupRow(
-                            displayName = entry.displayName,
-                            sampleName = entry.items.first().second.name,
-                            sampleDetail = entry.sampleDetail,
-                            count = entry.items.size,
-                            onExpand = { expandedGroups[entry.groupKey] = true },
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = isGroupOpen,
-                        enter = expandVertically(ToolExpandSizeSpec) + fadeIn(ToolExpandSpec),
-                        exit = shrinkVertically(ToolExpandSizeSpec) + fadeOut(ToolExpandSpec),
-                    ) {
-                        Column {
-                            entry.items.forEachIndexed { i, (idx, call) ->
-                                if (i > 0) Divider()
-                                ToolCard(call, onImageClick, onCopy) { onToggle(idx) }
+                    // 单个 AnimatedContent 负责折叠行 ⇄ 展开卡片的切换：
+                    // 内容交叉淡入淡出，高度只动画一次，不会出现旧行淡出时还占高度、新旧内容叠在一起
+                    AnimatedContent(
+                        targetState = isGroupOpen,
+                        modifier = Modifier.fillMaxWidth(),
+                        transitionSpec = {
+                            (fadeIn(ToolExpandSpec) togetherWith fadeOut(ToolExpandSpec)).using(
+                                SizeTransform(clip = true) { _, _ -> ToolExpandSizeSpec },
+                            )
+                        },
+                        label = "toolGroupExpand",
+                    ) { open ->
+                        if (!open) {
+                            CollapsedToolGroupRow(
+                                displayName = entry.displayName,
+                                sampleName = entry.items.first().second.name,
+                                sampleDetail = entry.sampleDetail,
+                                count = entry.items.size,
+                                onExpand = { expandedGroups[entry.groupKey] = true },
+                            )
+                        } else {
+                            Column {
+                                entry.items.forEachIndexed { i, (idx, call) ->
+                                    if (i > 0) Divider()
+                                    ToolCard(call, onImageClick, onCopy) { onToggle(idx) }
+                                }
                             }
                         }
                     }

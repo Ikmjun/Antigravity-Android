@@ -408,20 +408,27 @@ internal fun TurnRow(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // 状态前缀：失败 ! / 运行中 ● / 全成功 ✓（成功不上色，只给弱化符号）
-                            Text(
-                                text = when {
-                                    anyToolFailed -> "!"
-                                    anyToolRunning -> "●"
-                                    else -> "✓"
-                                },
-                                kind = CouiTextKind.GroupFooter,
-                                color = when {
-                                    anyToolFailed -> CouiDestructive
-                                    anyToolRunning -> cs.accent
-                                    else -> cs.onSurfaceVariant.copy(alpha = 0.6f)
-                                },
-                            )
-                            Spacer(Modifier.width(8.dp))
+                            // 固定 20dp 槽 + 12dp 间距，和下面工具卡的「图标 + 间距」同宽，
+                            // 标题文字左缘才跟卡片里的标题对齐
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(20.dp),
+                            ) {
+                                Text(
+                                    text = when {
+                                        anyToolFailed -> "!"
+                                        anyToolRunning -> "●"
+                                        else -> "✓"
+                                    },
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = when {
+                                        anyToolFailed -> CouiDestructive
+                                        anyToolRunning -> cs.accent
+                                        else -> cs.onSurfaceVariant.copy(alpha = 0.6f)
+                                    },
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
                             Text(
                                 text = "已执行 ${turn.tools.size} 步",
                                 kind = CouiTextKind.ItemTitle,
