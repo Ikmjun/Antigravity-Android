@@ -1,26 +1,42 @@
 package com.agyapp.client
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.itos.coui.button.Button
-import com.itos.coui.button.CouiButtonDefaults
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Item
+import com.itos.coui.motion.couiPressMotion
+import com.itos.coui.motion.rememberCouiPressMotion
+import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
@@ -130,7 +146,7 @@ internal fun PermissionOptionRow(
     )
 }
 
-/** 输入栏旁的当前会话权限切换控件：COUI 透明按钮显示生效模式，点开选择（仅作用当前会话）。 */
+/** 输入栏旁的当前会话权限切换控件：图标+文字的胶囊按钮，点开选择（仅作用当前会话）。 */
 @Composable
 internal fun SessionPermissionControl(s: AgySession, modifier: Modifier = Modifier) {
     val sess = s.current() ?: return
@@ -141,15 +157,46 @@ internal fun SessionPermissionControl(s: AgySession, modifier: Modifier = Modifi
     var showPicker by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf<String?>(null) }
 
-    Button(
-        modifier = modifier,
-        text = preset.label,
-        onClick = { showPicker = true },
-        style = CouiButtonStyle.Transparent,
-        colors = CouiButtonDefaults.transparentColors(dark).copy(
-            content = if (preset.danger) ThemeTokens.warning(dark) else cs.onSurface,
-        ),
-    )
+    val fg = if (preset.danger) ThemeTokens.warning(dark) else cs.onSurface
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val press = rememberCouiPressMotion()
+    val pillShape = CouiShape(999.dp, 2f)
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                val scale = press.scale.value
+                scaleX = scale
+                scaleY = scale
+            },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .height(32.dp)
+                .clip(pillShape)
+                .background(cs.onSurface.copy(alpha = if (pressed) 0.12f else 0.06f))
+                .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.55f), pillShape)
+                .couiPressMotion(press)
+                .clickable(interactionSource = interaction, indication = null, onClick = { showPicker = true })
+                .semantics { contentDescription = "当前会话权限：${preset.label}" }
+                .padding(horizontal = 10.dp),
+        ) {
+            Icon(
+                imageVector = PermissionPresets.iconOf(eff),
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = preset.label,
+                kind = CouiTextKind.GroupFooter,
+                color = fg,
+                maxLines = 1,
+            )
+        }
+    }
 
     if (showPicker) {
         Dialog(
@@ -161,7 +208,7 @@ internal fun SessionPermissionControl(s: AgySession, modifier: Modifier = Modifi
                 // 第一行：把当前会话的权限覆盖清掉，回到跟随全局
                 val follow = sess.permission == null
                 PermissionOptionRow(
-                    icon = CouiIcons.Filled.Back,
+                    icon = CouiIcons.Filled.Setting,
                     label = "跟随全局设置",
                     desc = "全局默认：${PermissionPresets.of(s.toolPermission).label}",
                     selected = follow,
