@@ -27,7 +27,6 @@ data class Session(
     var updatedAt: Long,
     var agyId: String? = null,
     var workspace: Int = 0,
-    var auto: Boolean = false,
     var model: String? = null,
     var turns: List<Turn> = emptyList(),
     var contextUsed: Int = 0,
@@ -144,7 +143,6 @@ class SessionStore(private val legacyFile: File) {
             .put("updatedAt", s.updatedAt)
             .put("agyId", s.agyId ?: "")
             .put("workspace", s.workspace)
-            .put("auto", s.auto)
             .put("model", s.model ?: "")
             .put("contextUsed", s.contextUsed)
             .put("contextLimit", s.contextLimit)
@@ -167,7 +165,6 @@ class SessionStore(private val legacyFile: File) {
             updatedAt = o.optLong("updatedAt", 0L),
             agyId = o.optString("agyId").ifEmpty { null },
             workspace = o.optInt("workspace"),
-            auto = o.optBoolean("auto"),
             model = o.optString("model").ifEmpty { null },
             turns = turns,
             contextUsed = o.optInt("contextUsed", 0),

@@ -80,7 +80,6 @@ fun AgySession.updateCliSettings(
         this.orchestratorPlanner = orchestratorPlanner.trim()
         this.orchestratorExecutor = orchestratorExecutor.trim()
         this.autoApprove = (toolPermission == "always-proceed")
-        current()?.let { it.auto = this.autoApprove }
 
         context.getSharedPreferences("agy", 0).edit()
             .putString("tool_permission", this.toolPermission)

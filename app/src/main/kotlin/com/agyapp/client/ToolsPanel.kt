@@ -94,10 +94,12 @@ internal fun ToolsPanel(
                     trailing = {
                         Switch(
                             checked = s.autoApprove,
-                            onCheckedChange = { s.autoApprove = it },
+                            onCheckedChange = { s.updateCliSettings(toolPermission = if (it) "always-proceed" else "request-review") },
                         )
                     },
-                    onClick = { s.autoApprove = !s.autoApprove },
+                    onClick = {
+                        s.updateCliSettings(toolPermission = if (s.autoApprove) "request-review" else "always-proceed")
+                    },
                 )
             }
         }

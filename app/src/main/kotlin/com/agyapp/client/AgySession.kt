@@ -500,7 +500,6 @@ class AgySession(internal val context: Context) {
         flushCurrent()
         val s = sessions.firstOrNull { it.id == id } ?: return
         currentId = id
-        autoApprove = s.auto
         workIndex = s.workspace
         contextUsed = s.contextUsed
         contextLimit = s.contextLimit.coerceAtLeast(1)
