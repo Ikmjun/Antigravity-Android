@@ -291,7 +291,6 @@ class AgySession(internal val context: Context) {
     internal val acpModelSynced = HashMap<String, String>()
     internal val runs = HashMap<String, RunCtx>()          // 我们的会话 id -> 进行中的 run
     internal val waiting = HashMap<String, MutableList<Pair<String, List<Uri>>>>() // 同会话排队
-    internal val justCompacted = HashSet<String>()         // 已自动压缩过的会话，防止连续触发
     /** 被「工具软开关」拦下的次数（工具名 → 次数），仅用于展示 */
     internal val blockedToolHits = java.util.concurrent.ConcurrentHashMap<String, Int>()
     internal val main = Handler(Looper.getMainLooper())

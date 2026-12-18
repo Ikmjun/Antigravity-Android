@@ -138,28 +138,6 @@ internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
                     RunService.notifyDone(context, "agy 回复好了", body.take(120), sessionId)
                 }
             }
-            val isCompactTurn = ctx?.prompt?.trim() == "/compact"
-            if (isCompactTurn) {
-                justCompacted.add(sessionId)
-            } else if (contextLimit > 0 && contextUsed.toFloat() / contextLimit < 0.78f) {
-                justCompacted.remove(sessionId)
-            } else if (
-                sessionId == currentId &&
-                err == null &&
-                stopped != "cancelled" &&
-                !running &&
-                contextLimit > 0 &&
-                contextUsed.toFloat() / contextLimit >= 0.78f &&
-                !justCompacted.contains(sessionId)
-            ) {
-                justCompacted.add(sessionId)
-                val pct = (contextUsed.toLong() * 100 / contextLimit).toInt()
-                initLog = "上下文已达 ${pct}%，自动静默压缩中…"
-                RunService.updateStatus("agy · 自动压缩")
-                main.post {
-                    if (!running && currentId == sessionId) compactCurrent()
-                }
-            }
         }
     }
 
