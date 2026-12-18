@@ -449,24 +449,11 @@ fun AgyScreen(
                             .fillMaxWidth()
                             .onSizeChanged { bottomBarHeightPx = it.height },
                     ) {
-                        // 底栏背景用 COUI 的模糊容器 TopAppBarSurface（文档里的"可自由排版的背景容器"）。
-                        // 它把模糊与不透明渐变都锚在"自身上下沿"，对底栏是反的：
-                        // 外层纵向翻转一次，模糊才会落在栏位顶边、底色落在底部 composer 那一侧。
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .graphicsLayer { scaleY = -1f },
-                        ) {
-                            TopAppBarSurface(
-                                modifier = Modifier.fillMaxSize(),
-                                gradientColor = cs.background,
-                                fadeHeight = 96.dp,
-                                useCouiBlur = true,
-                                dark = dark,
-                            ) {
-                                Box(Modifier.fillMaxSize()) {}
-                            }
-                        }
+                        // 底栏的渐变 + 模糊由 composer 自己负责（COUI MessageInputBar 内置的
+                        // MessageInputBarSurface 会录制全宽渐变遮罩并让胶囊采样正文）。
+                        // 原来这里还叠了一层「上下翻转的 TopAppBarSurface」当底栏背景，
+                        // 它的采样坐标在翻转 graphicsLayer 里是镜像的，会把正文另一处的内容
+                        // 糊进胶囊右上角（蓝色色块），而且 COUI 官方示例底栏并没有这层——已删。
                         Column(
                             Modifier.fillMaxWidth(),
                         ) {
