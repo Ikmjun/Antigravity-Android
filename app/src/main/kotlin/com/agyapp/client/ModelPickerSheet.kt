@@ -182,6 +182,8 @@ internal fun ModelPickerSheet(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                ModelBrandIcon(modelId = "", size = 20.dp)
+                Spacer(Modifier.width(10.dp))
                 Text(
                     text = "自动（Antigravity 推荐）",
                     kind = CouiTextKind.ItemTitle,
@@ -215,6 +217,8 @@ internal fun ModelPickerSheet(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        ModelBrandIcon(modelId = group.options.first().id, size = 20.dp)
+                        Spacer(Modifier.width(10.dp))
                         Text(
                             text = group.title,
                             kind = CouiTextKind.ItemTitle,
@@ -279,6 +283,8 @@ internal fun ModelPickerSheet(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    ModelBrandIcon(modelId = "orchestrator", size = 20.dp)
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = "Orchestrator",
                         kind = CouiTextKind.ItemTitle,
@@ -299,20 +305,26 @@ internal fun ModelPickerSheet(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ORCH_PLANNERS.forEachIndexed { idx, (label, _) ->
+                        ORCH_PLANNERS.forEachIndexed { idx, (label, prefix) ->
                             val active = plannerModelIdx == idx
                             val pillShape = CouiShape(12.dp, 3f)
-                            Text(
-                                text = label,
-                                kind = CouiTextKind.ItemSummary,
-                                color = if (active) Color.White else cs.onSurface,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(pillShape)
                                     .background(if (active) cs.accent else cs.card)
                                     .then(if (!active) Modifier.border(0.7.dp, cs.outlineVariant.copy(alpha = 0.35f), pillShape) else Modifier)
                                     .clickable { plannerModelIdx = idx }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                            )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                ModelBrandIcon(modelId = prefix, size = 14.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = label,
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = if (active) Color.White else cs.onSurface,
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -351,20 +363,26 @@ internal fun ModelPickerSheet(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ORCH_EXECUTORS.forEachIndexed { idx, (label, _) ->
+                        ORCH_EXECUTORS.forEachIndexed { idx, (label, prefix) ->
                             val active = executorModelIdx == idx
                             val pillShape = CouiShape(12.dp, 3f)
-                            Text(
-                                text = label,
-                                kind = CouiTextKind.ItemSummary,
-                                color = if (active) Color.White else cs.onSurface,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(pillShape)
                                     .background(if (active) cs.accent else cs.card)
                                     .then(if (!active) Modifier.border(0.7.dp, cs.outlineVariant.copy(alpha = 0.35f), pillShape) else Modifier)
                                     .clickable { executorModelIdx = idx }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                            )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                ModelBrandIcon(modelId = prefix, size = 14.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = label,
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = if (active) Color.White else cs.onSurface,
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
