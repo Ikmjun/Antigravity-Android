@@ -1,7 +1,16 @@
 package com.agyapp.client
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +28,7 @@ import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
+import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Item
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -88,7 +98,17 @@ internal fun DiagnosticLogsScreen(
     }
 }
 
-/** 全屏二级页：CLI 更新日志（默认中文译文，可切换原文）。 */
+/** 手风琴弹簧参数：与「深度思考」「执行轨迹」「合并工具分组」同一组 COUI 弹簧。 */
+private val LogExpandSpec = spring<Float>(dampingRatio = 1f, stiffness = 322.2728f)
+private val LogExpandSizeSpec = spring<IntSize>(dampingRatio = 1f, stiffness = 322.2728f)
+
+/**
+ * 全屏二级页：CLI 更新日志（默认中文译文，可切换原文）。
+ *
+ * 交互：每个版本是一张 COUI Group 卡，头部行常驻（版本号 + 首条摘要 + 旋转箭头），
+ * 展开/收起走同款弹簧手风琴动画；译文在后台按版本从新到旧预翻译（先翻前 20 个版本，
+ * 其余展开时再翻），折叠行的摘要也会随译文到位逐条变成中文。
+ */
 @Composable
 internal fun CliChangelogScreen(
     s: AgySession,
@@ -104,8 +124,8 @@ internal fun CliChangelogScreen(
     var expanded by remember { mutableStateOf<String?>(null) }
     // 是否显示英文原文
     var showOriginal by remember { mutableStateOf(false) }
-    // 每个版本当前显示的条目文字（译文或英文）
-    val shown = remember { mutableStateMapOf<String, List<String>>() }
+    // 每个版本当前显示的条目文字（译文或英文）；只放已经翻译好的，避免覆盖后台写入的中间结果
+    val translated = remember { mutableStateMapOf<String, List<String>>() }
     val translating = remember { mutableStateMapOf<String, Boolean>() }
 
     LaunchedEffect(Unit) {
@@ -114,9 +134,12 @@ internal fun CliChangelogScreen(
         entries = parsed
         loadFailed = parsed.isEmpty()
         if (parsed.isNotEmpty()) {
-            val first = parsed.first().version
-            expanded = first
-            shown[first] = cachedChineseOf(ctx, parsed.first())
+            // 先用本地缓存把已有的译文铺上
+            parsed.forEach { e ->
+                val cached = cachedChineseOf(ctx, e)
+                if (cached != e.bullets) translated[e.version] = cached
+            }
+            expanded = parsed.first().version
         }
     }
 
@@ -124,7 +147,7 @@ internal fun CliChangelogScreen(
         if (translating[entry.version] == true) return
         val cachedAll = entry.bullets.all { ChangelogTranslator.cached(ctx, it) != null }
         if (cachedAll) {
-            shown[entry.version] = cachedChineseOf(ctx, entry)
+            translated[entry.version] = cachedChineseOf(ctx, entry)
             return
         }
         translating[entry.version] = true
@@ -132,26 +155,38 @@ internal fun CliChangelogScreen(
             val result = withContext(Dispatchers.IO) {
                 ChangelogTranslator.translateAll(ctx, s.proxyUrl, entry.bullets)
             }
-            shown[entry.version] = result
+            translated[entry.version] = result
             translating[entry.version] = false
         }
     }
 
-    // 展开的版本（包括启动时默认展开的最新版）都要触发翻译；之前只在点击里调用，
-    // 导致默认展开的最新版永远停在英文。
-    LaunchedEffect(expanded, showOriginal, entries) {
-        if (showOriginal) return@LaunchedEffect
+    // 后台预翻译：从新到旧，先翻前 20 个版本，让折叠摘要也变中文；其余展开时再翻
+    LaunchedEffect(entries) {
+        val list = entries ?: return@LaunchedEffect
+        list.take(20).forEach { e ->
+            val need = e.bullets.any { ChangelogTranslator.cached(ctx, it) == null }
+            if (need) {
+                val result = withContext(Dispatchers.IO) {
+                    ChangelogTranslator.translateAll(ctx, s.proxyUrl, e.bullets)
+                }
+                translated[e.version] = result
+            }
+        }
+    }
+
+    // 展开的版本没翻过就翻
+    LaunchedEffect(expanded, entries) {
         val v = expanded ?: return@LaunchedEffect
         val entry = entries?.firstOrNull { it.version == v } ?: return@LaunchedEffect
-        if (shown[v] == null) shown[v] = cachedChineseOf(ctx, entry)
         translateVersion(entry)
     }
 
+    val bodyOf: (ChangelogEntry) -> List<String> = { e ->
+        if (showOriginal) e.bullets else (translated[e.version] ?: e.bullets)
+    }
     val displayList: () -> String = {
-        val list = entries.orEmpty()
-        list.joinToString("\n\n") { e ->
-            val body = if (showOriginal) e.bullets else (shown[e.version] ?: cachedChineseOf(ctx, e))
-            e.version + ":\n" + body.joinToString("\n") { "· $it" }
+        entries.orEmpty().joinToString("\n\n") { e ->
+            e.version + ":\n" + bodyOf(e).joinToString("\n") { "· $it" }
         }
     }
 
@@ -166,7 +201,7 @@ internal fun CliChangelogScreen(
                                 entries == null -> "正在读取…"
                                 loadFailed -> "没有读到更新日志"
                                 showOriginal -> "${entries!!.size} 个版本 · 当前显示英文原文"
-                                else -> "${entries!!.size} 个版本 · 默认中文译文（联网翻译，首次打开稍慢）"
+                                else -> "${entries!!.size} 个版本 · 默认中文译文（联网翻译）"
                             },
                             kind = CouiTextKind.ItemSummary,
                             color = cs.onSurfaceVariant,
@@ -197,64 +232,85 @@ internal fun CliChangelogScreen(
             item(key = "ver_${entry.version}") {
                 val open = expanded == entry.version
                 val isTranslating = translating[entry.version] == true
-                val body = if (showOriginal) entry.bullets else (shown[entry.version] ?: cachedChineseOf(ctx, entry))
-                if (!open) {
-                    Group(title = entry.version) {
-                        Item(
-                            title = {
+                val body = bodyOf(entry)
+                val chevron by animateFloatAsState(
+                    targetValue = if (open) 90f else 0f,
+                    animationSpec = LogExpandSpec,
+                    label = "changelogChevron_${entry.version}",
+                )
+                Group {
+                    // 头部行常驻：展开时也不消失，箭头随展开状态旋转
+                    Item(
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = body.firstOrNull()?.take(60) ?: "${entry.bullets.size} 条更新",
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    text = entry.version,
+                                    kind = CouiTextKind.ItemTitle,
+                                    color = cs.onSurface,
                                 )
-                            },
-                            trailing = {
-                                Text(text = "展开", kind = CouiTextKind.ItemValue, color = cs.accent)
-                            },
-                            onClick = { expanded = entry.version },
-                        )
-                    }
-                } else {
-                    Group(
-                        title = entry.version,
-                        headerActions = {
-                            if (isTranslating) {
-                                Text(text = "翻译中…", kind = CouiTextKind.GroupFooter, color = cs.accent)
-                            }
-                        },
-                    ) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            body.forEach { line ->
-                                Row(verticalAlignment = Alignment.Top) {
+                                if (isTranslating) {
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "·",
-                                        kind = CouiTextKind.ItemSummary,
-                                        color = cs.onSurfaceVariant,
-                                        modifier = Modifier.width(12.dp),
-                                    )
-                                    androidx.compose.material3.Text(
-                                        text = line,
-                                        color = cs.onSurface,
-                                        fontSize = 14.sp,
-                                        lineHeight = 21.sp,
+                                        text = "翻译中…",
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = cs.accent,
                                     )
                                 }
                             }
+                        },
+                        summary = {
+                            Text(
+                                text = body.firstOrNull() ?: "${entry.bullets.size} 条更新",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                                maxLines = if (open) 1 else 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        trailing = {
+                            androidx.compose.material3.Icon(
+                                imageVector = CouiIcons.Outlined.Next,
+                                contentDescription = if (open) "收起" else "展开",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer { rotationZ = chevron },
+                            )
+                        },
+                        onClick = { expanded = if (open) null else entry.version },
+                    )
+                    // 展开内容：与「深度思考」「执行轨迹」同款手风琴（高度弹簧 + 淡入淡出）
+                    AnimatedVisibility(
+                        visible = open,
+                        enter = expandVertically(LogExpandSizeSpec) + fadeIn(LogExpandSpec),
+                        exit = shrinkVertically(LogExpandSizeSpec) + fadeOut(LogExpandSpec),
+                    ) {
+                        Column {
+                            Divider()
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                body.forEach { line ->
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Text(
+                                            text = "·",
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = cs.onSurfaceVariant,
+                                            modifier = Modifier.width(12.dp),
+                                        )
+                                        androidx.compose.material3.Text(
+                                            text = line,
+                                            color = cs.onSurface,
+                                            fontSize = 14.sp,
+                                            lineHeight = 21.sp,
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        Divider()
-                        Item(
-                            title = {
-                                Text(text = "收起", kind = CouiTextKind.ItemSummary, color = cs.accent)
-                            },
-                            onClick = { expanded = null },
-                        )
                     }
                 }
             }
