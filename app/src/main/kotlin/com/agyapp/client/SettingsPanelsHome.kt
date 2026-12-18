@@ -299,26 +299,6 @@ internal fun HomePanel(
                                     showArrow = true,
                                     onClick = { onNavigate(SettingsPage.Memory) },
                                 )
-                                Divider()
-                                Item(
-                                    icon = { SettingIconBadge(CouiIcons.Filled.ShieldCheck, tint = cs.accent) },
-                                    iconSize = 24.dp,
-                                    title = { Text(text = "自动批准工具", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                    summary = {
-                                        Text(
-                                            text = if (s.autoApprove) "工具直接执行" else "每次工具调用前弹窗审批",
-                                            kind = CouiTextKind.ItemSummary,
-                                            color = cs.onSurfaceVariant,
-                                        )
-                                    },
-                                    trailing = {
-                                        Switch(
-                                            checked = s.autoApprove,
-                                            onCheckedChange = { s.autoApprove = it },
-                                        )
-                                    },
-                                    onClick = { s.autoApprove = !s.autoApprove },
-                                )
                             }
                         }
 
