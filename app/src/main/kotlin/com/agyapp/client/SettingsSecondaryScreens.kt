@@ -123,20 +123,28 @@ internal fun CliChangelogScreen(
     fun translateVersion(entry: ChangelogEntry) {
         if (translating[entry.version] == true) return
         val cachedAll = entry.bullets.all { ChangelogTranslator.cached(ctx, it) != null }
-        if (cachedAll || showOriginal) {
+        if (cachedAll) {
             shown[entry.version] = cachedChineseOf(ctx, entry)
             return
         }
         translating[entry.version] = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                entry.bullets.map { en ->
-                    ChangelogTranslator.translateBullet(ctx, s.proxyUrl, en).getOrElse { en }
-                }
+                ChangelogTranslator.translateAll(ctx, s.proxyUrl, entry.bullets)
             }
             shown[entry.version] = result
             translating[entry.version] = false
         }
+    }
+
+    // 展开的版本（包括启动时默认展开的最新版）都要触发翻译；之前只在点击里调用，
+    // 导致默认展开的最新版永远停在英文。
+    LaunchedEffect(expanded, showOriginal, entries) {
+        if (showOriginal) return@LaunchedEffect
+        val v = expanded ?: return@LaunchedEffect
+        val entry = entries?.firstOrNull { it.version == v } ?: return@LaunchedEffect
+        if (shown[v] == null) shown[v] = cachedChineseOf(ctx, entry)
+        translateVersion(entry)
     }
 
     val displayList: () -> String = {
@@ -205,10 +213,7 @@ internal fun CliChangelogScreen(
                             trailing = {
                                 Text(text = "展开", kind = CouiTextKind.ItemValue, color = cs.accent)
                             },
-                            onClick = {
-                                expanded = entry.version
-                                if (!showOriginal) translateVersion(entry)
-                            },
+                            onClick = { expanded = entry.version },
                         )
                     }
                 } else {

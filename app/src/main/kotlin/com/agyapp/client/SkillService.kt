@@ -373,9 +373,10 @@ fun AgySession.agentsList(): List<Pair<String, String>> {
 
 fun AgySession.changelogText(): String {
         val (code, out) = runCliWithCode("changelog")
+        // 不再截断到 500 行：完整更新日志约 370 KB（116 个版本），截断会把后面的版本丢掉、句子截半
         val lines = out.lines()
             .filterNot { it.startsWith("ERROR: logging before google.Init") }
-            .take(500)
+            .take(40_000)
         val text = lines.joinToString("\n").trim()
         return if (code == 0 && text.isNotEmpty()) text else "读取更新日志失败：${text.ifBlank { "退出码 $code" }.take(200)}"
     }

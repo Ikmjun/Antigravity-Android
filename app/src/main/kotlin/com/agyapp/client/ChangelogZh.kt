@@ -138,6 +138,99 @@ internal object ChangelogTranslator {
         return sb.toString().trim()
     }
 
+    /**
+     * 批量翻译一组条目：一次请求带多个 q 参数（gtx 接口会按顺序返回数组），比逐条请求快得多。
+     * 已缓存的条目不再请求；返回与入参等长的译文列表，失败的条目回落英文原文。
+     */
+    fun translateAll(ctx: Context, proxyUrl: String, bullets: List<String>): List<String> {
+        val out = ArrayList<String>(bullets.size)
+        val pendingIdx = ArrayList<Int>()
+        val pending = ArrayList<String>()
+        bullets.forEachIndexed { i, en ->
+            val hit = cached(ctx, en)
+            out.add(hit ?: en)
+            if (hit == null) { pendingIdx.add(i); pending.add(en) }
+        }
+        if (pending.isEmpty()) return out
+        // 每批最多 20 条、总量不超过 6000 字符，避免 URL 过长被拒
+        var start = 0
+        while (start < pending.size) {
+            var end = start
+            var chars = 0
+            while (end < pending.size && end - start < 20 && (chars + pending[end].length < 6000 || end == start)) {
+                chars += pending[end].length
+                end++
+            }
+            val chunk = pending.subList(start, end)
+            runCatching {
+                val zh = requestBatch(proxyUrl, chunk)
+                zh.forEachIndexed { k, t ->
+                    if (t.isNotBlank()) {
+                        out[pendingIdx[start + k]] = t
+                        put(ctx, chunk[k], t)
+                    }
+                }
+            }
+            start = end
+        }
+        return out
+    }
+
+    /**
+     * 一次请求翻一组：把多条用换行拼成一个 q（gtx 实测按行保留换行，返回的片段末尾带 \n）。
+     * 返回行数与入参不符时（原文自带换行被合并等）逐条重试，仍失败就保留英文。
+     */
+    private fun requestBatch(proxyUrl: String, texts: List<String>): List<String> {
+        val singleLine = texts.map { it.replace(Regex("\\s+"), " ").trim() }
+        val joined = singleLine.joinToString("\n")
+        val conn = openPost(proxyUrl, ENDPOINT)
+        conn.doOutput = true
+        conn.requestMethod = "POST"
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 agyapp")
+        val body = "q=" + URLEncoder.encode(joined, "UTF-8")
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) error("HTTP $code")
+        val arr = JSONArray(resp)
+        val segs = arr.optJSONArray(0) ?: error("返回格式异常")
+        val sb = StringBuilder()
+        for (j in 0 until segs.length()) {
+            segs.optJSONArray(j)?.optString(0)?.let { sb.append(it) }
+        }
+        val lines = sb.toString().trimEnd('\n').split("\n")
+        if (lines.size == texts.size) {
+            return lines.mapIndexed { i, t -> t.trim().ifBlank { singleLine[i] } }
+        }
+        // 行数对不上：逐条翻译兜底
+        return singleLine.map { en ->
+            runCatching { requestOneLine(proxyUrl, en) }.getOrElse { en }
+        }
+    }
+
+    private fun requestOneLine(proxyUrl: String, text: String): String {
+        val conn = openPost(proxyUrl, ENDPOINT)
+        conn.doOutput = true
+        conn.requestMethod = "POST"
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 agyapp")
+        val body = "q=" + URLEncoder.encode(text, "UTF-8")
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) error("HTTP $code")
+        val arr = JSONArray(resp)
+        val segs = arr.optJSONArray(0) ?: error("返回格式异常")
+        val sb = StringBuilder()
+        for (j in 0 until segs.length()) {
+            segs.optJSONArray(j)?.optString(0)?.let { sb.append(it) }
+        }
+        return sb.toString().trim()
+    }
+
     private fun openPost(proxyUrl: String, urlStr: String): HttpURLConnection {
         val p = proxyUrl.trim()
         val conn = if (p.isNotEmpty()) {
