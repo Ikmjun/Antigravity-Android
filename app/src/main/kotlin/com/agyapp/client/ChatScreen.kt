@@ -169,6 +169,8 @@ fun AgyScreen(
         val clipboard = LocalClipboardManager.current
         val input = rememberTextFieldState()
         val listState = rememberLazyListState()
+        // 聊天正文的采样源：底部渐进模糊与「回到最新」按钮都从它采样
+        val chatBackdrop = rememberCouiBackdrop()
         // 全文搜索命中某条消息后，切会话并滚到那一条
         var jumpTurn by remember { mutableStateOf<Int?>(null) }
         val searchVisible = remember { mutableStateOf(false) }
@@ -449,11 +451,20 @@ fun AgyScreen(
                             .fillMaxWidth()
                             .onSizeChanged { bottomBarHeightPx = it.height },
                     ) {
-                        // 底栏的渐变 + 模糊由 composer 自己负责（COUI MessageInputBar 内置的
-                        // MessageInputBarSurface 会录制全宽渐变遮罩并让胶囊采样正文）。
-                        // 原来这里还叠了一层「上下翻转的 TopAppBarSurface」当底栏背景，
-                        // 它的采样坐标在翻转 graphicsLayer 里是镜像的，会把正文另一处的内容
-                        // 糊进胶囊右上角（蓝色色块），而且 COUI 官方示例底栏并没有这层——已删。
+                        // 底栏渐进模糊：从底向上渐清，正文从底栏下滚过会被逐层糊掉（与顶栏 Same 原理、方向相反）。
+                        // 采样走 COUI 背板，不翻转图层；胶囊本身再由 COUI MessageInputBar 的材质做一次磨砂。
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            val densityNow = LocalDensity.current
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .bottomProgressiveBackdrop(
+                                        backdrop = chatBackdrop,
+                                        fadeHeightPx = with(densityNow) { 140.dp.toPx() },
+                                        referenceBlurRadiusPx = with(densityNow) { 18.dp.toPx() },
+                                    ),
+                            )
+                        }
                         Column(
                             Modifier.fillMaxWidth(),
                         ) {
@@ -672,7 +683,9 @@ fun AgyScreen(
                                 }
                             }
                             CouiChatComposer(
-                                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                                // 不再自己加 navigationBarsPadding：MessageInputBarSurface 会消费导航栏占位
+                                // 并用渐变铺满它；外面再加一层会在胶囊下方留出一条黑缝。
+                                modifier = Modifier.fillMaxWidth(),
                                 state = input,
                                 placeholder = when {
                                     s.running -> "正在运行，可继续输入…"
@@ -849,9 +862,6 @@ fun AgyScreen(
                     val overscroll = rememberCouiOverscrollEffect()
                     val measuredBottomDp = with(density) { bottomBarHeightPx.toDp() }
                     val measuredTopDp = with(density) { topBarHeightPx.toDp() }
-                    // 「回到最新」按钮要按 COUI 浮动按钮（TopAppBarButton）绘制，它必须从正文采样背景，
-                    // 这里给正文单独录一份 backdrop，按钮作为兄弟节点采样（按钮自身不在采样范围内）。
-                    val listBackdrop = rememberCouiBackdrop()
                     // 要让顶栏/底栏的模糊有内容可糊，正文必须能从两条栏位下面滚过，
                     // 所以这里回到 contentPadding（真实内缩会让栏位底下永远只有纯色）。
                     Box(
@@ -863,7 +873,7 @@ fun AgyScreen(
                             overscrollEffect = overscroll,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .couiBackdrop(listBackdrop),
+                                .couiBackdrop(chatBackdrop),
                             contentPadding = PaddingValues(
                                 // 顶栏胶囊是实心白卡，正文贴太近会像被"切一刀"，
                                 // 这里多留 20dp 呼吸位（内容仍可从栏下滚过，模糊照常生效）
@@ -936,7 +946,7 @@ fun AgyScreen(
                             ) {
                             ScrollToBottomButton(
                                 dark = dark,
-                                backdrop = listBackdrop,
+                                backdrop = chatBackdrop,
                                 onClick = {
                                     scope.launch {
                                         if (s.turns.isNotEmpty()) {
