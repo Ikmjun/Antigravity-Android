@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
@@ -87,7 +88,7 @@ internal fun DiagnosticLogsScreen(
     }
 }
 
-/** 全屏二级页：CLI 更新日志。 */
+/** 全屏二级页：CLI 更新日志（默认中文译文，可切换原文）。 */
 @Composable
 internal fun CliChangelogScreen(
     s: AgySession,
@@ -96,41 +97,158 @@ internal fun CliChangelogScreen(
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
     val clipboard = LocalClipboardManager.current
-    var text by remember { mutableStateOf("正在加载更新日志…") }
+    val scope = rememberCoroutineScope()
+    var entries by remember { mutableStateOf<List<ChangelogEntry>?>(null) }
+    var loadFailed by remember { mutableStateOf(false) }
+    // 展开的版本号（默认展开最新版）
+    var expanded by remember { mutableStateOf<String?>(null) }
+    // 是否显示英文原文
+    var showOriginal by remember { mutableStateOf(false) }
+    // 每个版本当前显示的条目文字（译文或英文）
+    val shown = remember { mutableStateMapOf<String, List<String>>() }
+    val translating = remember { mutableStateMapOf<String, Boolean>() }
 
     LaunchedEffect(Unit) {
-        text = withContext(Dispatchers.IO) { s.changelogText() }
+        val raw = withContext(Dispatchers.IO) { runCatching { s.changelogText() }.getOrDefault("") }
+        val parsed = parseChangelog(raw)
+        entries = parsed
+        loadFailed = parsed.isEmpty()
+        if (parsed.isNotEmpty()) {
+            val first = parsed.first().version
+            expanded = first
+            shown[first] = cachedChineseOf(ctx, parsed.first())
+        }
+    }
+
+    fun translateVersion(entry: ChangelogEntry) {
+        if (translating[entry.version] == true) return
+        val cachedAll = entry.bullets.all { ChangelogTranslator.cached(ctx, it) != null }
+        if (cachedAll || showOriginal) {
+            shown[entry.version] = cachedChineseOf(ctx, entry)
+            return
+        }
+        translating[entry.version] = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                entry.bullets.map { en ->
+                    ChangelogTranslator.translateBullet(ctx, s.proxyUrl, en).getOrElse { en }
+                }
+            }
+            shown[entry.version] = result
+            translating[entry.version] = false
+        }
+    }
+
+    val displayList: () -> String = {
+        val list = entries.orEmpty()
+        list.joinToString("\n\n") { e ->
+            val body = if (showOriginal) e.bullets else (shown[e.version] ?: cachedChineseOf(ctx, e))
+            e.version + ":\n" + body.joinToString("\n") { "· $it" }
+        }
     }
 
     SettingsLazyList(pad) {
-        item {
+        item(key = "changelog_head") {
             Group(title = "CLI 更新日志") {
                 Item(
                     title = { Text(text = "版本变更记录", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                    trailing = {
-                        Button(
-                            text = "复制",
-                            style = CouiButtonStyle.Secondary,
-                            onClick = {
-                                clipboard.setText(AnnotatedString(text))
-                                Toast.makeText(ctx, "已复制更新日志", Toast.LENGTH_SHORT).show()
+                    summary = {
+                        Text(
+                            text = when {
+                                entries == null -> "正在读取…"
+                                loadFailed -> "没有读到更新日志"
+                                showOriginal -> "${entries!!.size} 个版本 · 当前显示英文原文"
+                                else -> "${entries!!.size} 个版本 · 默认中文译文（联网翻译，首次打开稍慢）"
                             },
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurfaceVariant,
                         )
                     },
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                text = if (showOriginal) "显示中文" else "显示原文",
+                                style = CouiButtonStyle.Secondary,
+                                onClick = { showOriginal = !showOriginal },
+                            )
+                            Button(
+                                text = "复制",
+                                style = CouiButtonStyle.Primary,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(displayList()))
+                                    Toast.makeText(ctx, "已复制更新日志", Toast.LENGTH_SHORT).show()
+                                },
+                            )
+                        }
+                    },
                 )
-                Divider()
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    androidx.compose.foundation.text.selection.SelectionContainer {
-                        androidx.compose.material3.Text(
-                            text = text,
-                            color = cs.onSurface,
-                            fontSize = 13.sp,
-                            lineHeight = 20.sp,
-                            fontFamily = FontFamily.Monospace,
+            }
+        }
+
+        entries.orEmpty().forEach { entry ->
+            item(key = "ver_${entry.version}") {
+                val open = expanded == entry.version
+                val isTranslating = translating[entry.version] == true
+                val body = if (showOriginal) entry.bullets else (shown[entry.version] ?: cachedChineseOf(ctx, entry))
+                if (!open) {
+                    Group(title = entry.version) {
+                        Item(
+                            title = {
+                                Text(
+                                    text = body.firstOrNull()?.take(60) ?: "${entry.bullets.size} 条更新",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            trailing = {
+                                Text(text = "展开", kind = CouiTextKind.ItemValue, color = cs.accent)
+                            },
+                            onClick = {
+                                expanded = entry.version
+                                if (!showOriginal) translateVersion(entry)
+                            },
+                        )
+                    }
+                } else {
+                    Group(
+                        title = entry.version,
+                        headerActions = {
+                            if (isTranslating) {
+                                Text(text = "翻译中…", kind = CouiTextKind.GroupFooter, color = cs.accent)
+                            }
+                        },
+                    ) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            body.forEach { line ->
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Text(
+                                        text = "·",
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier.width(12.dp),
+                                    )
+                                    androidx.compose.material3.Text(
+                                        text = line,
+                                        color = cs.onSurface,
+                                        fontSize = 14.sp,
+                                        lineHeight = 21.sp,
+                                    )
+                                }
+                            }
+                        }
+                        Divider()
+                        Item(
+                            title = {
+                                Text(text = "收起", kind = CouiTextKind.ItemSummary, color = cs.accent)
+                            },
+                            onClick = { expanded = null },
                         )
                     }
                 }
@@ -139,7 +257,6 @@ internal fun CliChangelogScreen(
     }
 }
 
-/** 全屏二级页：新增自定义角色（名称 + 系统提示词）。 */
 @Composable
 internal fun AddPersonaScreen(
     s: AgySession,
