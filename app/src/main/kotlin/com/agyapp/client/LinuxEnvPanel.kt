@@ -113,15 +113,7 @@ fun LinuxEnvSettingsPanel(pad: PaddingValues) {
 
     LaunchedEffect(Unit) { refresh() }
 
-    val overscroll = rememberCouiOverscrollEffect()
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        overscrollEffect = overscroll,
-        contentPadding = PaddingValues(
-            top = pad.calculateTopPadding() + 4.dp,
-            bottom = pad.calculateBottomPadding() + 28.dp,
-        ),
-    ) {
+    SettingsLazyList(pad) {
         item(key = "linux_status") {
             Group(title = "独立 Linux 容器（Ubuntu 24.04 ARM64）") {
                 SettingItem(

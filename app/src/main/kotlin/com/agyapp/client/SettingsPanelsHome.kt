@@ -250,6 +250,15 @@ internal fun HomePanel(
 ) {
     val cs = CouiTheme.colorScheme
     var searchQuery by remember { mutableStateOf("") }
+    var searchExpanded by remember { mutableStateOf(false) }
+    val searchActive = searchExpanded || searchQuery.isNotBlank()
+    if (searchActive) {
+        // 搜索激活时，返回键先收起搜索，而不是直接退出设置
+        BackHandler {
+            searchExpanded = false
+            searchQuery = ""
+        }
+    }
     val toolCount = s.sessions.sumOf { sess -> sess.turns.sumOf { t -> t.tools.size } }
     val searchEntries = listOf(
         SettingsSearchEntry("外观与主题", "设置 · 通用", "主题、字号与界面缩放", "主题 深色 浅色 外观 字体 字号 缩放", { onNavigate(SettingsPage.Appearance) }),
@@ -277,17 +286,26 @@ internal fun HomePanel(
 
     SettingsLazyList(pad) {
         item {
-            SettingsSearchField(query = searchQuery, onQueryChange = { searchQuery = it })
+            SettingsSearchField(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                expanded = searchExpanded,
+                onExpandedChange = { expanded ->
+                    searchExpanded = expanded
+                    if (!expanded) searchQuery = ""
+                },
+            )
         }
-        if (searchQuery.isNotBlank()) {
+        if (searchActive) {
             item {
                 SettingsSearchResults(query = searchQuery, entries = searchEntries) { hit ->
                     searchQuery = ""
+                    searchExpanded = false
                     hit.action()
                 }
             }
         }
-        if (searchQuery.isBlank()) {
+        if (!searchActive) {
         item {
             RuntimeModeCard(s = s)
         }

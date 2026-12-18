@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +42,10 @@ import com.itos.coui.shape.CouiShape
 import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
+import com.itos.coui.search.SearchBar
+import com.itos.coui.search.rememberCouiSearchBarState
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.textfield.TextField as CouiTextField
 import kotlinx.coroutines.Dispatchers
@@ -414,35 +419,35 @@ internal data class SettingsSearchEntry(
     val action: () -> Unit,
 )
 
-/** 设置页顶部搜索框（COUI TextField）。 */
+/** 设置页搜索框：COUI SearchBar（与会话抽屉同款，展开后带取消胶囊）。 */
 @Composable
 internal fun SettingsSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
 ) {
-    val cs = CouiTheme.colorScheme
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
-        CouiTextField(
+    val state = rememberCouiSearchBarState(expanded)
+    val backdrop = rememberCouiBackdrop()
+    ProvideCouiMenuBackdrop(backdrop) {
+        SearchBar(
             modifier = Modifier.fillMaxWidth(),
-            value = query,
-            onValueChange = onQueryChange,
-            minLines = 1,
-            maxLines = 1,
-            placeholder = "搜索设置项，例如 额度 / 代理 / 模型",
-            leading = {
-                Icon(
-                    imageVector = CouiIcons.Outlined.Search,
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            },
+            state = state,
+            query = query,
+            onQueryChange = onQueryChange,
+            onExpandedChange = onExpandedChange,
+            placeholder = "搜索设置项",
+            cancelText = "取消",
+            clearDescription = "清空搜索",
+            backdrop = backdrop,
         )
     }
+}
+
+/** 弹窗内的 COUI 分组列容器（只提供布局，间距交给 Group）。 */
+@Composable
+internal fun SettingsDialogBody(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth(), content = content)
 }
 
 /** 搜索结果列表：按标题与关键词做不区分大小写的包含匹配。 */
@@ -454,6 +459,21 @@ internal fun SettingsSearchResults(
 ) {
     val cs = CouiTheme.colorScheme
     val q = query.trim()
+    if (q.isEmpty()) {
+        // 搜索框刚展开、还没输入：给一行提示即可，不显示「没有匹配」
+        Group(title = "搜索设置") {
+            Item(
+                title = {
+                    Text(
+                        text = "输入关键词搜索设置项",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                    )
+                },
+            )
+        }
+        return
+    }
     val hits = entries.filter {
         it.title.contains(q, ignoreCase = true) ||
             it.keywords.contains(q, ignoreCase = true) ||

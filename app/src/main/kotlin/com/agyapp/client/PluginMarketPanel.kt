@@ -182,15 +182,7 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        overscrollEffect = rememberCouiOverscrollEffect(),
-        contentPadding = PaddingValues(
-            top = pad.calculateTopPadding() + 4.dp,
-            bottom = pad.calculateBottomPadding() + 28.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
+    SettingsLazyList(pad) {
         // ── 标题 + 市场/已安装 切换 ──
         item {
             Row(
