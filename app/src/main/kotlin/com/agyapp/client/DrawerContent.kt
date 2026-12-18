@@ -167,6 +167,35 @@ fun DrawerContent(
                                         n > 0 -> "$n 条消息"
                                         else -> ""
                                     }
+                                    // COUI 图标都是 @Composable getter，先在组合期取好再交给 remember
+                                    val pinIcon = if (item.pinned) CouiIcons.Filled.Favorite else CouiIcons.Outlined.Favorite
+                                    val archiveIcon = CouiIcons.Filled.SafeBox
+                                    val penIcon = CouiIcons.Outlined.Pen
+                                    val forkIcon = CouiIcons.Filled.Transfer
+                                    val docIcon = CouiIcons.Filled.ScanDocument
+                                    val shareIcon = CouiIcons.Outlined.Share
+                                    val deleteIcon = CouiIcons.Outlined.Delete
+                                    val dangerColor = CouiDestructive
+                                    val menuItems = remember(
+                                        item.id, item.pinned, item.archived, busy,
+                                        pinIcon, archiveIcon, penIcon, forkIcon, docIcon, shareIcon, deleteIcon,
+                                    ) {
+                                        buildList {
+                                            add(CouiMenuItem("pin", if (item.pinned) "取消置顶" else "置顶", icon = pinIcon))
+                                            add(CouiMenuItem("archive", if (item.archived) "取消归档" else "归档", icon = archiveIcon))
+                                            if (!busy) add(CouiMenuItem("rename", "改名", icon = penIcon))
+                                            add(CouiMenuItem("fork", "分支", icon = forkIcon))
+                                            add(CouiMenuItem("export_md", "导出为 Markdown (.md)", icon = docIcon, dividerBefore = true))
+                                            add(CouiMenuItem("export_txt", "导出为纯文本 (.txt)", icon = shareIcon))
+                                            add(CouiMenuItem(
+                                                "delete",
+                                                "删除",
+                                                icon = deleteIcon,
+                                                iconTint = dangerColor,
+                                                dividerBefore = true,
+                                            ))
+                                        }
+                                    }
                                     // COUI Item：标题单行、副标题消息数，右侧更多菜单按钮
                                     Item(
                                         title = {
@@ -202,17 +231,6 @@ fun DrawerContent(
                                                     modifier = Modifier.size(20.dp),
                                                 )
                                                 if (menuSessionId == item.id) {
-                                                    val menuItems = remember(item.id, item.pinned, item.archived, busy) {
-                                                        buildList {
-                                                            add(CouiMenuItem("pin", if (item.pinned) "取消置顶" else "置顶"))
-                                                            add(CouiMenuItem("archive", if (item.archived) "取消归档" else "归档"))
-                                                            if (!busy) add(CouiMenuItem("rename", "改名"))
-                                                            add(CouiMenuItem("fork", "分支"))
-                                                            add(CouiMenuItem("export_md", "导出为 Markdown (.md)", dividerBefore = true))
-                                                            add(CouiMenuItem("export_txt", "导出为纯文本 (.txt)"))
-                                                            add(CouiMenuItem("delete", "删除", dividerBefore = true))
-                                                        }
-                                                    }
                                                     Menu(
                                                         expanded = true,
                                                         onDismissRequest = { if (menuSessionId == item.id) menuSessionId = null },
