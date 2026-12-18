@@ -229,7 +229,11 @@ internal fun ToolTimelineItems(
                 }
                 is ToolTimelineEntry.Group -> {
                     val isGroupOpen = expandedGroups[entry.groupKey] == true
-                    if (!isGroupOpen) {
+                    AnimatedVisibility(
+                        visible = !isGroupOpen,
+                        enter = fadeIn(ToolExpandSpec),
+                        exit = fadeOut(ToolExpandSpec),
+                    ) {
                         CollapsedToolGroupRow(
                             displayName = entry.displayName,
                             sampleName = entry.items.first().second.name,
@@ -237,10 +241,17 @@ internal fun ToolTimelineItems(
                             count = entry.items.size,
                             onExpand = { expandedGroups[entry.groupKey] = true },
                         )
-                    } else {
-                        entry.items.forEachIndexed { i, (idx, call) ->
-                            if (i > 0) Divider()
-                            ToolCard(call, onImageClick, onCopy) { onToggle(idx) }
+                    }
+                    AnimatedVisibility(
+                        visible = isGroupOpen,
+                        enter = expandVertically(ToolExpandSizeSpec) + fadeIn(ToolExpandSpec),
+                        exit = shrinkVertically(ToolExpandSizeSpec) + fadeOut(ToolExpandSpec),
+                    ) {
+                        Column {
+                            entry.items.forEachIndexed { i, (idx, call) ->
+                                if (i > 0) Divider()
+                                ToolCard(call, onImageClick, onCopy) { onToggle(idx) }
+                            }
                         }
                     }
                 }
@@ -290,43 +301,45 @@ private fun CollapsedToolGroupRow(
 ) {
     val cs = CouiTheme.colorScheme
     val icon = toolIcon(sampleName)
+    // 与 ToolCard 同一套结构：图标、标题、箭头都在第一行（顶部对齐），摘要行缩进 32dp
     Item(
-        icon = {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-        },
-        iconSize = 20.dp,
         title = {
-            Text(
-                text = "$displayName ×$count",
-                kind = CouiTextKind.ItemTitle,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        summary = if (sampleDetail.isNotBlank()) {
-            {
-                Text(
-                    text = sampleDetail,
-                    kind = CouiTextKind.ItemSummary,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "$displayName ×$count",
+                        kind = CouiTextKind.ItemTitle,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Next,
+                        contentDescription = "展开",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                if (sampleDetail.isNotBlank()) {
+                    Text(
+                        text = sampleDetail,
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 32.dp, top = 2.dp),
+                    )
+                }
             }
-        } else null,
-        trailing = {
-            androidx.compose.material3.Icon(
-                imageVector = CouiIcons.Outlined.Next,
-                contentDescription = null,
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
         },
         onClick = onExpand,
     )
