@@ -77,7 +77,6 @@ import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
-import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.slider.Slider
 import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
@@ -110,6 +109,7 @@ internal fun PermissionsPanel(
     onNavigate: (SettingsPage) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
+    var pendingPerm by remember { mutableStateOf<String?>(null) }
     SettingsLazyList(pad) {
                         item {
                             PermissionHealthCard(s = s, ctx = ctx)
@@ -206,56 +206,35 @@ internal fun PermissionsPanel(
                         }
 
                         item {
-                            Group(title = "CLI 安全策略") {
-                                val permModes = listOf("request-review", "always-proceed", "proceed-in-sandbox", "strict")
-                                val permLabels = listOf("每次审批", "自动批准", "沙箱内自动", "只读严格")
-                                val permLabel = when (s.toolPermission) {
-                                    "always-proceed" -> "自动执行"
-                                    "proceed-in-sandbox" -> "沙箱内自动"
-                                    "strict" -> "只读严格"
-                                    else -> "弹窗审批"
-                                }
-                                if (Build.VERSION.SDK_INT >= 34) {
-                                    val permIndex = permModes.indexOf(s.toolPermission).let { if (it < 0) 0 else it }
-                                    // 标题行 + 占满整行的分段控件。
-                                    // 不要塞进 Item 的 summary：那里会被 trailing 挤窄，
-                                    // 分段控件只占左边一段，右侧文字悬空（已还原为此布局）。
-                                    Column(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    ) {
-                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Group(title = "权限模式", footer = "全局生效：所有会话共用，退出应用也保持") {
+                                PermissionPresets.all.forEachIndexed { i, preset ->
+                                    if (i > 0) Divider()
+                                    val current = s.toolPermission == preset.key
+                                    Item(
+                                        title = {
                                             Text(
-                                                text = "工具权限档位",
+                                                text = preset.label,
                                                 kind = CouiTextKind.ItemTitle,
                                                 color = cs.onSurface,
-                                                modifier = Modifier.weight(1f),
                                             )
+                                        },
+                                        summary = {
                                             Text(
-                                                text = permLabel,
-                                                kind = CouiTextKind.ItemValue,
-                                                color = cs.onSurfaceVariant,
+                                                text = preset.desc,
+                                                kind = CouiTextKind.ItemSummary,
+                                                color = if (preset.danger && current) ThemeTokens.warning(CouiTheme.isDark) else cs.onSurfaceVariant,
                                             )
-                                        }
-                                        Spacer(Modifier.height(10.dp))
-                                        SegmentedControl(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            labels = permLabels,
-                                            selectedIndex = permIndex,
-                                            onSelected = { idx ->
-                                                s.updateCliSettings(toolPermission = permModes[idx])
-                                            },
-                                        )
-                                    }
-                                } else {
-                                    SettingItem(
-                                        title = "工具权限档位",
-                                        value = "$permLabel（点此切换）",
-                                        valueColor = cs.accent,
+                                        },
+                                        trailing = {
+                                            if (current) {
+                                                Text(text = "当前", kind = CouiTextKind.ItemValue, color = cs.accent)
+                                            }
+                                        },
                                         onClick = {
-                                            val next = permModes[(permModes.indexOf(s.toolPermission) + 1) % permModes.size]
-                                            s.updateCliSettings(toolPermission = next)
+                                            if (!current) {
+                                                if (preset.confirm) pendingPerm = preset.key
+                                                else s.updateCliSettings(toolPermission = preset.key)
+                                            }
                                         },
                                     )
                                 }
@@ -289,6 +268,24 @@ internal fun PermissionsPanel(
                             RecentErrorsCard()
                         }
                     }
+
+    pendingPerm?.let { key ->
+        val preset = PermissionPresets.of(key)
+        Dialog(
+            onDismissRequest = { pendingPerm = null },
+            title = "切换到${preset.label}？",
+            message = "所有工具会直接执行，不再弹窗确认。工具可以改文件、跑命令，请只在信任当前任务时开启。",
+            dismissAction = CouiDialogAction("取消", onClick = { pendingPerm = null }),
+            confirmAction = CouiDialogAction(
+                text = "确定开启",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    pendingPerm = null
+                    s.updateCliSettings(toolPermission = key)
+                },
+            ),
+        )
+    }
 }
 
 /** 设置页「Runtime」面板 */
