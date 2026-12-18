@@ -1,6 +1,12 @@
 package com.agyapp.client
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.CouiButtonStyle
@@ -325,25 +332,6 @@ private fun CollapsedToolGroupRow(
     )
 }
 
-/** 工具卡片外壳：深/浅色中性底 + 细描边 + 12dp 圆角（参考终端卡片样式）。 */
-@Composable
-private fun ToolCardBlock(
-    modifier: Modifier = Modifier,
-    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
-) {
-    val cs = CouiTheme.colorScheme
-    val shape = CouiShape(12.dp, 3f)
-    val bg = if (CouiTheme.isDark) cs.onSurface.copy(alpha = 0.07f) else cs.onSurface.copy(alpha = 0.045f)
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(bg)
-            .border(0.6.dp, cs.outlineVariant.copy(alpha = 0.4f), shape),
-        content = content,
-    )
-}
-
 /** 工具调用节点：头部一行（图标 + 名称 · 摘要 + 折叠箭头），展开后两张卡片：命令卡、执行结果卡。 */
 @Composable
 internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (String) -> Unit, onToggle: () -> Unit) {
@@ -356,10 +344,9 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
     val outLines = remember(call.output) { displayOutputLines(call.output) }
     var outExpanded by remember(call.expanded, call.output) { mutableStateOf(false) }
     var outFullScreen by remember(call.output) { mutableStateOf(false) }
-    var cmdScroll by remember(call.detail) { mutableStateOf(0) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = CouiMotion.IconRotateSpring,
+        animationSpec = ToolExpandSpec,
         label = "toolChevron",
     )
     val summaryLine = remember(outLines) { outLines.firstOrNull { it.isNotBlank() }?.trim().orEmpty() }
@@ -368,45 +355,102 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
         call.failed -> "执行失败"
         else -> "执行完成"
     }
-    val hasSummary = expanded || summaryLine.isNotEmpty() || (call.failed && call.output.isNotBlank())
+    val hasBody = call.detail.isNotEmpty() || call.output.isNotBlank() || call.running || call.imagePath != null
 
+    // 整个内容（含展开区）都放进 title 槽：图标和箭头永远跟第一行顶部对齐，
+    // 展开时不会因为 Item 的垂直居中把图标推到中间。
     Item(
-        icon = {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-        },
-        iconSize = 20.dp,
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (compactDetail.isNotEmpty()) "$displayName · $compactDetail" else displayName,
-                    kind = CouiTextKind.ItemTitle,
-                    color = cs.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (call.running || call.failed) {
-                    Spacer(Modifier.width(6.dp))
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
                     Text(
-                        text = if (call.failed) "失败" else "运行中",
-                        kind = CouiTextKind.ItemSummary,
-                        color = if (call.failed) errColor else cs.accent,
+                        text = if (compactDetail.isNotEmpty()) "$displayName · $compactDetail" else displayName,
+                        kind = CouiTextKind.ItemTitle,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (call.running || call.failed) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (call.failed) "失败" else "运行中",
+                            kind = CouiTextKind.ItemSummary,
+                            color = if (call.failed) errColor else cs.accent,
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Next,
+                        contentDescription = if (expanded) "收起" else "展开",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = chevronRotation },
                     )
                 }
-            }
-        },
-        summary = if (hasSummary) {
-            {
-                if (expanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                // 折叠态的一行输出摘要：和展开动画同步淡入淡出
+                AnimatedVisibility(
+                    visible = !expanded && summaryLine.isNotEmpty(),
+                    enter = fadeIn(ToolExpandSpec),
+                    exit = fadeOut(ToolExpandSpec),
+                ) {
+                    Text(
+                        text = summaryLine,
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 32.dp, top = 2.dp),
+                    )
+                }
+
+                if (!expanded && call.failed && call.output.isNotBlank()) {
+                    val shown = outLines.take(3)
+                    val outShape = CouiShape(10.dp, 3f)
+                    androidx.compose.material3.Text(
+                        text = shown.joinToString("\n"),
+                        color = errColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .padding(start = 32.dp, top = 4.dp)
+                            .fillMaxWidth()
+                            .clip(outShape)
+                            .background(codeBlockBg(failed = true))
+                            .border(0.7.dp, errColor.copy(alpha = 0.4f), outShape)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+
+                // 展开区：与思考块 / 执行轨迹同一组手风琴动画（高度弹簧 + 淡入淡出）
+                AnimatedVisibility(
+                    visible = expanded && hasBody,
+                    enter = expandVertically(ToolExpandSizeSpec) + fadeIn(ToolExpandSpec),
+                    exit = shrinkVertically(ToolExpandSizeSpec) + fadeOut(ToolExpandSpec),
+                ) {
+                    Column(
+                        Modifier.padding(start = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         if (call.detail.isNotEmpty()) {
-                            // 命令卡：标题行（名称 + 复制图标）｜分隔线｜单行等宽命令（横向滚动）
-                            ToolCardBlock {
+                            val cmdShape = CouiShape(10.dp, 3f)
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(cmdShape)
+                                    .background(if (CouiTheme.isDark) cs.onSurface.copy(alpha = 0.07f) else cs.onSurface.copy(alpha = 0.045f))
+                                    .border(0.6.dp, cs.outlineVariant.copy(alpha = 0.4f), cmdShape),
+                            ) {
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
@@ -438,7 +482,7 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
                                 Box(
                                     Modifier
                                         .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState(cmdScroll))
+                                        .horizontalScroll(rememberScrollState())
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
                                     androidx.compose.material3.Text(
@@ -456,8 +500,14 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
                             Thumb(call.imagePath) { onImageClick(call.imagePath) }
                         }
                         if (call.output.isNotBlank() || call.running) {
-                            // 结果卡：状态行 + 等宽输出（自动换行，长输出可展开/全屏）
-                            ToolCardBlock {
+                            val outShape = CouiShape(10.dp, 3f)
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(outShape)
+                                    .background(if (CouiTheme.isDark) cs.onSurface.copy(alpha = 0.07f) else cs.onSurface.copy(alpha = 0.045f))
+                                    .border(0.6.dp, cs.outlineVariant.copy(alpha = 0.4f), outShape),
+                            ) {
                                 Text(
                                     text = statusText,
                                     kind = CouiTextKind.ItemSummary,
@@ -516,48 +566,8 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
                             }
                         }
                     }
-                } else {
-                    Column {
-                        if (summaryLine.isNotEmpty()) {
-                            Text(
-                                text = summaryLine,
-                                kind = CouiTextKind.ItemSummary,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (call.failed && call.output.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            val shown = outLines.take(3)
-                            val outShape = CouiShape(10.dp, 3f)
-                            androidx.compose.material3.Text(
-                                text = shown.joinToString("\n"),
-                                color = errColor,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(outShape)
-                                    .background(codeBlockBg(failed = true))
-                                    .border(0.7.dp, errColor.copy(alpha = 0.4f), outShape)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
                 }
             }
-        } else null,
-        trailing = {
-            Icon(
-                imageVector = CouiIcons.Outlined.Next,
-                contentDescription = null,
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier
-                    .size(16.dp)
-                    .graphicsLayer { rotationZ = chevronRotation },
-            )
         },
         onClick = onToggle,
     )
@@ -587,6 +597,9 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
         }
     }
 }
+
+private val ToolExpandSpec = spring<Float>(dampingRatio = 1f, stiffness = 322.2728f)
+private val ToolExpandSizeSpec = spring<IntSize>(dampingRatio = 1f, stiffness = 322.2728f)
 
 private const val OUTPUT_PREVIEW_LINES = 8
 private const val OUTPUT_BLOCK_MAX_DP = 260
