@@ -161,7 +161,6 @@ internal class ChatOverlayState {
     var diffPreview by mutableStateOf<String?>(null)
     var showContextSheet by mutableStateOf(false)
     var showPersonaSheet by mutableStateOf(false)
-    var confirmCompact by mutableStateOf(false)
     var showVdispCard by mutableStateOf(false)
     val showQuotaSheet = mutableStateOf(false)
 }
@@ -369,23 +368,6 @@ internal fun ChatOverlayHost(
                 )
             }
 
-            if (state.confirmCompact) {
-                Dialog(
-                    onDismissRequest = { state.confirmCompact = false },
-                    title = "压缩上下文",
-                    message = "确定压缩当前会话上下文？早期详细记录将被摘要折叠以释放空间。",
-                    dismissAction = CouiDialogAction("取消", onClick = { state.confirmCompact = false }),
-                    confirmAction = CouiDialogAction(
-                        text = "确定压缩",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            state.confirmCompact = false
-                            if (!s.running) s.compactCurrent()
-                        },
-                    ),
-                )
-            }
-
             AnimatedVisibility(
                 visible = state.showVdispCard && s.virtualDisplayMode && s.virtualDisplayId > 0,
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
@@ -408,15 +390,7 @@ internal fun ChatOverlayHost(
                 Dialog(
                     onDismissRequest = { state.showContextSheet = false },
                     title = "上下文与会话统计",
-                    dismissAction = CouiDialogAction("关闭", onClick = { state.showContextSheet = false }),
-                    confirmAction = CouiDialogAction(
-                        text = "一键压缩上下文",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            state.showContextSheet = false
-                            s.send("/compact", emptyList())
-                        },
-                    ),
+                    confirmAction = CouiDialogAction("关闭", style = CouiButtonStyle.Primary, onClick = { state.showContextSheet = false }),
                 ) {
                     Column(
                         Modifier

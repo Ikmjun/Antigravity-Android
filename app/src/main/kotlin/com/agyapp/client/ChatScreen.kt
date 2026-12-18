@@ -256,7 +256,6 @@ fun AgyScreen(
             overlays.diffPreview != null ||
             overlays.showPersonaSheet ||
             overlays.showContextSheet ||
-            overlays.confirmCompact ||
             overlays.showVdispCard ||
             overlays.showQuotaSheet.value ||
             modelPickerState.value ||
@@ -275,7 +274,6 @@ fun AgyScreen(
                 overlays.diffPreview != null -> overlays.diffPreview = null
                 overlays.showPersonaSheet -> overlays.showPersonaSheet = false
                 overlays.showContextSheet -> overlays.showContextSheet = false
-                overlays.confirmCompact -> overlays.confirmCompact = false
                 overlays.showVdispCard -> overlays.showVdispCard = false
                 overlays.showQuotaSheet.value -> overlays.showQuotaSheet.value = false
                 modelPickerState.value -> modelPickerState.value = false

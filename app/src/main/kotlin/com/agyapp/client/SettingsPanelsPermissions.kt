@@ -388,7 +388,6 @@ internal fun RuntimePanel(
                         }
 
                         item {
-                            // /compact 在输入框就能打，不再单独占一行
                             Group(title = "会话维护") {
                                 SettingItem(
                                     title = "清理服务端会话",

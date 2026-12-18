@@ -424,13 +424,6 @@ fun AgySession.cleanServerSessions() {
         }.start()
     }
 
-    /** 压缩当前会话上下文（ACP 的 /compact 斜杠命令）。 */
-fun AgySession.compactCurrent() {
-        val s = current() ?: return
-        if (runs.containsKey(s.id)) return
-        send("/compact")
-    }
-
 internal fun AgySession.runCliWithCode(args: String): Pair<Int, String> = runCatching {
         val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE " + args)
         val out = p.inputStream.bufferedReader().readText()
