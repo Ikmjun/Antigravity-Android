@@ -210,26 +210,12 @@ internal fun PermissionsPanel(
                                 PermissionPresets.all.forEachIndexed { i, preset ->
                                     if (i > 0) Divider()
                                     val current = s.toolPermission == preset.key
-                                    Item(
-                                        title = {
-                                            Text(
-                                                text = preset.label,
-                                                kind = CouiTextKind.ItemTitle,
-                                                color = cs.onSurface,
-                                            )
-                                        },
-                                        summary = {
-                                            Text(
-                                                text = preset.desc,
-                                                kind = CouiTextKind.ItemSummary,
-                                                color = if (preset.danger && current) ThemeTokens.warning(CouiTheme.isDark) else cs.onSurfaceVariant,
-                                            )
-                                        },
-                                        trailing = {
-                                            if (current) {
-                                                Text(text = "当前", kind = CouiTextKind.ItemValue, color = cs.accent)
-                                            }
-                                        },
+                                    PermissionOptionRow(
+                                        icon = PermissionPresets.iconOf(preset.key),
+                                        label = preset.label,
+                                        desc = preset.desc,
+                                        selected = current,
+                                        danger = preset.danger,
                                         onClick = {
                                             if (!current) {
                                                 if (preset.confirm) pendingPerm = preset.key
