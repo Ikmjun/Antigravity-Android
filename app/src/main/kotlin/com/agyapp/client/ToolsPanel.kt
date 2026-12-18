@@ -109,10 +109,11 @@ internal fun ToolsPanel(
                         if (index > 0) Divider()
                         val disabled = policy.isDisabled(stat.name)
                         val auto = policy.isAutoAllowed(stat.name)
+                        val displayName = toolDisplayName(stat.name)
                         Item(
                             title = {
                                 Text(
-                                    text = stat.name,
+                                    text = displayName,
                                     kind = CouiTextKind.ItemTitle,
                                     color = if (disabled) cs.onSurfaceVariant else cs.onSurface,
                                     maxLines = 1,
@@ -123,6 +124,7 @@ internal fun ToolsPanel(
                                 Column {
                                     Text(
                                         text = buildString {
+                                            if (displayName != stat.name) append(stat.name).append(" · ")
                                             append("${stat.calls} 次")
                                             if (stat.ok > 0) append(" · 成功 ${stat.ok}")
                                             if (stat.failed > 0) append(" · 失败 ${stat.failed}")
@@ -163,13 +165,20 @@ internal fun ToolsPanel(
         val auto = policy.isAutoAllowed(stat.name)
         Dialog(
             onDismissRequest = { detail = null },
-            title = stat.name,
+            title = toolDisplayName(stat.name),
             confirmAction = CouiDialogAction("关闭", style = CouiButtonStyle.Primary, onClick = { detail = null }),
         ) {
             SettingsDialogBody {
                 Group(title = "调用统计") {
                     Item(
                         title = {
+                            Text(
+                                text = stat.name,
+                                kind = CouiTextKind.ItemTitle,
+                                color = cs.onSurface,
+                            )
+                        },
+                        summary = {
                             Text(
                                 text = "成功 ${stat.ok} · 失败 ${stat.failed} · 共 ${stat.calls} 次",
                                 kind = CouiTextKind.ItemSummary,

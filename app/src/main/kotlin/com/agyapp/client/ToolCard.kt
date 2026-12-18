@@ -77,15 +77,20 @@ internal fun toolIcon(name: String): ImageVector {
 internal fun toolDisplayName(name: String): String {
     val low = name.lowercase().trim()
     return when {
-        low == "run_command" || low == "bash" || low == "shell" || "command" in low || "exec" in low -> "执行命令"
-        low == "read_file" || low == "view_file" -> "读取文件"
-        low == "write_file" || low == "write_to_file" -> "写入文件"
-        low == "edit_file" || low == "replace_file_content" -> "编辑文件"
-        "grep" in low || "find" in low || "list_dir" in low -> "检索文件"
-        "search_web" in low || "web_search" in low || "fetch" in low -> "联网搜索"
-        "update_steps" in low -> "更新进度"
+        low == "invoke_subagent" || low == "call_subagent" || low == "spawn_subagent" -> "调用子代理"
+        low == "manage_subagents" || low == "manage_subagent" || low == "subagents" -> "管理子代理"
+        low == "update_steps" || low == "todo_write" || low == "task_plan" -> "更新进度"
+        low == "run_command" || low == "bash" || low == "shell" || low == "terminal" || "command" in low || "exec" in low -> "执行命令"
+        low == "read_file" || low == "view_file" || low == "open_file" || low == "view_image" -> "读取文件"
+        low == "write_file" || low == "write_to_file" || low == "create_file" -> "写入文件"
+        low == "edit_file" || low == "replace_file_content" || low == "multi_edit" -> "编辑文件"
+        low == "list_dir" || low == "list_directory" || low == "ls" -> "列出目录"
+        "grep" in low || "find_files" in low || "file_search" in low || "code_search" in low -> "检索文件"
+        low == "search_web" || low == "web_search" || "fetch_url" in low || low == "web_fetch" -> "联网搜索"
         "subagent" in low -> "子代理"
         "phone" in low || "tap" in low || "click" in low || "swipe" in low || "screen" in low -> "控机操作"
+        low == "delete_file" || low == "remove_file" -> "删除文件"
+        low == "search_memory" || low == "memory_search" -> "检索记忆"
         else -> name
     }
 }
