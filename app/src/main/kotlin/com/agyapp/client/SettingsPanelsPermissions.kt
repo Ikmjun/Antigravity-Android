@@ -208,7 +208,7 @@ internal fun PermissionsPanel(
                         item {
                             Group(title = "CLI 安全策略") {
                                 val permModes = listOf("request-review", "always-proceed", "proceed-in-sandbox", "strict")
-                                val permLabels = listOf("审批", "自动", "沙箱", "严格")
+                                val permLabels = listOf("每次审批", "自动批准", "沙箱内自动", "只读严格")
                                 val permLabel = when (s.toolPermission) {
                                     "always-proceed" -> "自动执行"
                                     "proceed-in-sandbox" -> "沙箱内自动"

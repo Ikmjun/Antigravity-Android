@@ -27,7 +27,6 @@ import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
-import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.shape.CouiShape
@@ -80,30 +79,6 @@ internal fun ToolsPanel(
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "approval_policy") {
-            Group(title = "审批策略") {
-                Item(
-                    title = { Text(text = "自动批准工具调用", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                    summary = {
-                        Text(
-                            text = if (s.autoApprove) "开启中：工具直接执行，不再弹窗确认（有风险）" else "每次工具调用前都会弹窗审批",
-                            kind = CouiTextKind.ItemSummary,
-                            color = if (s.autoApprove) ThemeTokens.warning(CouiTheme.isDark) else cs.onSurfaceVariant,
-                        )
-                    },
-                    trailing = {
-                        Switch(
-                            checked = s.autoApprove,
-                            onCheckedChange = { s.updateCliSettings(toolPermission = if (it) "always-proceed" else "request-review") },
-                        )
-                    },
-                    onClick = {
-                        s.updateCliSettings(toolPermission = if (s.autoApprove) "request-review" else "always-proceed")
-                    },
-                )
-            }
-        }
-
         item {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text(
