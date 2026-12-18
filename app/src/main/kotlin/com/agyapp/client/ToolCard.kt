@@ -1,9 +1,6 @@
 package com.agyapp.client
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
@@ -232,30 +229,24 @@ internal fun ToolTimelineItems(
                 }
                 is ToolTimelineEntry.Group -> {
                     val isGroupOpen = expandedGroups[entry.groupKey] == true
-                    // 单个 AnimatedContent 负责折叠行 ⇄ 展开卡片的切换：
-                    // 内容交叉淡入淡出，高度只动画一次，不会出现旧行淡出时还占高度、新旧内容叠在一起
-                    AnimatedContent(
-                        targetState = isGroupOpen,
-                        modifier = Modifier.fillMaxWidth(),
-                        transitionSpec = {
-                            (fadeIn(ToolExpandSpec) togetherWith fadeOut(ToolExpandSpec)).using(
-                                SizeTransform(clip = true) { _, _ -> ToolExpandSizeSpec },
-                            )
-                        },
-                        label = "toolGroupExpand",
-                    ) { open ->
-                        if (!open) {
-                            CollapsedToolGroupRow(
-                                displayName = entry.displayName,
-                                sampleName = entry.items.first().second.name,
-                                sampleDetail = entry.sampleDetail,
-                                count = entry.items.size,
-                                onExpand = { expandedGroups[entry.groupKey] = true },
-                            )
-                        } else {
+                    // 合并分组：标题行常驻不消失，展开后卡片在标题下方手风琴展开（同一组弹簧 + 淡入淡出）
+                    Column(Modifier.fillMaxWidth()) {
+                        CollapsedToolGroupRow(
+                            displayName = entry.displayName,
+                            sampleName = entry.items.first().second.name,
+                            sampleDetail = entry.sampleDetail,
+                            count = entry.items.size,
+                            expanded = isGroupOpen,
+                            onToggle = { expandedGroups[entry.groupKey] = !isGroupOpen },
+                        )
+                        AnimatedVisibility(
+                            visible = isGroupOpen,
+                            enter = expandVertically(ToolExpandSizeSpec) + fadeIn(ToolExpandSpec),
+                            exit = shrinkVertically(ToolExpandSizeSpec) + fadeOut(ToolExpandSpec),
+                        ) {
                             Column {
                                 entry.items.forEachIndexed { i, (idx, call) ->
-                                    if (i > 0) Divider()
+                                    Divider()
                                     ToolCard(call, onImageClick, onCopy) { onToggle(idx) }
                                 }
                             }
@@ -304,10 +295,16 @@ private fun CollapsedToolGroupRow(
     sampleName: String,
     sampleDetail: String,
     count: Int,
-    onExpand: () -> Unit,
+    expanded: Boolean,
+    onToggle: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
     val icon = toolIcon(sampleName)
+    val chevron by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = ToolExpandSpec,
+        label = "toolGroupChevron",
+    )
     // 与 ToolCard 同一套结构：图标、标题、箭头都在第一行（顶部对齐），摘要行缩进 32dp
     Item(
         title = {
@@ -331,9 +328,11 @@ private fun CollapsedToolGroupRow(
                     Spacer(Modifier.width(6.dp))
                     Icon(
                         imageVector = CouiIcons.Outlined.Next,
-                        contentDescription = "展开",
+                        contentDescription = if (expanded) "收起" else "展开",
                         tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = chevron },
                     )
                 }
                 if (sampleDetail.isNotBlank()) {
@@ -348,7 +347,7 @@ private fun CollapsedToolGroupRow(
                 }
             }
         },
-        onClick = onExpand,
+        onClick = onToggle,
     )
 }
 
