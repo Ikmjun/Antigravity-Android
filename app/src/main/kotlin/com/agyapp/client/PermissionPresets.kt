@@ -1,7 +1,6 @@
 package com.agyapp.client
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -157,45 +156,40 @@ internal fun SessionPermissionControl(s: AgySession, modifier: Modifier = Modifi
     var showPicker by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf<String?>(null) }
 
-    val fg = if (preset.danger) ThemeTokens.warning(dark) else cs.onSurface
+    val fg = if (preset.danger) ThemeTokens.warning(dark) else cs.onSurfaceVariant
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val press = rememberCouiPressMotion()
-    val pillShape = CouiShape(999.dp, 2f)
-    Box(
+    val pillShape = CouiShape(12.dp, 3f)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .graphicsLayer {
                 val scale = press.scale.value
                 scaleX = scale
                 scaleY = scale
-            },
+            }
+            .height(30.dp)
+            .clip(pillShape)
+            .background(cs.onSurface.copy(alpha = if (pressed) 0.12f else 0.06f))
+            .couiPressMotion(press)
+            .clickable(interactionSource = interaction, indication = null, onClick = { showPicker = true })
+            .semantics { contentDescription = "当前会话权限：${preset.label}" }
+            .padding(horizontal = 9.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .height(32.dp)
-                .clip(pillShape)
-                .background(cs.onSurface.copy(alpha = if (pressed) 0.12f else 0.06f))
-                .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.55f), pillShape)
-                .couiPressMotion(press)
-                .clickable(interactionSource = interaction, indication = null, onClick = { showPicker = true })
-                .semantics { contentDescription = "当前会话权限：${preset.label}" }
-                .padding(horizontal = 10.dp),
-        ) {
-            Icon(
-                imageVector = PermissionPresets.iconOf(eff),
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = preset.label,
-                kind = CouiTextKind.GroupFooter,
-                color = fg,
-                maxLines = 1,
-            )
-        }
+        Icon(
+            imageVector = PermissionPresets.iconOf(eff),
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(15.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = preset.label,
+            kind = CouiTextKind.ItemSummary,
+            color = fg,
+            maxLines = 1,
+        )
     }
 
     if (showPicker) {
