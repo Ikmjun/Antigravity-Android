@@ -21,6 +21,8 @@ internal object BackupManager {
     /** 需要备份的 SharedPreferences 文件名。 */
     private val PREF_NAMES = listOf("agy", "agy_settings", "agy_tools", "agy_ui_prefs", "agy_scheduled_tasks")
     private const val FORMAT = 1
+    private const val KEY_LAST_BACKUP_AT = "last_backup_at"
+    private const val KEY_LAST_BACKUP_SESSIONS = "last_backup_sessions"
 
     fun exportTo(ctx: Context, uri: Uri): Result<String> = runCatching {
         val root = JSONObject()
@@ -72,8 +74,30 @@ internal object BackupManager {
         } ?: error("无法写入所选位置")
 
         val n = filesObj.length()
-        val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
+        val now = System.currentTimeMillis()
+        ctx.getSharedPreferences("agy", Context.MODE_PRIVATE).edit()
+            .putLong(KEY_LAST_BACKUP_AT, now)
+            .putInt(KEY_LAST_BACKUP_SESSIONS, n)
+            .apply()
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(now))
         "已备份 $n 个会话及全部设置（$stamp）"
+    }
+
+    /** 最近一次完整备份的时间（毫秒，0 表示从未备份）。 */
+    fun lastBackupAt(ctx: Context): Long =
+        ctx.getSharedPreferences("agy", Context.MODE_PRIVATE).getLong(KEY_LAST_BACKUP_AT, 0L)
+
+    /** 最近一次备份时间的中文相对描述。 */
+    fun formatLastBackup(ts: Long): String {
+        if (ts <= 0L) return "尚未备份"
+        val diff = System.currentTimeMillis() - ts
+        return when {
+            diff < 60_000L -> "刚刚"
+            diff < 3600_000L -> "${diff / 60_000L} 分钟前"
+            diff < 24 * 3600_000L -> "${diff / 3600_000L} 小时前"
+            diff < 30L * 24 * 3600_000L -> "${diff / (24 * 3600_000L)} 天前"
+            else -> SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(ts))
+        }
     }
 
     fun restoreFrom(ctx: Context, uri: Uri): Result<String> = runCatching {

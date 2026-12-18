@@ -739,6 +739,57 @@ class AgySession(internal val context: Context) {
         main.post { initLog = "已导入 ${added.size} 个会话" }
     }
 
+    /** 把全部会话导出成一份 JSON 写到用户选的位置（SAF 的 URI），供分享或导入到别的设备。 */
+    fun exportSessionsTo(uri: Uri, onDone: (Result<String>) -> Unit = {}) {
+        flushCurrent()
+        val snap = sessions.map { it.copy(turns = it.turns.toList()) }
+        val cid = currentId
+        ioPool.execute {
+            val r = runCatching {
+                val store = SessionStore(File(context.filesDir, "sessions.json"))
+                val text = store.exportText(snap, cid)
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(text.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                } ?: error("无法写入所选位置")
+                "已导出 ${snap.size} 个会话"
+            }
+            main.post { onDone(r) }
+        }
+    }
+
+    /**
+     * 强制结束所有 agy（antigravity CLI / ACP 子进程），用于会话卡死或连接异常时恢复。
+     * 等价于重启 ACP：断开当前客户端 → 结束进程 → 下次发消息会自动重新拉起。
+     */
+    fun killAllAgyProcesses(onDone: (String) -> Unit = {}) {
+        Thread {
+            runCatching { client?.stop() }
+            client = null
+            acpSessions.clear()
+            acpModelSynced.clear()
+            main.post { acpState = "未连接" }
+            val msg = runCatching {
+                fun count(): Int = runCatching {
+                    val p = execSu("pidof antigravity 2>/dev/null || true")
+                    val t = p.inputStream.bufferedReader().readText().also { p.waitFor() }.trim()
+                    t.split(' ').count { it.isNotBlank() }
+                }.getOrDefault(0)
+                val before = count()
+                // 先杀共享 CLI/ACP 子进程，再补一次确保干净
+                execSu("pkill -9 -f 'bin/antigravity' 2>/dev/null || true; pkill -9 -x antigravity 2>/dev/null || true").waitFor()
+                Thread.sleep(300)
+                val after = count()
+                when {
+                    before == 0 && after == 0 -> "当前没有运行中的 agy 进程"
+                    after == 0 -> "已结束 $before 个 agy 进程，下次发消息会自动重连"
+                    else -> "已结束 ${before - after} 个，仍有 $after 个未退出"
+                }
+            }.getOrElse { "结束失败：${it.message ?: it.javaClass.simpleName}" }
+            main.post { onDone(msg) }
+        }.start()
+    }
+
     /** 工具卡片展开/收起，状态随会话落盘。 */
     fun toggleTool(turnIndex: Int, toolIndex: Int) {
         val t = turns.getOrNull(turnIndex) ?: return

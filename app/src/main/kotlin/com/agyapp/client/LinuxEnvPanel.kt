@@ -20,7 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
 import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Item
 import com.itos.coui.layout.Group
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
@@ -94,6 +97,26 @@ suspend fun probeLinuxEnv(): LinuxEnvInfo {
     )
 }
 
+/** 轻量探测：只查是否安装 + 磁盘占用（运行环境页的卡片用，不启动容器）。 */
+suspend fun probeLinuxSummary(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    val installed = isAgyLinuxInstalled()
+    if (!installed) return@withContext (false to "")
+    val disk = runLinuxProbeCmd("du -sh /data/local/tmp/agy/linux 2>/dev/null | awk '{print \\$1}'").ifBlank { "--" }
+    installed to disk
+}
+
+/** 删除独立 Linux 环境（rootfs、入口脚本、工作区），释放磁盘。返回执行结果文字。 */
+fun cleanAgyLinuxEnv(): String = runCatching {
+    val p = ProcessBuilder(
+        "su", "-c",
+        "rm -rf /data/local/tmp/agy/linux /data/local/tmp/agy/agy-linux.sh 2>/dev/null; " +
+            "if [ -d /data/local/tmp/agy/linux ]; then echo FAIL; else echo OK; fi",
+    ).redirectErrorStream(true).start()
+    val out = p.inputStream.bufferedReader().readText().trim()
+    p.waitFor(10, TimeUnit.SECONDS)
+    if (out.contains("OK")) "已清理 Linux 环境" else "清理失败，请确认 Root 权限"
+}.getOrElse { "清理失败：${it.message ?: it.javaClass.simpleName}" }
+
 @Composable
 fun LinuxEnvSettingsPanel(pad: PaddingValues) {
     val cs = CouiTheme.colorScheme
@@ -101,6 +124,8 @@ fun LinuxEnvSettingsPanel(pad: PaddingValues) {
     var info by remember { mutableStateOf(LinuxEnvInfo(installed = isAgyLinuxInstalled())) }
     var loading by remember { mutableStateOf(true) }
     var testing by remember { mutableStateOf(false) }
+    var pendingClean by remember { mutableStateOf(false) }
+    var cleanHint by remember { mutableStateOf<String?>(null) }
 
     fun refresh() {
         scope.launch {
@@ -206,7 +231,47 @@ fun LinuxEnvSettingsPanel(pad: PaddingValues) {
                         )
                     }
                 }
+                Divider()
+                Item(
+                    title = {
+                        Text(
+                            text = "清理 Linux 环境",
+                            kind = CouiTextKind.ItemTitle,
+                            color = if (info.installed) CouiDestructive else cs.onSurfaceVariant,
+                        )
+                    },
+                    summary = {
+                        Text(
+                            text = cleanHint ?: if (info.installed) "删除容器、入口脚本与工作区，释放 ${info.diskUsage} 空间" else "当前未安装 Linux 环境",
+                            kind = CouiTextKind.ItemSummary,
+                            color = if (cleanHint != null) cs.accent else cs.onSurfaceVariant,
+                        )
+                    },
+                    onClick = { if (info.installed) pendingClean = true },
+                )
             }
         }
+    }
+
+    if (pendingClean) {
+        Dialog(
+            onDismissRequest = { pendingClean = false },
+            title = "清理 Linux 环境",
+            message = "将删除 /data/local/tmp/agy/linux 与 agy-linux.sh（占用 ${info.diskUsage}），删除后需要重新安装才能使用。",
+            dismissAction = CouiDialogAction("取消", onClick = { pendingClean = false }),
+            confirmAction = CouiDialogAction(
+                text = "清理",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    pendingClean = false
+                    scope.launch {
+                        val msg = withContext(Dispatchers.IO) { cleanAgyLinuxEnv() }
+                        cleanHint = msg
+                        val prevOut = info.testOutput
+                        info = probeLinuxEnv().copy(testOutput = prevOut)
+                    }
+                },
+            ),
+        )
     }
 }

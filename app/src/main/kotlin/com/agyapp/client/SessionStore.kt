@@ -68,6 +68,19 @@ class SessionStore(private val legacyFile: File) {
     /** 解析一份旧的 sessions.json 文本（导入用）。 */
     fun loadFromText(text: String): List<Session> = parseLegacy(text).first
 
+    /** 把会话列表导出成一份自包含 JSON（与导入用 parseLegacy 同一格式：{"sessions":[...],"current":"..."}）。 */
+    fun exportText(sessions: List<Session>, currentId: String?): String {
+        val arr = JSONArray()
+        sessions.forEach { arr.put(sessionTo(it)) }
+        return JSONObject()
+            .put("app", "agyapp")
+            .put("kind", "sessions")
+            .put("exportedAt", System.currentTimeMillis())
+            .put("sessions", arr)
+            .put("current", currentId ?: "")
+            .toString(2)
+    }
+
     fun save(sessions: List<Session>, currentId: String?) {
         runCatching {
             dir.mkdirs()
