@@ -481,19 +481,27 @@ fun AgyScreen(
                             .fillMaxWidth()
                             .onSizeChanged { bottomBarHeightPx = it.height },
                     ) {
-                        // 底栏渐进模糊：从底向上渐清，正文从底栏下滚过会被逐层糊掉（与顶栏 Same 原理、方向相反）。
-                        // 采样走 COUI 背板，不翻转图层；胶囊本身再由 COUI MessageInputBar 的材质做一次磨砂。
+                        // 底栏渐进模糊：直接用顶栏同款 COUI 组件 TopAppBarSurface（同一套 drawCouiGradientBackdrop）。
+                        // 它把模糊锚在组件"上沿"、向下渐清；底栏需要"下沿最糊、向上渐清"，
+                        // 所以外层纵向翻转一次（与顶栏成镜像），并显式把正文的 chatBackdrop 作为采样源
+                        // （不能用 Scaffold 默认背板——那会把整屏正文错位糊进来）。
                         if (Build.VERSION.SDK_INT >= 34) {
-                            val densityNow = LocalDensity.current
                             Box(
                                 Modifier
                                     .matchParentSize()
-                                    .bottomProgressiveBackdrop(
-                                        backdrop = chatBackdrop,
-                                        fadeHeightPx = with(densityNow) { 140.dp.toPx() },
-                                        referenceBlurRadiusPx = with(densityNow) { 18.dp.toPx() },
-                                    ),
-                            )
+                                    .graphicsLayer { scaleY = -1f },
+                            ) {
+                                TopAppBarSurface(
+                                    modifier = Modifier.fillMaxSize(),
+                                    backdrop = chatBackdrop,
+                                    gradientColor = cs.background,
+                                    fadeHeight = CouiTopAppBarDefaults.fadeHeight,
+                                    useCouiBlur = true,
+                                    dark = dark,
+                                ) {
+                                    Box(Modifier.fillMaxSize()) {}
+                                }
+                            }
                         }
                         Column(
                             Modifier.fillMaxWidth(),
