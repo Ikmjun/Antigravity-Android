@@ -4,6 +4,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -240,25 +242,6 @@ internal fun ToolTimelineItems(
     }
 }
 
-/** 工具图标块：COUI 图标 + 12% 淡底色圆角方块。 */
-@Composable
-private fun ToolIconBox(icon: ImageVector, tint: Color) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(28.dp)
-            .clip(CouiShape(8.dp, 3f))
-            .background(tint.copy(alpha = 0.12f)),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(16.dp),
-        )
-    }
-}
-
 /** 代码/输出块底色：深色用 onSurface 8%，浅色 5%，不再用偏亮的卡片色叠灰字。 */
 @Composable
 private fun codeBlockBg(failed: Boolean = false): Color {
@@ -301,8 +284,15 @@ private fun CollapsedToolGroupRow(
     val cs = CouiTheme.colorScheme
     val icon = toolIcon(sampleName)
     Item(
-        icon = { ToolIconBox(icon, cs.accent) },
-        iconSize = 28.dp,
+        icon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        iconSize = 20.dp,
         title = {
             Text(
                 text = "$displayName ×$count",
@@ -335,7 +325,26 @@ private fun CollapsedToolGroupRow(
     )
 }
 
-/** 工具调用节点：COUI Item；点开后在 summary 槽里展示命令、输出与复制入口。 */
+/** 工具卡片外壳：深/浅色中性底 + 细描边 + 12dp 圆角（参考终端卡片样式）。 */
+@Composable
+private fun ToolCardBlock(
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val shape = CouiShape(12.dp, 3f)
+    val bg = if (CouiTheme.isDark) cs.onSurface.copy(alpha = 0.07f) else cs.onSurface.copy(alpha = 0.045f)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bg)
+            .border(0.6.dp, cs.outlineVariant.copy(alpha = 0.4f), shape),
+        content = content,
+    )
+}
+
+/** 工具调用节点：头部一行（图标 + 名称 · 摘要 + 折叠箭头），展开后两张卡片：命令卡、执行结果卡。 */
 @Composable
 internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (String) -> Unit, onToggle: () -> Unit) {
     val cs = CouiTheme.colorScheme
@@ -345,37 +354,46 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
     val displayName = remember(call.name) { toolDisplayName(call.name) }
     val compactDetail = remember(call.name, call.detail) { toolCompactDetail(call.name, call.detail) }
     val outLines = remember(call.output) { displayOutputLines(call.output) }
-    // 输出块的展开状态跟着卡片折叠一起复位
     var outExpanded by remember(call.expanded, call.output) { mutableStateOf(false) }
     var outFullScreen by remember(call.output) { mutableStateOf(false) }
-    val statusText = when {
-        call.running -> "运行中"
-        call.failed -> "失败"
-        else -> ""
-    }
+    var cmdScroll by remember(call.detail) { mutableStateOf(0) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
         animationSpec = CouiMotion.IconRotateSpring,
         label = "toolChevron",
     )
-    val hasSummary = expanded || compactDetail.isNotEmpty() || (call.failed && call.output.isNotBlank())
+    val summaryLine = remember(outLines) { outLines.firstOrNull { it.isNotBlank() }?.trim().orEmpty() }
+    val statusText = when {
+        call.running -> "运行中"
+        call.failed -> "执行失败"
+        else -> "执行完成"
+    }
+    val hasSummary = expanded || summaryLine.isNotEmpty() || (call.failed && call.output.isNotBlank())
 
     Item(
-        icon = { ToolIconBox(icon, cs.accent) },
-        iconSize = 28.dp,
+        icon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        iconSize = 20.dp,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = displayName,
+                    text = if (compactDetail.isNotEmpty()) "$displayName · $compactDetail" else displayName,
                     kind = CouiTextKind.ItemTitle,
                     color = cs.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                if (statusText.isNotEmpty()) {
+                if (call.running || call.failed) {
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = statusText,
+                        text = if (call.failed) "失败" else "运行中",
                         kind = CouiTextKind.ItemSummary,
                         color = if (call.failed) errColor else cs.accent,
                     )
@@ -385,112 +403,124 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
         summary = if (hasSummary) {
             {
                 if (expanded) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (call.detail.isNotEmpty()) {
-                            val cmdShape = CouiShape(10.dp, 3f)
-                            androidx.compose.material3.Text(
-                                text = call.detail,
-                                color = cs.onSurface.copy(alpha = 0.9f),
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 8,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(cmdShape)
-                                    .background(codeBlockBg())
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                            )
-                        }
-                        if (call.imagePath != null) {
-                            Thumb(call.imagePath) { onImageClick(call.imagePath) }
-                        }
-                        if (call.detail.isNotEmpty() || call.output.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (call.detail.isNotEmpty()) {
-                                    MessageActionChip(
-                                        icon = CouiIcons.Outlined.LayoutSpliced,
-                                        label = "复制命令",
-                                        onClick = { onCopy(call.detail) },
+                            // 命令卡：标题行（名称 + 复制图标）｜分隔线｜单行等宽命令（横向滚动）
+                            ToolCardBlock {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = displayName,
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
                                     )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onCopy(call.detail) },
+                                    ) {
+                                        Icon(
+                                            imageVector = CouiIcons.Outlined.LayoutSpliced,
+                                            contentDescription = "复制命令",
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
-                                if (call.output.isNotBlank()) {
-                                    MessageActionChip(
-                                        icon = CouiIcons.Outlined.LayoutSpliced,
-                                        label = "复制输出",
-                                        tint = cs.accent,
-                                        onClick = { onCopy(call.output) },
+                                Divider(startIndent = 0.dp, endIndent = 0.dp, color = cs.outlineVariant.copy(alpha = 0.35f))
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState(cmdScroll))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    androidx.compose.material3.Text(
+                                        text = call.detail.trim(),
+                                        color = cs.onSurface,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 18.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        softWrap = false,
                                     )
                                 }
                             }
                         }
-                        if (call.output.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            val outShape = CouiShape(10.dp, 3f)
-                            val shownLines = if (outExpanded) outLines else outLines.take(OUTPUT_PREVIEW_LINES)
-                            val remaining = (outLines.size - shownLines.size).coerceAtLeast(0)
-                            val outScroll = rememberScrollState()
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(outShape)
-                                    .background(codeBlockBg(call.failed))
-                                    .then(
-                                        if (call.failed) {
-                                            Modifier.border(0.7.dp, errColor.copy(alpha = 0.4f), outShape)
-                                        } else Modifier,
-                                    ),
-                            ) {
-                                Box(
-                                    Modifier
-                                        .then(
-                                            if (outExpanded) {
-                                                Modifier
-                                                    .heightIn(max = OUTPUT_BLOCK_MAX_DP.dp)
-                                                    .verticalScroll(outScroll)
-                                            } else Modifier,
-                                        )
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                ) {
-                                    androidx.compose.material3.Text(
-                                        text = shownLines.joinToString("\n"),
-                                        color = if (call.failed) errColor else cs.onSurface.copy(alpha = 0.9f),
-                                        fontSize = 12.sp,
-                                        lineHeight = 17.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                }
-                                if (remaining > 0 || outExpanded) {
-                                    Row(
+                        if (call.imagePath != null) {
+                            Thumb(call.imagePath) { onImageClick(call.imagePath) }
+                        }
+                        if (call.output.isNotBlank() || call.running) {
+                            // 结果卡：状态行 + 等宽输出（自动换行，长输出可展开/全屏）
+                            ToolCardBlock {
+                                Text(
+                                    text = statusText,
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = if (call.failed) errColor else cs.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp),
+                                )
+                                if (call.output.isNotBlank()) {
+                                    val shownLines = if (outExpanded) outLines else outLines.take(OUTPUT_PREVIEW_LINES)
+                                    val remaining = (outLines.size - shownLines.size).coerceAtLeast(0)
+                                    val outScroll = rememberScrollState()
+                                    Box(
                                         Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 8.dp)
-                                            .padding(bottom = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                            .then(
+                                                if (outExpanded) {
+                                                    Modifier
+                                                        .heightIn(max = OUTPUT_BLOCK_MAX_DP.dp)
+                                                        .verticalScroll(outScroll)
+                                                } else Modifier,
+                                            )
+                                            .padding(horizontal = 12.dp, vertical = 2.dp),
                                     ) {
-                                        if (remaining > 0) {
-                                            ToolTextChip("展开全部（还剩 $remaining 行）") { outExpanded = true }
-                                        }
-                                        if (outExpanded) {
-                                            ToolTextChip("收起") { outExpanded = false }
-                                        }
-                                        Spacer(Modifier.weight(1f))
-                                        if (outLines.size > OUTPUT_PREVIEW_LINES || call.output.length > 800) {
-                                            ToolTextChip("全屏查看") { outFullScreen = true }
-                                        }
+                                        androidx.compose.material3.Text(
+                                            text = shownLines.joinToString("\n"),
+                                            color = if (call.failed) errColor else cs.onSurface.copy(alpha = 0.86f),
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 18.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
                                     }
+                                    if (remaining > 0 || outExpanded || call.output.length > 800) {
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (remaining > 0) {
+                                                ToolTextChip("展开全部（还剩 $remaining 行）") { outExpanded = true }
+                                            }
+                                            if (outExpanded) {
+                                                ToolTextChip("收起") { outExpanded = false }
+                                            }
+                                            Spacer(Modifier.weight(1f))
+                                            if (outLines.size > OUTPUT_PREVIEW_LINES || call.output.length > 800) {
+                                                ToolTextChip("全屏查看") { outFullScreen = true }
+                                            }
+                                        }
+                                    } else {
+                                        Spacer(Modifier.height(8.dp))
+                                    }
+                                } else {
+                                    Spacer(Modifier.height(6.dp))
                                 }
                             }
                         }
                     }
                 } else {
                     Column {
-                        if (compactDetail.isNotEmpty()) {
+                        if (summaryLine.isNotEmpty()) {
                             Text(
-                                text = compactDetail,
+                                text = summaryLine,
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.onSurfaceVariant,
                                 maxLines = 1,
