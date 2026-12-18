@@ -159,7 +159,6 @@ internal class ChatOverlayState {
     var deleteTurnTarget by mutableStateOf<Int?>(null)
     var previewImage by mutableStateOf<String?>(null)
     var diffPreview by mutableStateOf<String?>(null)
-    var showContextSheet by mutableStateOf(false)
     var showPersonaSheet by mutableStateOf(false)
     var showVdispCard by mutableStateOf(false)
     val showQuotaSheet = mutableStateOf(false)
@@ -378,43 +377,6 @@ internal fun ChatOverlayHost(
                 androidx.compose.runtime.LaunchedEffect(Unit) {
                     com.agyapp.client.overlay.VirtualDisplayOverlayHost.show(ctx)
                     state.showVdispCard = false
-                }
-            }
-
-            if (state.showContextSheet) {
-                val limit = s.contextLimit.coerceAtLeast(1)
-                val usedK = s.contextUsed / 1000
-                val limitK = limit / 1000
-                val pct = ((s.contextUsed.toFloat() / limit.toFloat()).coerceIn(0f, 1f) * 100).toInt()
-                val (fam, tier) = splitModelFamilyAndTier(s.model)
-                Dialog(
-                    onDismissRequest = { state.showContextSheet = false },
-                    title = "上下文与会话统计",
-                    confirmAction = CouiDialogAction("关闭", style = CouiButtonStyle.Primary, onClick = { state.showContextSheet = false }),
-                ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(text = "Token 用量", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                            Text(text = "${usedK}k / ${limitK}k（$pct%）", kind = CouiTextKind.ItemValue, color = cs.onSurface)
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(text = "当前模型", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                            Text(text = if (tier.isNotBlank()) "$fam · $tier" else fam, kind = CouiTextKind.ItemValue, color = cs.onSurface)
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(text = "工作区", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                            Text(text = s.work.label, kind = CouiTextKind.ItemValue, color = cs.onSurface)
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(text = "消息轮数", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                            Text(text = "${s.turns.size} 条（${s.turns.size / 2} 轮）", kind = CouiTextKind.ItemValue, color = cs.onSurface)
-                        }
-                    }
                 }
             }
 

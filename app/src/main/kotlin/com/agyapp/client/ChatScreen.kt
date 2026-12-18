@@ -255,7 +255,6 @@ fun AgyScreen(
             overlays.deleteTurnTarget != null ||
             overlays.diffPreview != null ||
             overlays.showPersonaSheet ||
-            overlays.showContextSheet ||
             overlays.showVdispCard ||
             overlays.showQuotaSheet.value ||
             modelPickerState.value ||
@@ -273,7 +272,6 @@ fun AgyScreen(
                 overlays.deleteTurnTarget != null -> overlays.deleteTurnTarget = null
                 overlays.diffPreview != null -> overlays.diffPreview = null
                 overlays.showPersonaSheet -> overlays.showPersonaSheet = false
-                overlays.showContextSheet -> overlays.showContextSheet = false
                 overlays.showVdispCard -> overlays.showVdispCard = false
                 overlays.showQuotaSheet.value -> overlays.showQuotaSheet.value = false
                 modelPickerState.value -> modelPickerState.value = false
@@ -598,9 +596,6 @@ fun AgyScreen(
                                     )
                                 }
                                 Spacer(Modifier.weight(1f))
-                                val limit = s.contextLimit.coerceAtLeast(1)
-                                val ratio = (s.contextUsed.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
-                                ContextUsageRing(ratio = ratio, onClick = { overlays.showContextSheet = true })
                                 val actionMode = when {
                                     s.running -> 2
                                     hasInput -> 1
@@ -662,12 +657,6 @@ fun AgyScreen(
                             }
                         }
                         if (Build.VERSION.SDK_INT >= 34) {
-                            // 上下文用量环：装饰内容，交给 footer
-                            val composerContextRing: @Composable () -> Unit = {
-                                val limit = s.contextLimit.coerceAtLeast(1)
-                                val ratio = (s.contextUsed.toFloat() / limit).coerceIn(0f, 1f)
-                                ContextUsageRing(ratio = ratio, onClick = { overlays.showContextSheet = true })
-                            }
                             // 运行态：库里没有停止动作的语义色，这里保留自绘红色停止键，
                             // 触摸区做成 48dp 与库 action 对齐，避免两种状态位置跳动
                             val composerStopButton: @Composable () -> Unit = {
@@ -718,8 +707,6 @@ fun AgyScreen(
                                     ) {
                                         AttachActionButton(onClick = { showAttachMenu = true })
                                         Spacer(Modifier.weight(1f))
-                                        composerContextRing()
-                                        Spacer(Modifier.width(4.dp))
                                         SendActionButton(
                                             canSend = hasInput,
                                             running = s.running,
