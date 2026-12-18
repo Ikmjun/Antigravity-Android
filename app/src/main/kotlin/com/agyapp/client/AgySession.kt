@@ -824,6 +824,19 @@ class AgySession(internal val context: Context) {
 
     internal fun sessionOf(id: String): Session? = sessions.firstOrNull { it.id == id }
 
+    /** 生效的权限预设：会话里单独设了就用它，否则用全局设置。 */
+    internal fun effectivePermission(session: Session? = current()): String =
+        session?.permission ?: toolPermission
+
+    /** 设置当前会话的权限预设；null 表示跟随全局。 */
+    fun setSessionPermission(sessionId: String, permission: String?) {
+        val s = sessionOf(sessionId) ?: return
+        s.permission = permission
+        save()
+        // 顺手把 CLI settings.json 对齐成「每次询问」，保证会话级覆盖能被审批层拦住
+        syncCliSettingsToDisk()
+    }
+
     internal fun getTurn(sessionId: String, index: Int): Turn? =
         if (sessionId == currentId) turns.getOrNull(index) else sessionOf(sessionId)?.turns?.getOrNull(index)
 

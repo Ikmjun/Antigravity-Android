@@ -596,6 +596,8 @@ fun AgyScreen(
                                     )
                                 }
                                 Spacer(Modifier.weight(1f))
+                                SessionPermissionControl(s)
+                                Spacer(Modifier.width(6.dp))
                                 val actionMode = when {
                                     s.running -> 2
                                     hasInput -> 1
@@ -692,21 +694,21 @@ fun AgyScreen(
                                     else -> "输入指令或问题..."
                                 },
                                 // 操作行：附件由库画在左，发送/停止由库画在右，
-                                // 中间留给装饰内容（上下文用量环）
-                                // 左侧「+」也自绘：和环、发送键共用同一套 48dp 几何，肉眼才落在一条线上
+                                // 左侧「+」也自绘：和发送键共用同一套 48dp 几何，肉眼才落在一条线上
                                 footerLeadingAction = null,
                                 // 右侧发送/停止键改由 footer 内容自绘：库里的 primary action 带
-                                // 自己的材质底盘，直径压不到和上下文环一样的 24dp
+                                // 自己的材质底盘，直径压不到 24dp
                                 footerPrimaryAction = null,
                                 footer = {
-                                    // 跟左右两个 48dp 动作同一个行高、同一条中线：
-                                    // 之前用 36dp 的盒子和额外 padding，环会比按钮高 5dp、还被往左推 14dp
+                                    // 跟左右两个 48dp 动作同一个行高、同一条中线
                                     Row(
                                         Modifier.fillMaxWidth().height(48.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         AttachActionButton(onClick = { showAttachMenu = true })
                                         Spacer(Modifier.weight(1f))
+                                        SessionPermissionControl(s)
+                                        Spacer(Modifier.width(6.dp))
                                         SendActionButton(
                                             canSend = hasInput,
                                             running = s.running,

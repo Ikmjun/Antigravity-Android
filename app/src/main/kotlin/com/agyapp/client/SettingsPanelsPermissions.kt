@@ -206,7 +206,7 @@ internal fun PermissionsPanel(
                         }
 
                         item {
-                            Group(title = "权限模式", footer = "全局生效：所有会话共用，退出应用也保持") {
+                            Group(title = "权限模式", footer = "默认权限；聊天输入框旁可单独切换当前会话") {
                                 PermissionPresets.all.forEachIndexed { i, preset ->
                                     if (i > 0) Divider()
                                     val current = s.toolPermission == preset.key

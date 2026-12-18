@@ -100,7 +100,9 @@ fun AgySession.updateCliSettings(
 internal fun AgySession.syncCliSettingsToDisk() {
         val disabled = context.getSharedPreferences("agy", 0)
             .getStringSet("disabled_skills", emptySet())?.toList().orEmpty()
-        val tp = toolPermission
+        // 权限统一由 App 审批层按「会话覆盖 > 全局预设」执行；CLI 侧固化为每次询问，
+        // 否则全局选「完全权限」时 CLI 自己直接放行，会话级切换就不起作用了。
+        val tp = if (toolPermission == "always-proceed") "request-review" else toolPermission
         val am = agentMode
         val ag = selectedAgent
         val pj = projectId

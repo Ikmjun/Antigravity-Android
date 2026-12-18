@@ -571,7 +571,19 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                 return
             }
             val allowByPolicy = toolName.isNotBlank() && policy.isAutoAllowed(toolName)
-            if (autoApprove || allowByPolicy) {
+            // 生效的权限预设：当前会话单独设过就以它为准，否则用全局设置。
+            val effPerm = permSessionId?.let { sessionOf(it)?.permission } ?: toolPermission
+            if (effPerm == "strict") {
+                // 只读严格：审批层直接拒绝所有需要授权的操作
+                val deny = opts.firstOrNull {
+                    it.first.contains("reject", true) || it.first.contains("deny", true) ||
+                        it.first.contains("cancel", true)
+                }?.first ?: opts.lastOrNull()?.first
+                noteBlockedTool(toolName.ifBlank { req.title })
+                if (deny != null) approveAs(req.requestId, deny)
+                return
+            }
+            if (effPerm == "always-proceed" || allowByPolicy) {
                 val allow = opts.firstOrNull { it.first == "allow" }?.first ?: opts.firstOrNull()?.first
                 if (allow != null) approveAs(req.requestId, allow)
             } else {

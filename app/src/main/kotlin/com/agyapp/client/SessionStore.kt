@@ -28,6 +28,8 @@ data class Session(
     var agyId: String? = null,
     var workspace: Int = 0,
     var model: String? = null,
+    /** 会话级权限覆盖：null 表示跟随全局权限模式 */
+    var permission: String? = null,
     var turns: List<Turn> = emptyList(),
     var contextUsed: Int = 0,
     var contextLimit: Int = 1_000_000,
@@ -111,7 +113,7 @@ class SessionStore(private val legacyFile: File) {
         val last = s.turns.lastOrNull()
         val size = (last?.text?.length ?: 0) + (last?.thoughtText?.length ?: 0) +
             (last?.tools?.sumOf { it.output.length } ?: 0)
-        return "${s.updatedAt}|${s.turns.size}|$size|${s.title}".hashCode()
+        return "${s.updatedAt}|${s.turns.size}|$size|${s.title}|${s.permission ?: ""}|${s.model ?: ""}".hashCode()
     }
 
     private fun migrateLegacyIfNeeded() {
@@ -144,6 +146,7 @@ class SessionStore(private val legacyFile: File) {
             .put("agyId", s.agyId ?: "")
             .put("workspace", s.workspace)
             .put("model", s.model ?: "")
+            .put("permission", s.permission ?: "")
             .put("contextUsed", s.contextUsed)
             .put("contextLimit", s.contextLimit)
             .put("pinned", s.pinned)
@@ -166,6 +169,7 @@ class SessionStore(private val legacyFile: File) {
             agyId = o.optString("agyId").ifEmpty { null },
             workspace = o.optInt("workspace"),
             model = o.optString("model").ifEmpty { null },
+            permission = o.optString("permission").ifEmpty { null },
             turns = turns,
             contextUsed = o.optInt("contextUsed", 0),
             contextLimit = o.optInt("contextLimit", 1_000_000).coerceAtLeast(1),
