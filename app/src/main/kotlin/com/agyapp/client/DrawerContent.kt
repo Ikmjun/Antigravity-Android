@@ -41,6 +41,7 @@ import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
+import com.itos.coui.layout.Item
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.menu.ProvideCouiMenuBackdrop
@@ -153,126 +154,107 @@ fun DrawerContent(
                         item(key = "group_$groupTitle") {
                             Group(title = groupTitle) {
                                 groupItems.forEachIndexed { idx, item ->
-                                    if (idx > 0) {
-                                        Box(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp)
-                                                .height(0.33.dp)
-                                                .background(cs.outlineVariant.copy(alpha = 0.5f)),
-                                        )
-                                    }
+                                    if (idx > 0) Divider()
                                     val active = item.id == s.currentId
                                     val busy = s.runningSessions.contains(item.id)
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 56.dp)
-                                            .background(if (active) cs.accent.copy(alpha = 0.12f) else Color.Transparent)
-                                            .combinedClickable(
-                                                onClick = { onPick(item) },
-                                                onLongClick = { menuSessionId = item.id },
-                                            )
-                                            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        val prefix = buildString {
-                                            if (item.pinned) append("📌 ")
-                                            if (item.archived) append("归档 · ")
-                                        }
-                                        val subText = if (busy) {
-                                            "运行中"
-                                        } else {
-                                            val n = item.turns.size
-                                            if (n > 0) "$n 条消息" else ""
-                                        }
-                                        // 标题独占整行宽度、副标题下移一行：原来「n 条消息」和 ⋮ 挤在同一行，
-                                        // 标题只剩一百多 dp，会话名几乎全被省略号截断。
-                                        Column(Modifier.weight(1f)) {
+                                    val prefix = buildString {
+                                        if (item.pinned) append("置顶 · ")
+                                        if (item.archived) append("归档 · ")
+                                    }
+                                    val n = item.turns.size
+                                    val subText = when {
+                                        busy -> "运行中"
+                                        n > 0 -> "$n 条消息"
+                                        else -> ""
+                                    }
+                                    // COUI Item：标题单行、副标题消息数，右侧更多菜单按钮
+                                    Item(
+                                        title = {
                                             Text(
                                                 text = prefix + item.title.ifBlank { "（无标题）" },
                                                 kind = CouiTextKind.ItemTitle,
                                                 color = if (active) cs.accent else cs.onSurface,
-                                                maxLines = 2,
+                                                maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.fillMaxWidth(),
                                             )
-                                            if (subText.isNotEmpty()) {
+                                        },
+                                        summary = if (subText.isNotEmpty()) {
+                                            {
                                                 Text(
                                                     text = subText,
                                                     kind = CouiTextKind.GroupFooter,
                                                     color = if (busy) cs.accent else cs.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.fillMaxWidth(),
                                                 )
                                             }
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(CouiShape(12.dp, 3f))
-                                                .clickable { menuSessionId = item.id },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = CouiIcons.Outlined.More,
-                                                contentDescription = "更多操作",
-                                                tint = if (active) cs.accent else cs.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                            if (menuSessionId == item.id) {
-                                                val menuItems = remember(item.id, item.pinned, item.archived, busy) {
-                                                    buildList {
-                                                        add(CouiMenuItem("pin", if (item.pinned) "取消置顶" else "置顶"))
-                                                        add(CouiMenuItem("archive", if (item.archived) "取消归档" else "归档"))
-                                                        if (!busy) add(CouiMenuItem("rename", "改名"))
-                                                        add(CouiMenuItem("fork", "分支"))
-                                                        add(CouiMenuItem("export_md", "导出为 Markdown (.md)", dividerBefore = true))
-                                                        add(CouiMenuItem("export_txt", "导出为纯文本 (.txt)"))
-                                                        add(CouiMenuItem("delete", "删除", dividerBefore = true))
+                                        } else null,
+                                        trailing = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(CouiShape(12.dp, 3f))
+                                                    .clickable { menuSessionId = item.id },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = CouiIcons.Outlined.More,
+                                                    contentDescription = "更多操作",
+                                                    tint = if (active) cs.accent else cs.onSurfaceVariant,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                                if (menuSessionId == item.id) {
+                                                    val menuItems = remember(item.id, item.pinned, item.archived, busy) {
+                                                        buildList {
+                                                            add(CouiMenuItem("pin", if (item.pinned) "取消置顶" else "置顶"))
+                                                            add(CouiMenuItem("archive", if (item.archived) "取消归档" else "归档"))
+                                                            if (!busy) add(CouiMenuItem("rename", "改名"))
+                                                            add(CouiMenuItem("fork", "分支"))
+                                                            add(CouiMenuItem("export_md", "导出为 Markdown (.md)", dividerBefore = true))
+                                                            add(CouiMenuItem("export_txt", "导出为纯文本 (.txt)"))
+                                                            add(CouiMenuItem("delete", "删除", dividerBefore = true))
+                                                        }
                                                     }
+                                                    Menu(
+                                                        expanded = true,
+                                                        onDismissRequest = { if (menuSessionId == item.id) menuSessionId = null },
+                                                        items = menuItems,
+                                                        onItemClick = { clicked ->
+                                                            menuSessionId = null
+                                                            when (clicked.value) {
+                                                                "pin" -> s.togglePinSession(item.id)
+                                                                "archive" -> s.toggleArchiveSession(item.id)
+                                                                "rename" -> onRename(item)
+                                                                "fork" -> onFork(item)
+                                                                "export_md" -> {
+                                                                    val res = exportSessionToFile(ctx, item, asMarkdown = true)
+                                                                    Toast.makeText(
+                                                                        ctx,
+                                                                        res.fold(
+                                                                            onSuccess = { "已导出到 ${it.name}" },
+                                                                            onFailure = { "导出失败: ${it.message}" },
+                                                                        ),
+                                                                        Toast.LENGTH_SHORT,
+                                                                    ).show()
+                                                                }
+                                                                "export_txt" -> {
+                                                                    val res = exportSessionToFile(ctx, item, asMarkdown = false)
+                                                                    Toast.makeText(
+                                                                        ctx,
+                                                                        res.fold(
+                                                                            onSuccess = { "已导出到 ${it.name}" },
+                                                                            onFailure = { "导出失败: ${it.message}" },
+                                                                        ),
+                                                                        Toast.LENGTH_SHORT,
+                                                                    ).show()
+                                                                }
+                                                                "delete" -> onDelete(item)
+                                                            }
+                                                        },
+                                                    )
                                                 }
-                                                Menu(
-                                                    expanded = true,
-                                                    onDismissRequest = { if (menuSessionId == item.id) menuSessionId = null },
-                                                    items = menuItems,
-                                                onItemClick = { clicked ->
-                                                    menuSessionId = null
-                                                    when (clicked.value) {
-                                                        "pin" -> s.togglePinSession(item.id)
-                                                        "archive" -> s.toggleArchiveSession(item.id)
-                                                        "rename" -> onRename(item)
-                                                        "fork" -> onFork(item)
-                                                        "export_md" -> {
-                                                            val res = exportSessionToFile(ctx, item, asMarkdown = true)
-                                                            Toast.makeText(
-                                                                ctx,
-                                                                res.fold(
-                                                                    onSuccess = { "已导出到 ${it.name}" },
-                                                                    onFailure = { "导出失败: ${it.message}" },
-                                                                ),
-                                                                Toast.LENGTH_SHORT,
-                                                            ).show()
-                                                        }
-                                                        "export_txt" -> {
-                                                            val res = exportSessionToFile(ctx, item, asMarkdown = false)
-                                                            Toast.makeText(
-                                                                ctx,
-                                                                res.fold(
-                                                                    onSuccess = { "已导出到 ${it.name}" },
-                                                                    onFailure = { "导出失败: ${it.message}" },
-                                                                ),
-                                                                Toast.LENGTH_SHORT,
-                                                            ).show()
-                                                        }
-                                                        "delete" -> onDelete(item)
-                                                    }
-                                                },
-                                            )
                                             }
-                                        }
-                                    }
+                                        },
+                                        onClick = { onPick(item) },
+                                    )
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
@@ -280,24 +262,31 @@ fun DrawerContent(
                     }
                     if (archivedCount > 0) {
                         item(key = "archived_entry") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showArchived = !showArchived }
-                                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = if (showArchived) "收起已归档 $archivedCount" else "已归档 $archivedCount",
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = cs.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Icon(
-                                    imageVector = CouiIcons.Outlined.Next,
-                                    contentDescription = null,
-                                    tint = Color.Unspecified,
-                                    modifier = Modifier.size(16.dp),
+                            Group {
+                                Item(
+                                    title = {
+                                        Text(
+                                            text = if (showArchived) "收起已归档" else "已归档",
+                                            kind = CouiTextKind.ItemTitle,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    },
+                                    summary = {
+                                        Text(
+                                            text = "$archivedCount 个会话",
+                                            kind = CouiTextKind.GroupFooter,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    },
+                                    trailing = {
+                                        Icon(
+                                            imageVector = CouiIcons.Outlined.Next,
+                                            contentDescription = null,
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    onClick = { showArchived = !showArchived },
                                 )
                             }
                         }
@@ -305,94 +294,69 @@ fun DrawerContent(
                 }
             }
 
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(0.33.dp)
-                    .background(cs.outlineVariant.copy(alpha = 0.5f)),
-            )
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Divider()
+            Group {
                 if (activeAccount != null) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(CouiShape(14.dp, 3f))
-                            .clickable { showAccountPicker = true }
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AccountAvatar(account = activeAccount, size = 40.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
-                            ) {
+                    val sub = listOfNotNull(
+                        activeAccount.email.takeIf { it.isNotBlank() },
+                        "切号 · ${s.accounts.size}".takeIf { s.accounts.size > 1 },
+                    ).joinToString(" · ")
+                    Item(
+                        icon = { AccountAvatar(account = activeAccount, size = 40.dp) },
+                        iconSize = 40.dp,
+                        title = {
+                            Text(
+                                text = activeAccount.displayName.ifBlank { activeAccount.email.substringBefore("@").ifBlank { "已登录账号" } },
+                                kind = CouiTextKind.ItemTitle,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        summary = if (sub.isNotBlank()) {
+                            {
                                 Text(
-                                    text = activeAccount.displayName.ifBlank { activeAccount.email.substringBefore("@").ifBlank { "已登录账号" } },
-                                    kind = CouiTextKind.ItemTitle,
-                                    color = cs.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (s.accounts.size > 1) {
-                                    Text(
-                                        text = "切号 · ${s.accounts.size}",
-                                        kind = CouiTextKind.GroupFooter,
-                                        color = cs.accent,
-                                    )
-                                }
-                            }
-                            if (activeAccount.email.isNotBlank()) {
-                                Text(
-                                    text = activeAccount.email,
+                                    text = sub,
                                     kind = CouiTextKind.ItemSummary,
                                     color = cs.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CouiShape(12.dp, 3f))
-                            .clickable { onSettings() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = CouiIcons.Outlined.Setting,
-                            contentDescription = "设置",
-                            tint = Color.Unspecified,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                        } else null,
+                        trailing = {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CouiShape(12.dp, 3f))
+                                    .clickable { onSettings() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = CouiIcons.Outlined.Setting,
+                                    contentDescription = "设置",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        },
+                        onClick = { showAccountPicker = true },
+                    )
                 } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CouiShape(14.dp, 3f))
-                            .clickable { onSettings() }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = CouiIcons.Outlined.Setting,
-                            contentDescription = "设置",
-                            tint = Color.Unspecified,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(text = "设置", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
-                    }
+                    Item(
+                        title = {
+                            Text(text = "设置", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                        },
+                        trailing = {
+                            Icon(
+                                imageVector = CouiIcons.Outlined.Setting,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = { onSettings() },
+                    )
                 }
             }
             if (showAccountPicker && savedAccounts.isNotEmpty()) {
