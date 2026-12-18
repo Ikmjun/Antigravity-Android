@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -338,7 +339,13 @@ fun AgyScreen(
             if (ok && u != null) addAttachments(listOf(u))
         }
 
+        var bottomBarHeightPx by remember { mutableStateOf(0) }
+        var topBarHeightPx by remember { mutableStateOf(0) }
+        // 贴底状态：默认贴底；用户手动往上滑才解除，滑回底部自动恢复。
+        var stickToBottom by remember { mutableStateOf(true) }
+        val imeVisible = WindowInsets.isImeVisible
         LaunchedEffect(s.currentId) {
+            stickToBottom = true
             if (s.turns.isNotEmpty()) {
                 listState.scrollToItem(s.turns.lastIndex)
             }
@@ -346,22 +353,45 @@ fun AgyScreen(
 
         LaunchedEffect(listState) {
             snapshotFlow {
-                val last = s.turns.lastOrNull()
-                Triple(s.turns.size, last?.text?.length ?: 0, last?.tools?.size ?: 0)
-            }.conflate().collectLatest { (size, _, _) ->
-                if (size > 0 && isAtBottom) {
-                    delay(80)
-                    listState.scrollToItem(size - 1)
+                val info = listState.layoutInfo
+                Triple(listState.isScrollInProgress, listState.canScrollForward, info.totalItemsCount)
+            }.collect { (scrolling, canForward, _) ->
+                when {
+                    // 用户手势往上拖（内容还能往下滚）→ 解除贴底
+                    scrolling && canForward -> stickToBottom = false
+                    // 已经回到底部 → 恢复贴底
+                    !canForward -> stickToBottom = true
                 }
             }
+        }
+
+        // 内容变化（新消息 / 流式文本 / 工具调用 / 报错卡片出现）时，只要处于贴底状态就滚到底部。
+        // 用「最后一条的文本长度、工具数、状态」当触发条件；失败轮次的报错卡片也是走这条路。
+        val lastTurnForScroll = s.turns.lastOrNull()
+        LaunchedEffect(
+            s.turns.size,
+            lastTurnForScroll?.text?.length ?: 0,
+            lastTurnForScroll?.thoughtText?.length ?: 0,
+            lastTurnForScroll?.tools?.size ?: 0,
+            lastTurnForScroll?.status,
+            bottomBarHeightPx,
+            imeVisible,
+        ) {
+            if (s.turns.isEmpty()) return@LaunchedEffect
+            if (s.turns.size >= 1 && !stickToBottom) return@LaunchedEffect
+            if (!stickToBottom) return@LaunchedEffect
+            // 等新内容完成一次测量后再滚，否则报错卡片/新气泡高度还没成型，滚不到真正的底部
+            delay(60)
+            listState.scrollToItem(s.turns.lastIndex)
+            // 卡片/气泡高度可能晚一帧才稳定（例如报错卡片里的多行说明），再补一次
+            delay(140)
+            if (stickToBottom) listState.scrollToItem(s.turns.lastIndex)
         }
 
         val density = LocalDensity.current
         val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
         val drawerPanelWidthPx = with(density) { (screenWidthDp * 0.76f).coerceAtMost(320.dp).toPx() }
         val drawerProgress = remember { Animatable(0f) }
-        var bottomBarHeightPx by remember { mutableStateOf(0) }
-        var topBarHeightPx by remember { mutableStateOf(0) }
         LaunchedEffect(drawerOpen) {
             drawerProgress.animateTo(
                 targetValue = if (drawerOpen) 1f else 0f,
