@@ -549,6 +549,17 @@ fun AgySession.switchAccount(idOrName: String) {
             if (ok) {
                 refreshQuota()
                 loadVersion()
+                // 切号后把新号的额度与重置时间用轻提示带出来，避免切到已用完的号
+                main.post {
+                    val q = quotaOneLine()
+                    if (q.isNotBlank() && target != null) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "${target.email.ifBlank { target.displayName }} 额度：$q",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
             }
         }.start()
     }

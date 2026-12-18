@@ -213,6 +213,7 @@ class RunService : Service() {
         const val RUN_NOTIFICATION_ID = 1001
         const val DONE_NOTIFICATION_ID = 1002
         const val IDLE_ISLAND_NOTIFICATION_ID = 1003
+        const val QUOTA_NOTIFICATION_ID = 1004
         private const val WAKE_LOCK_TIMEOUT_MS = 5 * 60 * 1000L
         private const val WAKE_LOCK_RENEW_MS = 60 * 1000L
         private const val NOTIFICATION_TIMEOUT_MS = 6 * 60 * 1000L
@@ -312,6 +313,32 @@ class RunService : Service() {
                 .setContentIntent(open)
                 .build()
             runCatching { nm.notify(DONE_NOTIFICATION_ID, n) }
+        }
+
+        /** 额度偏低的系统通知（复用「回复完成」通道）。没有通知权限时静默跳过。 */
+        fun notifyQuota(ctx: Context, title: String, body: String) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) return
+                ensureChannels(ctx)
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val open = PendingIntent.getActivity(
+                    ctx, 2,
+                    Intent(ctx, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val n = NotificationCompat.Builder(ctx, CHANNEL_DONE)
+                    .setSmallIcon(android.R.drawable.stat_notify_chat)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    .setAutoCancel(true)
+                    .setContentIntent(open)
+                    .build()
+                nm.notify(QUOTA_NOTIFICATION_ID, n)
+            }
         }
 
         private fun buildHyperOsFocusParam(

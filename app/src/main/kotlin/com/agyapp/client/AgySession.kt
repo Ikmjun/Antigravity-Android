@@ -375,6 +375,7 @@ class AgySession(internal val context: Context) {
         val prefs = context.getSharedPreferences("agy", 0)
         model = prefs.getString("model", "gemini-4-neon-high")
             ?: "gemini-4-neon-high"
+        version = prefs.getString("cli_version", "") ?: ""
         splitMode = prefs.getBoolean("split_mode", true)
         superIslandEnabled = prefs.getBoolean("super_island_enabled", true)
         virtualDisplayMode = prefs.getBoolean("virtual_display_mode", false)
@@ -920,6 +921,55 @@ class AgySession(internal val context: Context) {
         if (index !in savedFlows.indices) return
         savedFlows.removeAt(index)
         saveFlows()
+    }
+
+    /** 给录制脚本改名。 */
+    fun renameFlow(index: Int, title: String) {
+        val t = title.trim()
+        if (index !in savedFlows.indices || t.isEmpty()) return
+        savedFlows[index] = t to savedFlows[index].second
+        saveFlows()
+    }
+
+    /** 调整录制脚本顺序（上移 / 下移）。 */
+    fun moveFlow(from: Int, to: Int) {
+        if (from !in savedFlows.indices || to !in savedFlows.indices || from == to) return
+        val item = savedFlows.removeAt(from)
+        savedFlows.add(to, item)
+        saveFlows()
+    }
+
+    /** 试跑一条录制脚本：在后台线程执行 phone-ctl flow，结束后把结果回调到主线程。 */
+    fun runSavedFlow(index: Int, onDone: (Boolean, String) -> Unit) {
+        val (_, cmd) = savedFlows.getOrNull(index) ?: return
+        Thread {
+            val r = runCatching {
+                PhoneCtlInstaller.ensureInstalled(context)
+                val bin = java.io.File(PhoneCtlInstaller.binDir(context), "phone-ctl").absolutePath
+                val args = cmd.trim().removePrefix("phone-ctl ").trim()
+                val p = RuntimeEnv.exec("sh " + shq(bin) + " " + args)
+                val out = StringBuilder()
+                val reader = Thread {
+                    runCatching {
+                        p.inputStream.bufferedReader().use { br ->
+                            var line = br.readLine()
+                            while (line != null) {
+                                synchronized(out) { if (out.length < 4000) out.append(line).append('\n') }
+                                line = br.readLine()
+                            }
+                        }
+                    }
+                }
+                reader.start()
+                val done = p.waitFor(40, java.util.concurrent.TimeUnit.SECONDS)
+                if (!done) p.destroyForcibly()
+                reader.join(1500)
+                val text = synchronized(out) { out.toString().trim() }
+                val ok = done && (runCatching { p.exitValue() == 0 }.getOrDefault(true))
+                ok to (text.ifBlank { if (ok) "执行完成" else "执行失败或无输出" }.lines().takeLast(6).joinToString("\n"))
+            }.getOrElse { false to ("执行异常：" + (it.message ?: it.javaClass.simpleName)) }
+            main.post { onDone(r.first, r.second) }
+        }.start()
     }
 
     internal fun loadSavedFlows(raw: String?) {

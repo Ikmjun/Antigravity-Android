@@ -114,7 +114,7 @@ internal fun ChatTopBarSection(
                         CouiMenuItem(onOpenBrowser, "打开浏览器"),
                         CouiMenuItem(
                             onOpenQuotaSheet,
-                            "账号额度 · ${quotaText.ifBlank { "读取中…" }}",
+                            "账号额度",
                             dividerBefore = true,
                         ),
                     ),

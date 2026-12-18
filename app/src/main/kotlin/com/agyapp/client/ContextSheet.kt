@@ -1,5 +1,6 @@
 package com.agyapp.client
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,12 +9,19 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -94,6 +102,7 @@ internal fun QuotaBottomSheet(
                 isDark = isDark,
                 unavailable = detail.gemini5hPct == null && gWeekly == null,
             )
+            QuotaTrendGroup()
         }
     }
 }
@@ -198,5 +207,97 @@ private fun QuotaBar(pct: Int?, color: Color) {
                     .background(color),
             )
         }
+    }
+}
+
+
+/** 近 7 天额度变化：用 Canvas 画两条每周余量折线（Gemini / Claude·GPT）。 */
+@Composable
+private fun QuotaTrendGroup() {
+    val ctx = LocalContext.current
+    val cs = CouiTheme.colorScheme
+    val dark = CouiTheme.isDark
+    val history = remember { QuotaStore.loadHistory(ctx) }
+    val now = remember { System.currentTimeMillis() }
+    val week = 7L * 24 * 3600 * 1000
+    val pts = remember(history) { history.filter { it.t >= now - week } }
+    val geminiColor = cs.accent
+    val claudeColor = ThemeTokens.success(dark)
+    val grid = cs.outlineVariant.copy(alpha = 0.35f)
+
+    Group(
+        title = "近 7 天额度变化",
+        footer = if (pts.size < 2) "记录还不多，多刷新几次额度后会画出趋势" else "纵轴为每周剩余额度（0–100%），横轴为最近 7 天",
+    ) {
+        if (pts.isEmpty()) {
+            Item(
+                title = {
+                    Text(
+                        text = "暂无额度记录",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                    )
+                },
+            )
+        } else {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp),
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    // 0/25/50/75/100 五条参考线
+                    for (i in 0..4) {
+                        val y = h * i / 4f
+                        drawLine(grid, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                    }
+                    val start = now - week
+                    fun xOf(t: Long) = ((t - start).toFloat() / week.toFloat()).coerceIn(0f, 1f) * w
+                    fun yOf(p: Int) = h * (1f - p.coerceIn(0, 100) / 100f)
+
+                    fun drawSeries(values: List<Pair<Long, Int>>, color: Color) {
+                        if (values.isEmpty()) return
+                        val path = Path()
+                        values.forEachIndexed { i, (t, p) ->
+                            val x = xOf(t)
+                            val y = yOf(p)
+                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        }
+                        drawPath(path, color, style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
+                        values.forEach { (t, p) ->
+                            drawCircle(color, radius = 2.6.dp.toPx(), center = Offset(xOf(t), yOf(p)))
+                        }
+                    }
+                    drawSeries(pts.mapNotNull { p -> p.gWeekly?.let { p.t to it } }, geminiColor)
+                    drawSeries(pts.mapNotNull { p -> p.cWeekly?.let { p.t to it } }, claudeColor)
+                }
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    TrendLegend(geminiColor, "Gemini 每周")
+                    if (pts.any { it.cWeekly != null }) TrendLegend(claudeColor, "Claude / GPT 每周")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrendLegend(color: Color, label: String) {
+    val cs = CouiTheme.colorScheme
+    androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(CouiShape(4.dp, 2f))
+                .background(color),
+        )
+        androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
+        Text(text = label, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
     }
 }

@@ -289,6 +289,37 @@ internal fun RuntimePanel(
     onNavigate: (SettingsPage) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
+    val danger = CouiDestructive
+    var backupMsg by remember { mutableStateOf<String?>(null) }
+    val ctxApp = ctx.applicationContext
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            Thread {
+                val r = BackupManager.exportTo(ctxApp, uri)
+                val msg = r.getOrElse { "备份失败：${it.message ?: it.javaClass.simpleName}" }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    backupMsg = msg
+                    android.widget.Toast.makeText(ctxApp, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }.start()
+        }
+    }
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            Thread {
+                val r = BackupManager.restoreFrom(ctxApp, uri)
+                val msg = r.getOrElse { "还原失败：${it.message ?: it.javaClass.simpleName}" }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    backupMsg = msg
+                    android.widget.Toast.makeText(ctxApp, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }.start()
+        }
+    }
     SettingsLazyList(pad) {
                         item {
                             Spacer(Modifier.height(8.dp))
@@ -375,7 +406,7 @@ internal fun RuntimePanel(
                                 SettingItem(
                                     title = "清理服务端会话",
                                     value = "清理",
-                                    valueColor = cs.accent,
+                                    valueColor = danger,
                                     summary = s.serverSessionCount?.let { "服务端共 $it 条会话记录" },
                                     onClick = { dlg.pendingCleanServer = true },
                                 )
@@ -423,6 +454,8 @@ internal fun RuntimePanel(
                                             },
                                             enabled = !s.initializing,
                                             style = CouiButtonStyle.Secondary,
+                                            colors = com.itos.coui.button.CouiButtonDefaults.secondaryColors(CouiTheme.isDark)
+                                                .copy(content = danger),
                                         )
                                     }
                                     // 下载/重装期间用 COUI 的锥光进度条给出确定进度，不再只靠按钮文字变
@@ -456,6 +489,30 @@ internal fun RuntimePanel(
                                             modifier = Modifier.weight(1f),
                                             text = "导入会话",
                                             onClick = { onImportSessions() },
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Button(
+                                            modifier = Modifier.weight(1f),
+                                            text = "完整备份",
+                                            onClick = { backupExportLauncher.launch("agyapp-backup.json") },
+                                        )
+                                        Button(
+                                            modifier = Modifier.weight(1f),
+                                            text = "还原备份",
+                                            colors = com.itos.coui.button.CouiButtonDefaults.secondaryColors(CouiTheme.isDark)
+                                                .copy(content = danger),
+                                            onClick = { backupRestoreLauncher.launch(arrayOf("*/*")) },
+                                        )
+                                    }
+                                    backupMsg?.let { msg ->
+                                        Text(
+                                            text = msg,
+                                            kind = CouiTextKind.GroupFooter,
+                                            color = cs.onSurfaceVariant,
                                         )
                                     }
                                     // 上一版把整段 CLI stderr 当 footer 删掉后，这里就没反馈了：

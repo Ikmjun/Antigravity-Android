@@ -141,9 +141,9 @@ private fun RuntimeModeCard(s: AgySession) {
             summary = {
                 Text(
                     text = if (rootMode)
-                        "数据在 /data/local/tmp，命令以 root 执行"
+                        "当前落点 root · 数据在 /data/local/tmp，命令以 root 执行"
                     else
-                        "数据在应用沙箱，不调用 su",
+                        "当前落点沙箱 · 数据在应用沙箱，不调用 su",
                     kind = CouiTextKind.ItemSummary,
                     color = cs.onSurfaceVariant,
                 )
@@ -156,17 +156,6 @@ private fun RuntimeModeCard(s: AgySession) {
             },
         )
 
-        Divider()
-        Item(
-            title = { Text(text = "当前落点", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-            trailing = {
-                Text(
-                    text = if (rootMode) "root" else "沙箱",
-                    kind = CouiTextKind.ItemValue,
-                    color = cs.onSurfaceVariant,
-                )
-            },
-        )
 
         if (!rootMode) {
             Divider()
@@ -260,291 +249,265 @@ internal fun HomePanel(
     onNavigate: (SettingsPage) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
+    var searchQuery by remember { mutableStateOf("") }
+    val toolCount = s.sessions.sumOf { sess -> sess.turns.sumOf { t -> t.tools.size } }
+    val searchEntries = listOf(
+        SettingsSearchEntry("外观与主题", "设置 · 通用", "主题、字号与界面缩放", "主题 深色 浅色 外观 字体 字号 缩放", { onNavigate(SettingsPage.Appearance) }),
+        SettingsSearchEntry("工作区", "设置 · 通用", "切换或管理自定义工作区", "工作区 目录 路径 workspace", { onNavigate(SettingsPage.Workspace) }),
+        SettingsSearchEntry("网络代理", "设置 · 通用", if (s.proxyUrl.isBlank()) "未配置" else "已配置", "代理 网络 proxy http https", { dlg.editProxy = true }),
+        SettingsSearchEntry("高级", "设置 · 通用", "分屏、录制脚本、Bridge、超级岛、账号工具", "高级 控机 bridge 录制 脚本 超级岛 日志 分屏", { onNavigate(SettingsPage.Advanced) }),
+        SettingsSearchEntry("角色预设", "设置 · 对话与记忆", s.currentPersona().name, "角色 persona 人设 提示词", { onNavigate(SettingsPage.Personas) }),
+        SettingsSearchEntry("长期记忆库", "设置 · 对话与记忆", "${s.memories.size} 条", "记忆 memory 长期", { onNavigate(SettingsPage.Memory) }),
+        SettingsSearchEntry("工具与开关", "设置 · 扩展与任务", if (toolCount == 0) "暂无调用记录" else "已调用 $toolCount 次", "工具 tools 调用 统计", { onNavigate(SettingsPage.Tools) }),
+        SettingsSearchEntry("扩展", "设置 · 扩展与任务", "Skill、插件与市场", "扩展 skill 插件 市场 plugin", { onNavigate(SettingsPage.Extensions) }),
+        SettingsSearchEntry("MCP 服务", "设置 · 扩展与任务", if (s.mcpServers.isEmpty()) "未配置" else "${s.mcpServers.size} 项", "mcp 服务 服务器", { onNavigate(SettingsPage.Mcp) }),
+        SettingsSearchEntry("定时任务", "设置 · 扩展与任务", "定时或周期执行的任务", "定时 任务 计划 cron 定时任务", {
+            onNavigate(SettingsPage.Cron)
+        }),
+        SettingsSearchEntry("子代理", "设置 · 扩展与任务", s.selectedAgent.ifBlank { "默认" }, "子代理 agent subagent", { onNavigate(SettingsPage.Agents) }),
+        SettingsSearchEntry("后台虚拟屏执行", "设置 · 控机与虚拟屏", if (s.virtualDisplayMode) "已允许" else "未允许", "虚拟屏 后台 控机 vdisplay", { s.toggleVirtualDisplayMode() }),
+        SettingsSearchEntry("权限与安全", "设置 · 权限与安全", "$healthOkCount/6 就绪", "权限 安全 审批 模式 无障碍 悬浮窗 电池 白名单 权限模式", { onNavigate(SettingsPage.Permissions) }),
+        SettingsSearchEntry("模型编排（双模型）", "设置 · 权限与安全", "规划模型 + 执行模型", "模型 编排 orchestrator 规划 执行", { dlg.editOrchestrator = true }),
+        SettingsSearchEntry("运行环境与备份", "设置 · 运行环境与关于", "版本、更新运行时、备份与还原", "版本 更新 重装 运行时 备份 还原 linux", { onNavigate(SettingsPage.Runtime) }),
+        SettingsSearchEntry("Linux 独立环境", "设置 · 运行环境与关于", "Ubuntu 容器工具链", "linux ubuntu 容器 node python ffmpeg", { onNavigate(SettingsPage.LinuxEnv) }),
+        SettingsSearchEntry("关于应用", "设置 · 运行环境与关于", "版本、更新检查与开源许可", "关于 版本 更新 许可 致谢", { onNavigate(SettingsPage.About) }),
+        SettingsSearchEntry("诊断与崩溃日志", "设置 · 高级", "查看近期运行日志", "日志 崩溃 诊断 log", { openLogs() }),
+        SettingsSearchEntry("清理服务端会话", "设置 · 权限与安全", "删除服务端保存的会话记录", "清理 服务端 会话", { dlg.pendingCleanServer = true }),
+    )
+
     SettingsLazyList(pad) {
-                        item {
-                            RuntimeModeCard(s = s)
-                        }
-                        item {
-                            AccountStatusAndPingCard(
-                                s = s,
-                                onAddAccount = {
-                                    // 先弹登录窗再发起，否则用户看不到任何反馈（PTY 拿链接要十几秒）。
-                                    dlg.showLoginDialog = true
-                                    s.addNewAccount()
-                                },
-                                onRequestDeleteAccount = { acc ->
-                                    dlg.deleteAccountTarget = acc
-                                },
-                            )
-                        }
-                        item {
-                            Group(
-                                title = "对话与记忆",
-                                footer = "角色与长期记忆仅在新会话首轮生效",
-                            ) {
-                                SettingItem(
-                                    title = "角色预设",
-                                    value = s.currentPersona().name,
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.ListFilter,
-                                    showArrow = true,
-                                    onClick = { onNavigate(SettingsPage.Personas) },
-                                )
-                                Divider()
-                                SettingItem(
-                                    title = "长期记忆库",
-                                    value = "${s.memories.size} 条",
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.LayoutSpliced,
-                                    showArrow = true,
-                                    onClick = { onNavigate(SettingsPage.Memory) },
-                                )
-                            }
-                        }
+        item {
+            SettingsSearchField(query = searchQuery, onQueryChange = { searchQuery = it })
+        }
+        if (searchQuery.isNotBlank()) {
+            item {
+                SettingsSearchResults(query = searchQuery, entries = searchEntries) { hit ->
+                    searchQuery = ""
+                    hit.action()
+                }
+            }
+        }
+        if (searchQuery.isBlank()) {
+        item {
+            RuntimeModeCard(s = s)
+        }
+        item {
+            AccountStatusAndPingCard(
+                s = s,
+                onAddAccount = {
+                    // 先弹登录窗再发起，否则用户看不到任何反馈（PTY 拿链接要十几秒）。
+                    dlg.showLoginDialog = true
+                    s.addNewAccount()
+                },
+                onRequestDeleteAccount = { acc ->
+                    dlg.deleteAccountTarget = acc
+                },
+            )
+        }
+        item {
+            Group(
+                title = "对话与记忆",
+                footer = "角色与长期记忆仅在新会话首轮生效",
+            ) {
+                SettingItem(
+                    title = "角色预设",
+                    value = s.currentPersona().name,
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.ListFilter,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.Personas) },
+                )
+                Divider()
+                SettingItem(
+                    title = "长期记忆库",
+                    value = "${s.memories.size} 条",
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.LayoutSpliced,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.Memory) },
+                )
+            }
+        }
 
-                        item {
-                            Group(title = "扩展与任务") {
-                                val toolCount = s.sessions.sumOf { sess -> sess.turns.sumOf { t -> t.tools.size } }
-                                SettingItem(
-                                    title = "工具与开关",
-                                    value = if (toolCount == 0) "暂无调用记录" else "已调用 $toolCount 次",
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Filled.ShieldCheck,
-                                    showArrow = true,
-                                    onClick = { onNavigate(SettingsPage.Tools) },
-                                )
-                                Divider()
-                                SettingItem(
-                                    title = "扩展",
-                                    value = listOfNotNull(
-                                        "${s.skillList.size} 个 Skill".takeIf { s.skillList.isNotEmpty() },
-                                        s.pluginCount.ifBlank { null }?.let { "插件 $it" },
-                                    ).joinToString(" · ").ifBlank { "未配置" },
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.WandSpark,
-                                    showArrow = true,
-                                    onClick = {
-                                        s.refreshExtras()
-                                        onNavigate(SettingsPage.Extensions)
-                                    },
-                                )
-                                Divider()
-                                SettingItem(
-                                    title = "MCP 服务",
-                                    value = if (s.mcpServers.isEmpty()) "未配置" else "${s.mcpServers.size} 项",
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.CloudLink,
-                                    showArrow = true,
-                                    onClick = {
-                                        // 统一进页面：列表 / 空态 / 添加入口都在页内，点一下不再直接弹窗
-                                        s.refreshExtras()
-                                        onNavigate(SettingsPage.Mcp)
-                                    },
-                                )
-                                Divider()
-                                SettingItem(
-                                    title = "定时任务",
-                                    value = ScheduledTaskStore.load(ctx).size.let { if (it == 0) "未配置" else "$it 项" },
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Filled.Bell,
-                                    showArrow = true,
-                                    // 一律进定时任务页：以前任务为空时这里弹的是旧的「Cron 表达式 | 指令」输入框，
-                                    // 既不是列表页也建不出新体系的任务，等于这个功能没有入口。
-                                    onClick = { onNavigate(SettingsPage.Cron) },
-                                )
-
-                                Divider()
-                                SettingItem(
-                                    title = "子代理",
-                                    value = s.selectedAgent.ifBlank { "默认" },
-                                    valueColor = if (s.selectedAgent.isNotBlank()) cs.accent else cs.onSurfaceVariant,
-                                    icon = CouiIcons.Filled.Users,
-                                    showArrow = true,
-                                    onClick = { onNavigate(SettingsPage.Agents) },
-                                )
-                            }
-                        }
-
-                        item {
-                            Group(title = "控机与虚拟屏") {
-                                Item(
-                                    icon = { SettingIconBadge(CouiIcons.Outlined.Photo) },
-                                    iconSize = 24.dp,
-                                    title = { Text(text = "后台虚拟屏执行", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                    summary = {
-                                        Text(
-                                            text = if (s.virtualDisplayMode)
-                                                "已允许：仅在需要时创建虚拟屏"
-                                            else "在后台虚拟屏执行界面操作，不打断前台",
-                                            kind = CouiTextKind.ItemSummary,
-                                            color = cs.onSurfaceVariant,
-                                        )
-                                    },
-                                    trailing = {
-                                        Switch(
-                                            checked = s.virtualDisplayMode,
-                                            onCheckedChange = { s.toggleVirtualDisplayMode() },
-                                        )
-                                    },
-                                    onClick = { s.toggleVirtualDisplayMode() },
-                                )
-                                Divider()
-                                Item(
-                                    icon = { SettingIconBadge(CouiIcons.Outlined.LayoutSpliced) },
-                                    iconSize = 24.dp,
-                                    title = { Text(text = "宽屏自动分屏", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                    summary = { Text(text = "折叠屏展开时自动分屏到右侧", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
-                                    trailing = {
-                                        Switch(
-                                            checked = s.splitMode,
-                                            onCheckedChange = { s.toggleSplitMode() },
-                                        )
-                                    },
-                                    onClick = { s.toggleSplitMode() },
-                                )
-                                Divider()
-                                Item(
-                                    icon = { SettingIconBadge(CouiIcons.Outlined.Pen) },
-                                    iconSize = 24.dp,
-                                    title = { Text(text = "操作录制（flow 脚本）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                    summary = {
-                                        Text(
-                                            text = if (s.recordingFlow) "正在录制点击步骤，关闭即保存" else "手动完成一遍流程，生成可复用的控机脚本",
-                                            kind = CouiTextKind.ItemSummary,
-                                            color = cs.onSurfaceVariant,
-                                        )
-                                    },
-                                    trailing = {
-                                        Switch(
-                                            checked = s.recordingFlow,
-                                            onCheckedChange = { s.toggleRecording() },
-                                        )
-                                    },
-                                    onClick = { s.toggleRecording() },
-                                )
-                                s.savedFlows.forEachIndexed { idx, (title, _) ->
-                                    Divider()
-                                    SettingItem(
-                                        title = "脚本 · $title",
-                                        value = "删除",
-                                        valueColor = cs.accent,
-                                        onClick = { dlg.pendingDeleteFlow = idx },
-                                    )
-                                }
-                                Divider()
-                                SettingItem(
-                                    title = "控机 Bridge",
-                                    value = if (s.bridgePort > 0) "127.0.0.1:${s.bridgePort}" else "启动中…",
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.Send,
-                                    onClick = { s.refreshRuntime() },
-                                )
-                            }
-                        }
-
-                        item {
-                            Group(title = "通用") {
-                                SettingItem(
-                                    title = "外观与主题",
-                                    value = themeLabel,
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.DarkLight,
-                                    showArrow = true,
-                                    onClick = { onNavigate(SettingsPage.Appearance) },
-                                )
-                                Divider()
-                                SettingItem(
-                                    title = "工作区与账号",
-                                    value = s.work.label,
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.ListFilter,
-                                    showArrow = true,
-                                    onClick = { onNavigate(SettingsPage.Workspace) },
-                                )
-                                Divider()
-                                SettingItem(
-                                    title = "网络代理",
-                                    value = if (s.proxyUrl.isBlank()) "未配置" else "已配置",
-                                    valueColor = if (s.proxyUrl.isBlank()) cs.onSurfaceVariant else cs.accent,
-                                    icon = CouiIcons.Outlined.CloudLink,
-                                    showArrow = true,
-                                    onClick = { dlg.editProxy = true },
-                                )
-                            }
-                        }
-
-                        item {
-                            Group(title = "权限与安全") {
-                                SettingItem(
-                                    title = "权限健康与安全策略",
-                                    value = "$healthOkCount/5 就绪",
-                                    valueColor = if (healthOkCount == 5) cs.onSurfaceVariant else cs.accent,
-                                    icon = CouiIcons.Filled.ShieldCheck,
-                                    showArrow = true,
-                                    onClick = { onNavigate(SettingsPage.Permissions) },
-                                )
-                            }
-                        }
-
-                        item {
-                            Group(title = "运行环境与关于") {
-                                SettingItem(
-                                    title = "运行环境与备份更新",
-                                    value = cleanVer,
-                                    summary = s.quota.ifBlank { null },
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.Setting,
-                                    showArrow = true,
-                                    onClick = { onNavigate(SettingsPage.Runtime) },
-                                )
-
-                                Divider()
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { s.setSuperIsland(!s.superIslandEnabled) }
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = "小米超级岛",
-                                            kind = CouiTextKind.ItemTitle,
-                                            color = cs.onSurface,
-                                        )
-                                        Text(
-                                            text = "在顶部超级岛显示任务与审批状态",
-                                            kind = CouiTextKind.ItemSummary,
-                                            color = cs.onSurfaceVariant,
-                                        )
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Switch(
-                                        checked = s.superIslandEnabled,
-                                        onCheckedChange = { s.setSuperIsland(it) },
-                                    )
-                                }
-                                Divider()
-                                SettingItem(
-                                    title = "诊断与崩溃日志",
-                                    value = "查看",
-                                    valueColor = cs.accent,
-                                    icon = CouiIcons.Outlined.Search,
-                                    showArrow = true,
-                                    onClick = openLogs,
-                                )
-                                Divider()
-                                SettingItem(
-                                    title = "关于应用",
-                                    value = "版本 / 更新 / 许可",
-                                    valueColor = cs.onSurfaceVariant,
-                                    icon = CouiIcons.Outlined.Info,
-                                    showArrow = true,
-                                    onClick = { onNavigate(SettingsPage.About) },
-                                )
-                            }
-                        }
+        item {
+            val mcpMissing = s.mcpServers.isEmpty()
+            val pluginMissing = s.pluginCount.isBlank() || s.pluginCount == "未安装"
+            Group(
+                title = "扩展与任务",
+                headerActions = {
+                    if (mcpMissing || pluginMissing) {
+                        GroupStatusDot(cs.onSurfaceVariant.copy(alpha = 0.5f))
                     }
+                },
+            ) {
+                SettingItem(
+                    title = "工具与开关",
+                    value = if (toolCount == 0) "暂无调用记录" else "已调用 $toolCount 次",
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Filled.ShieldCheck,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.Tools) },
+                )
+                Divider()
+                SettingItem(
+                    title = "扩展",
+                    value = listOfNotNull(
+                        "${s.skillList.size} 个 Skill".takeIf { s.skillList.isNotEmpty() },
+                        s.pluginCount.ifBlank { null }?.let { "插件 $it" },
+                    ).joinToString(" · ").ifBlank { "未配置" },
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.WandSpark,
+                    showArrow = true,
+                    onClick = {
+                        s.refreshExtras()
+                        onNavigate(SettingsPage.Extensions)
+                    },
+                )
+                Divider()
+                SettingItem(
+                    title = "MCP 服务",
+                    value = if (s.mcpServers.isEmpty()) "未配置" else "${s.mcpServers.size} 项",
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.CloudLink,
+                    showArrow = true,
+                    onClick = {
+                        // 统一进页面：列表 / 空态 / 添加入口都在页内，点一下不再直接弹窗
+                        s.refreshExtras()
+                        onNavigate(SettingsPage.Mcp)
+                    },
+                )
+                Divider()
+                SettingItem(
+                    title = "定时任务",
+                    value = ScheduledTaskStore.load(ctx).size.let { if (it == 0) "未配置" else "$it 项" },
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Filled.Bell,
+                    showArrow = true,
+                    // 一律进定时任务页：以前任务为空时这里弹的是旧的「Cron 表达式 | 指令」输入框，
+                    // 既不是列表页也建不出新体系的任务，等于这个功能没有入口。
+                    onClick = { onNavigate(SettingsPage.Cron) },
+                )
+
+                Divider()
+                SettingItem(
+                    title = "子代理",
+                    value = s.selectedAgent.ifBlank { "默认" },
+                    valueColor = if (s.selectedAgent.isNotBlank()) cs.accent else cs.onSurfaceVariant,
+                    icon = CouiIcons.Filled.Users,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.Agents) },
+                )
+            }
+        }
+
+        item {
+            Group(title = "控机与虚拟屏") {
+                Item(
+                    icon = { SettingIconBadge(CouiIcons.Outlined.Photo) },
+                    iconSize = 24.dp,
+                    title = { Text(text = "后台虚拟屏执行", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    summary = {
+                        Text(
+                            text = if (s.virtualDisplayMode)
+                                "已允许：仅在需要时创建虚拟屏"
+                            else "在后台虚拟屏执行界面操作，不打断前台",
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurfaceVariant,
+                        )
+                    },
+                    trailing = {
+                        Switch(
+                            checked = s.virtualDisplayMode,
+                            onCheckedChange = { s.toggleVirtualDisplayMode() },
+                        )
+                    },
+                    onClick = { s.toggleVirtualDisplayMode() },
+                )
+                Divider()
+                SettingItem(
+                    title = "高级",
+                    value = "分屏 · 录制脚本 · Bridge",
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.WandSpark,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.Advanced) },
+                )
+            }
+        }
+
+        item {
+            Group(title = "通用") {
+                SettingItem(
+                    title = "外观与主题",
+                    value = themeLabel,
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.DarkLight,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.Appearance) },
+                )
+                Divider()
+                SettingItem(
+                    title = "工作区与账号",
+                    value = s.work.label,
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.ListFilter,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.Workspace) },
+                )
+                Divider()
+                SettingItem(
+                    title = "网络代理",
+                    value = if (s.proxyUrl.isBlank()) "未配置" else "已配置",
+                    valueColor = if (s.proxyUrl.isBlank()) cs.onSurfaceVariant else cs.accent,
+                    icon = CouiIcons.Outlined.CloudLink,
+                    showArrow = true,
+                    onClick = { dlg.editProxy = true },
+                )
+            }
+        }
+
+        item {
+            val healthOk = healthOkCount >= 6
+            Group(
+                title = "权限与安全",
+                headerActions = {
+                    GroupStatusDot(if (healthOk) ThemeTokens.success(CouiTheme.isDark) else ThemeTokens.warning(CouiTheme.isDark))
+                },
+            ) {
+                SettingItem(
+                    title = "权限健康与安全策略",
+                    value = "$healthOkCount/6 就绪",
+                    valueColor = if (healthOk) cs.onSurfaceVariant else cs.accent,
+                    icon = CouiIcons.Filled.ShieldCheck,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.Permissions) },
+                )
+            }
+        }
+
+        item {
+            Group(title = "运行环境与关于") {
+                SettingItem(
+                    title = "运行环境与备份更新",
+                    value = cleanVer,
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.Setting,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.Runtime) },
+                )
+                Divider()
+                SettingItem(
+                    title = "关于应用",
+                    value = "版本 / 更新 / 许可",
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.Info,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.About) },
+                )
+            }
+        }
+        }
+    }
 }
 
 /** 设置页「Appearance」面板 */

@@ -35,7 +35,16 @@ fun AgySession.loadVersion() {
             val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE --version")
             p.inputStream.bufferedReader().readText().also { p.waitFor() }
         }.getOrNull()?.trim().orEmpty()
-        if (out.isNotEmpty()) main.post { version = out.lines().first() }
+        // CLI 启动前会把一行日志（ERROR: logging before google.Init: ...）混进 stdout，
+        // 直接取第一行会拿到日志行，界面就永远停在「读取中…」。这里跳过噪声行，取真正的版本号。
+        val ver = out.lines()
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("ERROR:") && !it.contains("logging before") }
+            ?: return
+        main.post {
+            version = ver
+            context.getSharedPreferences("agy", 0).edit().putString("cli_version", ver).apply()
+        }
     }
 
 /** 解析 `<native> models` stdout（`<id>\t<Display Name>` 两列），忽略日志/提示行，不抛异常。 */
@@ -174,6 +183,9 @@ internal fun AgySession.refreshQuota() {
                     append("C ").append(cWeekly).append('%')
                 }
             }
+            QuotaStore.record(context, detail)
+            QuotaStore.cacheForAccount(context, activeAccountId, quota)
+            notifyLowQuota(detail)
         }
     }
 
@@ -550,4 +562,40 @@ fun AgySession.exportArtifact(path: String) {
             initLog = if (ok) "已导出 $dst" else "导出失败：$path"
         }
     }.start()
+}
+
+
+/** 额度低于阈值（默认 20%）时发一条通知，6 小时内不重复提醒。 */
+internal fun AgySession.notifyLowQuota(detail: QuotaDetail) {
+    val threshold = context.getSharedPreferences("agy", 0).getInt("quota_low_threshold", 20)
+    val candidates = listOf(
+        Triple("Gemini 5 小时", detail.gemini5hPct, detail.gemini5hReset),
+        Triple("Gemini 每周", detail.geminiWeeklyPct, detail.geminiWeeklyReset),
+        Triple("Claude / GPT 5 小时", detail.claude5hPct, detail.claude5hReset),
+        Triple("Claude / GPT 每周", detail.claudeWeeklyPct, detail.claudeWeeklyReset),
+    ).filter { it.second != null }
+    val worst = candidates.minByOrNull { it.second ?: 100 } ?: return
+    val pct = worst.second ?: return
+    if (pct >= threshold) return
+    if (!QuotaStore.claimLowQuotaNotification(context)) return
+    val body = buildString {
+        append(worst.first).append(" 剩余 ").append(pct).append('%')
+        if (worst.third.isNotBlank()) append("，").append(worst.third)
+    }
+    RunService.notifyQuota(context, "模型额度偏低", body)
+}
+
+/** 额度一句话摘要（切号提示用）：取最紧的一组，带重置时间。 */
+internal fun AgySession.quotaOneLine(): String {
+    val d = quotaDetail
+    val items = listOfNotNull(
+        d.geminiWeeklyPct?.let { Triple("Gemini 每周", it, d.geminiWeeklyReset) },
+        d.gemini5hPct?.let { Triple("Gemini 5 小时", it, d.gemini5hReset) },
+        d.claudeWeeklyPct?.let { Triple("Claude / GPT 每周", it, d.claudeWeeklyReset) },
+        d.claude5hPct?.let { Triple("Claude / GPT 5 小时", it, d.claude5hReset) },
+    )
+    if (items.isEmpty()) return quota.ifBlank { "" }
+    return items.joinToString(" · ") { (name, pct, reset) ->
+        if (reset.isNotBlank()) "$name $pct%（$reset）" else "$name $pct%"
+    }
 }

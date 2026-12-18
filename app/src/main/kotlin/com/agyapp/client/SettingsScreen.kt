@@ -119,6 +119,8 @@ internal enum class SettingsPage(val title: String, val depth: Int = 1) {
     AddPersona("新增自定义角色", depth = 2),
     AddMcp("添加 MCP 服务", depth = 2),
     AddWorkspace("添加自定义工作区", depth = 2),
+    Advanced("高级"),
+    Flows("录制脚本"),
     About("关于应用"),
 }
 
@@ -193,20 +195,26 @@ internal fun SettingsScreen(
             else -> "跟随系统"
         }
 
-        val cleanVer = s.version
-            .lines()
-            .map { it.trim() }
-            .lastOrNull { it.isNotEmpty() && !it.startsWith("ERROR:") && !it.contains("logging before") }
-            ?.take(28)
-            ?: "读取中…"
+        // 版本号启动时从缓存先填，后台再刷新；实在拿不到就显示「未知」，不再一直停在「读取中…」
+        val cleanVer = run {
+            val lines = s.version.lines().map { it.trim() }.filter {
+                it.isNotEmpty() && !it.startsWith("ERROR:") && !it.contains("logging before")
+            }
+            lines.lastOrNull()?.take(28)
+                ?: ctx.getSharedPreferences("agy", 0).getString("cli_version", "")?.takeIf { it.isNotBlank() }
+                ?: "未知"
+        }
 
-        val healthOkCount = listOf(
+        val batteryOk by rememberBatteryWhitelisted()
+        val healthChecks = listOf(
             s.a11yReady,
             AndroidSettings.canDrawOverlays(ctx),
+            batteryOk,
             s.suReady,
             s.bridgePort > 0,
             s.runtimeReady,
-        ).count { it }
+        )
+        val healthOkCount = healthChecks.count { it }
 
         // COUI 大标题折叠：设置页用 LargeTopAppBar + 滚动连接，滚动时大标题收为小标题，
         // 正文顶部不再被 30sp 固定标题压住（此前用固定 TopAppBar 的 52dp 高度 + 30sp 标题导致遮挡）
@@ -411,6 +419,14 @@ internal fun SettingsScreen(
                         pad = pad,
                         onDone = { page = SettingsPage.Agents },
                     )
+
+                    SettingsPage.Advanced -> AdvancedPanel(
+                        s = s, ctx = ctx, pad = pad, dlg = dlg,
+                        openLogs = openLogs,
+                        onNavigate = { page = it },
+                    )
+
+                    SettingsPage.Flows -> FlowsPanel(s = s, pad = pad)
 
                     SettingsPage.About -> AboutPanel(pad)
                 }

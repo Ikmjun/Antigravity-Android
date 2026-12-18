@@ -91,12 +91,10 @@ fun AccountStatusAndPingCard(
 ) {
     val cs = CouiTheme.colorScheme
     val isDark = androidx.compose.foundation.isSystemInDarkTheme()
-    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     val savedAccounts = s.savedAccounts
     val activeAcc = savedAccounts.firstOrNull { it.id == s.activeAccountId } ?: savedAccounts.firstOrNull()
     var tokenStatus by remember(s.activeAccountId, savedAccounts.size) { mutableStateOf("正在读取凭证状态…") }
-    var pingResult by remember { mutableStateOf<String?>(null) }
-    var pinging by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         s.refreshAccounts()
@@ -169,9 +167,30 @@ fun AccountStatusAndPingCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
-                    summary = if (acc.email.isNotBlank() && acc.email != acc.displayName) {
-                        { Text(text = acc.email, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    } else null,
+                    summary = {
+                        val cachedQuota = QuotaStore.cachedQuota(ctx, acc.id)
+                        Column {
+                            if (acc.email.isNotBlank() && acc.email != acc.displayName) {
+                                Text(
+                                    text = acc.email,
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = listOfNotNull(
+                                    formatLastUsed(acc.lastUsedAt),
+                                    cachedQuota.takeIf { it.isNotBlank() }?.let { "上次额度 $it" },
+                                ).joinToString(" · "),
+                                kind = CouiTextKind.GroupFooter,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (isActive) {
@@ -211,35 +230,6 @@ fun AccountStatusAndPingCard(
                 }
             },
             onClick = onAddAccount,
-        )
-        Divider()
-        Item(
-            title = { Text(text = "同步当前账号", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-            summary = { Text(text = "将本机当前凭据写入多账号列表", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
-            onClick = { s.saveAsAccount("") },
-        )
-        Divider()
-        Item(
-            title = { Text(text = "检测 OAuth 连通性", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-            summary = {
-                Text(
-                    text = if (pinging) "正在检测连通性…" else (pingResult ?: "测试与 Google OAuth 的网络连通性"),
-                    kind = CouiTextKind.ItemSummary,
-                    color = if (pingResult != null) cs.accent else cs.onSurfaceVariant,
-                )
-            },
-            onClick = {
-                if (!pinging) {
-                    pinging = true
-                    scope.launch {
-                        val (_, msg) = withContext(Dispatchers.IO) {
-                            AccountVault.testConnectivity(s.proxyUrl)
-                        }
-                        pingResult = msg
-                        pinging = false
-                    }
-                }
-            },
         )
     }
 }
