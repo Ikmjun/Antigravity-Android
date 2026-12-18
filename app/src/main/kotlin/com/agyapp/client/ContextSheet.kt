@@ -82,6 +82,8 @@ internal fun QuotaBottomSheet(
                 weeklyPct = cWeekly,
                 weeklyReset = detail.claudeWeeklyReset,
                 isDark = isDark,
+                // CLI 对当前套餐不含的模型组也会返回 100%，但两个重置时间都为空
+                unavailable = detail.claude5hReset.isBlank() && detail.claudeWeeklyReset.isBlank(),
             )
             QuotaGroup(
                 title = "Gemini 模型组",
@@ -90,6 +92,7 @@ internal fun QuotaBottomSheet(
                 weeklyPct = gWeekly,
                 weeklyReset = detail.geminiWeeklyReset,
                 isDark = isDark,
+                unavailable = detail.gemini5hReset.isBlank() && detail.geminiWeeklyReset.isBlank(),
             )
         }
     }
@@ -104,7 +107,23 @@ private fun QuotaGroup(
     weeklyPct: Int?,
     weeklyReset: String,
     isDark: Boolean,
+    unavailable: Boolean = false,
 ) {
+    if (unavailable) {
+        // 当前套餐不含该模型组：只显示一句说明，不再画两个无意义的 100%
+        Group(title = title) {
+            Item(
+                title = {
+                    Text(
+                        text = "当前套餐不包含此模型组",
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+        }
+        return
+    }
     Group(title = title) {
         QuotaItem(
             label = "5 小时刷新额度",
