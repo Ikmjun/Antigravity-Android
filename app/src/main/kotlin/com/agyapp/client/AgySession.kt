@@ -123,9 +123,12 @@ internal class RunCtx(
  */
 class AgySession(internal val context: Context) {
 
-    val workspaces = mutableStateListOf<Workspace>().apply {
-        DefaultWorkspaces.seed(context).forEach { (label, path) -> add(Workspace(label, path)) }
-    }
+    /** 内置工作区（seed）：不可删除，判断用 host 比而不是下标（seed 条数以后可能变）。 */
+    private val builtinWorkspaces: List<Workspace> =
+        DefaultWorkspaces.seed(context).map { (label, path) -> Workspace(label, path) }
+    internal val builtinHosts: Set<String> = builtinWorkspaces.map { it.host }.toSet()
+
+    val workspaces = mutableStateListOf<Workspace>().apply { addAll(builtinWorkspaces) }
 
     internal val store = SessionStore(File(context.filesDir, "sessions.json"))
     val sessions = mutableStateListOf<Session>()
@@ -868,10 +871,14 @@ class AgySession(internal val context: Context) {
     }
 
     fun removeWorkspace(host: String) {
+        if (host in builtinHosts) return // 内置工作区不可删
         val idx = workspaces.indexOfFirst { it.host == host }
-        if (idx < 4) return // 内置前 4 个不可删
+        if (idx < 0) return
+        val wasCurrent = idx == workIndex
         workspaces.removeAt(idx)
+        // 删除后下标左移：当前项自己没了 → 落到原位（原 idx 现在指向后面那个）；否则若删的在前面则前移一位
         if (workIndex >= workspaces.size) workIndex = 0
+        else if (!wasCurrent && idx < workIndex) workIndex -= 1
         current()?.workspace = workIndex
         saveCustomWorkspaces()
         save()
@@ -924,7 +931,21 @@ class AgySession(internal val context: Context) {
     }
 
     fun nextWorkspace() {
-        workIndex = (workIndex + 1) % workspaces.size
+        if (workspaces.size <= 1) return
+        switchToWorkspaceIndex((workIndex + 1) % workspaces.size)
+    }
+
+    /** 切换到指定工作区（按 host）；已是当前工作区则什么都不做，不重启 ACP。 */
+    fun selectWorkspace(host: String) {
+        val idx = workspaces.indexOfFirst { it.host == host }
+        if (idx < 0) return
+        switchToWorkspaceIndex(idx)
+    }
+
+    /** 真正切换：只有 index 变化时才清 ACP 会话并停掉常驻客户端（下次会话用新 cwd 重建）。 */
+    private fun switchToWorkspaceIndex(idx: Int) {
+        if (idx == workIndex || idx !in workspaces.indices) return
+        workIndex = idx
         current()?.workspace = workIndex
         acpSessions.clear()
         client?.stop(); client = null
@@ -1043,12 +1064,8 @@ class AgySession(internal val context: Context) {
             workspaces.add(Workspace(cleanLabel, cleanHost))
             saveCustomWorkspaces()
         }
-        workIndex = workspaces.indexOfFirst { it.host == cleanHost }.coerceAtLeast(0)
-        current()?.workspace = workIndex
-        acpSessions.clear()
-        client?.stop(); client = null
-        acpState = "未连接"
-        save()
+        // 已存在且就是当前工作区时不动；否则切过去（内部有 no-op 保护）
+        switchToWorkspaceIndex(workspaces.indexOfFirst { it.host == cleanHost }.coerceAtLeast(0))
     }
 
     internal fun loadCustomWorkspaces(raw: String?) {
@@ -1068,7 +1085,8 @@ class AgySession(internal val context: Context) {
 
     internal fun saveCustomWorkspaces() {
         val arr = JSONArray()
-        workspaces.drop(4).forEach { w ->
+        // 只存自定义的（按 host 排除内置），不再按「前 4 个」下标切
+        workspaces.filter { it.host !in builtinHosts }.forEach { w ->
             arr.put(JSONObject().put("label", w.label).put("host", w.host))
         }
         context.getSharedPreferences("agy", 0).edit().putString("custom_workspaces", arr.toString()).apply()

@@ -701,31 +701,67 @@ internal fun WorkspacePanel(
     val cs = CouiTheme.colorScheme
     SettingsLazyList(pad) {
                         item {
-                            Group(title = "工作区") {
-                                SettingItem(
-                                    title = "当前工作区",
-                                    summary = s.work.host,
-                                    value = s.work.label,
-                                    valueColor = cs.accent,
-                                    onClick = { s.nextWorkspace() },
-                                )
-                                Divider()
-                                SettingItem(
-                                    title = "添加自定义工作区",
-                                    value = "新增",
-                                    valueColor = cs.accent,
-                                    onClick = { onNavigate(SettingsPage.AddWorkspace) },
-                                )
-                                s.workspaces.drop(4).forEach { w ->
-                                    Divider()
-                                    SettingItem(
-                                        title = "自定义 · ${w.label}",
-                                        summary = w.host,
-                                        value = "删除",
-                                        valueColor = cs.accent,
-                                        onClick = { dlg.pendingDeleteWorkspace = w.host },
+                            Group(
+                                title = "全部工作区（${s.workspaces.size} 个）",
+                                footer = "点击任意一项切换当前工作区；切换后会重建会话连接，新会话使用所选工作区",
+                            ) {
+                                s.workspaces.forEachIndexed { idx, w ->
+                                    if (idx > 0) Divider()
+                                    val current = w.host == s.work.host
+                                    val builtin = w.host in s.builtinHosts
+                                    Item(
+                                        title = {
+                                            Text(
+                                                text = if (current) "✓ ${w.label}" else w.label,
+                                                kind = CouiTextKind.ItemTitle,
+                                                color = cs.onSurface,
+                                            )
+                                        },
+                                        summary = {
+                                            Text(
+                                                text = w.host,
+                                                kind = CouiTextKind.ItemSummary,
+                                                color = cs.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        trailing = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                if (current) {
+                                                    Text(text = "当前", kind = CouiTextKind.ItemValue, color = cs.accent)
+                                                }
+                                                if (!builtin) {
+                                                    Button(
+                                                        text = "删除",
+                                                        style = CouiButtonStyle.Transparent,
+                                                        onClick = { dlg.pendingDeleteWorkspace = w.host },
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            if (!current) {
+                                                s.selectWorkspace(w.host)
+                                                android.widget.Toast.makeText(
+                                                    ctx,
+                                                    "已切换到工作区：${w.label}",
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        },
                                     )
                                 }
+                                Divider()
+                                Item(
+                                    title = { Text(text = "添加自定义工作区", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+                                    summary = { Text(text = "填写名称与设备上的绝对路径", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                                    trailing = { Text(text = "新增", kind = CouiTextKind.ItemValue, color = cs.accent) },
+                                    onClick = { onNavigate(SettingsPage.AddWorkspace) },
+                                )
                             }
                         }
                     }
