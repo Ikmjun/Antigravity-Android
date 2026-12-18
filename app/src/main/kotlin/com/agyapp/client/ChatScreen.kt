@@ -170,8 +170,6 @@ fun AgyScreen(
         val clipboard = LocalClipboardManager.current
         val input = rememberTextFieldState()
         val listState = rememberLazyListState()
-        // 聊天正文的采样源：底部渐进模糊与「回到最新」按钮都从它采样
-        val chatBackdrop = rememberCouiBackdrop()
         // 全文搜索命中某条消息后，切会话并滚到那一条
         var jumpTurn by remember { mutableStateOf<Int?>(null) }
         val searchVisible = remember { mutableStateOf(false) }
@@ -481,26 +479,22 @@ fun AgyScreen(
                             .fillMaxWidth()
                             .onSizeChanged { bottomBarHeightPx = it.height },
                     ) {
-                        // 底栏渐进模糊：直接用顶栏同款 COUI 组件 TopAppBarSurface（同一套 drawCouiGradientBackdrop）。
-                        // 它把模糊锚在组件"上沿"、向下渐清；底栏需要"下沿最糊、向上渐清"，
-                        // 所以外层纵向翻转一次（与顶栏成镜像），并显式把正文的 chatBackdrop 作为采样源
-                        // （不能用 Scaffold 默认背板——那会把整屏正文错位糊进来）。
-                        if (Build.VERSION.SDK_INT >= 34) {
-                            Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .graphicsLayer { scaleY = -1f },
+                        // 底栏背景用 COUI 的模糊容器 TopAppBarSurface（文档里的"可自由排版的背景容器"）。
+                        // 它把模糊与不透明渐变都锚在"自身上下沿"，对底栏是反的：
+                        // 外层纵向翻转一次，模糊才会落在栏位顶边、底色落在底部 composer 那一侧。
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .graphicsLayer { scaleY = -1f },
+                        ) {
+                            TopAppBarSurface(
+                                modifier = Modifier.fillMaxSize(),
+                                gradientColor = cs.background,
+                                fadeHeight = 96.dp,
+                                useCouiBlur = true,
+                                dark = dark,
                             ) {
-                                TopAppBarSurface(
-                                    modifier = Modifier.fillMaxSize(),
-                                    backdrop = chatBackdrop,
-                                    gradientColor = cs.background,
-                                    fadeHeight = CouiTopAppBarDefaults.fadeHeight,
-                                    useCouiBlur = true,
-                                    dark = dark,
-                                ) {
-                                    Box(Modifier.fillMaxSize()) {}
-                                }
+                                Box(Modifier.fillMaxSize()) {}
                             }
                         }
                         Column(
@@ -721,9 +715,7 @@ fun AgyScreen(
                                 }
                             }
                             CouiChatComposer(
-                                // 不再自己加 navigationBarsPadding：MessageInputBarSurface 会消费导航栏占位
-                                // 并用渐变铺满它；外面再加一层会在胶囊下方留出一条黑缝。
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                                 state = input,
                                 placeholder = when {
                                     s.running -> "正在运行，可继续输入…"
@@ -900,6 +892,9 @@ fun AgyScreen(
                     val overscroll = rememberCouiOverscrollEffect()
                     val measuredBottomDp = with(density) { bottomBarHeightPx.toDp() }
                     val measuredTopDp = with(density) { topBarHeightPx.toDp() }
+                    // 「回到最新」按钮要按 COUI 浮动按钮（TopAppBarButton）绘制，它必须从正文采样背景，
+                    // 这里给正文单独录一份 backdrop，按钮作为兄弟节点采样（按钮自身不在采样范围内）。
+                    val listBackdrop = rememberCouiBackdrop()
                     // 要让顶栏/底栏的模糊有内容可糊，正文必须能从两条栏位下面滚过，
                     // 所以这里回到 contentPadding（真实内缩会让栏位底下永远只有纯色）。
                     Box(
@@ -911,7 +906,7 @@ fun AgyScreen(
                             overscrollEffect = overscroll,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .couiBackdrop(chatBackdrop),
+                                .couiBackdrop(listBackdrop),
                             contentPadding = PaddingValues(
                                 // 顶栏胶囊是实心白卡，正文贴太近会像被"切一刀"，
                                 // 这里多留 20dp 呼吸位（内容仍可从栏下滚过，模糊照常生效）
@@ -984,7 +979,7 @@ fun AgyScreen(
                             ) {
                             ScrollToBottomButton(
                                 dark = dark,
-                                backdrop = chatBackdrop,
+                                backdrop = listBackdrop,
                                 onClick = {
                                     scope.launch {
                                         if (s.turns.isNotEmpty()) {
