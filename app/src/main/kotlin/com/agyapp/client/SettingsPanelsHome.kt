@@ -446,7 +446,7 @@ internal fun HomePanel(
                     title = "高级",
                     value = "分屏 · 录制脚本 · Bridge",
                     valueColor = cs.onSurfaceVariant,
-                    icon = CouiIcons.Outlined.WandSpark,
+                    icon = CouiIcons.Filled.GridSliders,
                     showArrow = true,
                     onClick = { onNavigate(SettingsPage.Advanced) },
                 )
@@ -496,7 +496,7 @@ internal fun HomePanel(
                     title = "权限健康与安全策略",
                     value = "$healthOkCount/6 就绪",
                     valueColor = if (healthOk) cs.onSurfaceVariant else cs.accent,
-                    icon = CouiIcons.Filled.ShieldCheck,
+                    icon = CouiIcons.Filled.ShieldUser,
                     showArrow = true,
                     onClick = { onNavigate(SettingsPage.Permissions) },
                 )

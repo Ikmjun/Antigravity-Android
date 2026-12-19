@@ -343,7 +343,7 @@ internal fun RuntimePanel(
                 }
                 Divider()
                 Item(
-                    icon = { SettingIconBadge(CouiIcons.Filled.CloudLink) },
+                    icon = { SettingIconBadge(CouiIcons.Filled.Satellite) },
                     iconSize = 24.dp,
                     title = { Text(text = "Remote Agent", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                     summary = {
@@ -425,7 +425,7 @@ internal fun RuntimePanel(
                     value = "",
                     valueColor = cs.onSurfaceVariant,
                     summary = "复制到剪贴板，方便在终端里直接调用",
-                    icon = CouiIcons.Filled.Share,
+                    icon = CouiIcons.Outlined.LayoutSpliced,
                     onClick = {
                         runCatching {
                             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -566,7 +566,7 @@ internal fun RuntimePanel(
                 }
                 Divider()
                 Item(
-                    icon = { SettingIconBadge(CouiIcons.Outlined.Delete) },
+                    icon = { SettingIconBadge(CouiIcons.Filled.Sos) },
                     iconSize = 24.dp,
                     title = { Text(text = "清理失效进程", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                     summary = {
@@ -677,7 +677,7 @@ internal fun RuntimePanel(
                 footer = listOfNotNull(backupMsg, shortStatus).joinToString(" · ").ifBlank { null },
             ) {
                 Item(
-                    icon = { SettingIconBadge(CouiIcons.Filled.CloudData) },
+                    icon = { SettingIconBadge(CouiIcons.Filled.SafeBox) },
                     iconSize = 24.dp,
                     title = { Text(text = "完整备份", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                     summary = {
@@ -703,7 +703,7 @@ internal fun RuntimePanel(
                 )
                 Divider()
                 Item(
-                    icon = { SettingIconBadge(CouiIcons.Outlined.CloudData, tint = danger) },
+                    icon = { SettingIconBadge(CouiIcons.Filled.Transfer, tint = danger) },
                     iconSize = 24.dp,
                     title = { Text(text = "还原备份", kind = CouiTextKind.ItemTitle, color = danger) },
                     summary = {
@@ -725,7 +725,7 @@ internal fun RuntimePanel(
                 )
                 Divider()
                 Item(
-                    icon = { SettingIconBadge(CouiIcons.Outlined.Share) },
+                    icon = { SettingIconBadge(CouiIcons.Filled.ScanDocument) },
                     iconSize = 24.dp,
                     title = { Text(text = "导出会话", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                     summary = {
@@ -750,7 +750,7 @@ internal fun RuntimePanel(
                 )
                 Divider()
                 Item(
-                    icon = { SettingIconBadge(CouiIcons.Outlined.Share) },
+                    icon = { SettingIconBadge(CouiIcons.Outlined.AddCircle) },
                     iconSize = 24.dp,
                     title = { Text(text = "导入会话", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                     summary = {
@@ -777,7 +777,7 @@ internal fun RuntimePanel(
         item(key = "session_log") {
             Group(title = "会话与日志") {
                 Item(
-                    icon = { SettingIconBadge(CouiIcons.Outlined.Delete, tint = danger) },
+                    icon = { SettingIconBadge(CouiIcons.Filled.CloudData, tint = danger) },
                     iconSize = 24.dp,
                     title = { Text(text = "清理服务端会话", kind = CouiTextKind.ItemTitle, color = danger) },
                     summary = {
@@ -810,7 +810,7 @@ internal fun RuntimePanel(
                 )
                 Divider()
                 Item(
-                    icon = { SettingIconBadge(CouiIcons.Outlined.Close, tint = danger) },
+                    icon = { SettingIconBadge(CouiIcons.Filled.ShieldFlash, tint = danger) },
                     iconSize = 24.dp,
                     title = { Text(text = "结束全部 agy 进程", kind = CouiTextKind.ItemTitle, color = danger) },
                     summary = {
