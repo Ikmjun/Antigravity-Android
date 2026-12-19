@@ -30,6 +30,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.IntOffset
@@ -72,7 +76,7 @@ private val DrawerBackdropBlur = 24.dp
 
 /** 底栏上方渐进模糊带的高度：从列表清晰渐强到满模糊，止于底栏顶边（Divider）。
  *  模糊只作用在卡片上方这一条窄带里，不再压到账号卡片上。 */
-private val DrawerBottomBlur = 36.dp
+private val DrawerBottomBlur = 40.dp
 
 /** 压色透明度对齐 COUI 菜单材质（暗色 mix 0x99≈0.6，亮色 blend 0xBF≈0.75）。 */
 private const val DrawerBackdropTintDark = 0.60f
@@ -431,7 +435,9 @@ fun DrawerContent(
                 }
             }
 
-            // 卡片上方的渐进模糊带：贴在底栏顶边之上（Divider 之上），列表滚进来由清晰渐糊到满。
+            // 卡片上方的渐进模糊带：贴在底栏顶边（Divider）之上，顶部清晰、向下渐强到满糊。
+            // 不再用翻转的 TopAppBarSurface（方向在真机上出过反例），改成「满模糊层 + 垂直 alpha 遮罩」：
+            // 遮罩顶部透明 → 露出下面清晰列表；底部不透明 → 只剩模糊层；统一是上清下糊。
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -442,19 +448,23 @@ fun DrawerContent(
                 Box(
                     Modifier
                         .matchParentSize()
-                        .graphicsLayer { scaleY = -1f },
-                ) {
-                    TopAppBarSurface(
-                        modifier = Modifier.fillMaxSize(),
-                        backdrop = listBackdrop,
-                        gradientColor = Color.Transparent,
-                        fadeHeight = DrawerBottomBlur,
-                        useCouiBlur = true,
-                        dark = dark,
-                    ) {
-                        Box(Modifier.fillMaxSize())
-                    }
-                }
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawCouiBackdrop(
+                            backdrop = listBackdrop,
+                            shape = { RectangleShape },
+                            effects = { blur(blurRadiusPx) },
+                        )
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    1f to Color.Black,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
+                )
             }
 
                 if (showAccountPicker && savedAccounts.isNotEmpty()) {
