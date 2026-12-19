@@ -118,9 +118,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
-import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiSingleChoiceItem
-import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.InputDialog
 import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.menu.CouiMenuItem
@@ -129,9 +127,6 @@ import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.motion.couiScaleVisibility
 import com.itos.coui.motion.rememberCouiScaleVisibility
 import com.itos.coui.icons.CouiIcons
-import com.itos.coui.layout.Item
-import com.itos.coui.layout.Divider
-import com.itos.coui.dialog.CouiDialogPlacement
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.topappbar.TopAppBarSurface
@@ -335,6 +330,35 @@ fun AgyScreen(
         val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
             val u = cameraOutputUri
             if (ok && u != null) addAttachments(listOf(u))
+        }
+
+        // 附件菜单项：和顶栏「更多」同款 COUI Menu，带图标
+        val attachMenuItems = listOf(
+            CouiMenuItem("image", "相册", icon = CouiIcons.Outlined.Album),
+            CouiMenuItem("file", "文件", icon = CouiIcons.Filled.ScanDocument),
+            CouiMenuItem("camera", "拍照", icon = CouiIcons.Outlined.Camera),
+        )
+
+        // 「+」菜单与低版本操作行共用的分发逻辑
+        val pickAttachment: (String) -> Unit = { picked ->
+            showAttachMenu = false
+            when (picked) {
+                "image" -> pickImage.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+                "file" -> pickFiles.launch(arrayOf("*/*"))
+                "camera" -> {
+                    runCatching {
+                        val dir = File(ctx.cacheDir, "attachments").apply { mkdirs() }
+                        val f = File(dir, "cam_${System.currentTimeMillis()}.jpg")
+                        val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+                        cameraOutputUri = u
+                        takePicture.launch(u)
+                    }.onFailure {
+                        showToast("无法打开相机")
+                    }
+                }
+            }
         }
 
         var bottomBarHeightPx by remember { mutableStateOf(0) }
@@ -598,31 +622,8 @@ fun AgyScreen(
                                     Menu(
                                         expanded = showAttachMenu,
                                         onDismissRequest = { showAttachMenu = false },
-                                        items = listOf(
-                                            CouiMenuItem("image", "相册"),
-                                            CouiMenuItem("file", "文件"),
-                                            CouiMenuItem("camera", "拍照"),
-                                        ),
-                                        onItemClick = { clicked ->
-                                            showAttachMenu = false
-                                            when (clicked.value) {
-                                                "image" -> pickImage.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                                )
-                                                "file" -> pickFiles.launch(arrayOf("*/*"))
-                                                "camera" -> {
-                                                    runCatching {
-                                                        val dir = File(ctx.cacheDir, "attachments").apply { mkdirs() }
-                                                        val f = File(dir, "cam_${System.currentTimeMillis()}.jpg")
-                                                        val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
-                                                        cameraOutputUri = u
-                                                        takePicture.launch(u)
-                                                    }.onFailure {
-                                                        showToast("无法打开相机")
-                                                    }
-                                                }
-                                            }
-                                        },
+                                        items = attachMenuItems,
+                                        onItemClick = { clicked -> pickAttachment(clicked.value) },
                                     )
                                 }
                                 Spacer(Modifier.weight(1f))
@@ -735,7 +736,15 @@ fun AgyScreen(
                                         Modifier.fillMaxWidth().height(48.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        AttachActionButton(onClick = { showAttachMenu = true })
+                                        Box {
+                                            AttachActionButton(onClick = { showAttachMenu = true })
+                                            Menu(
+                                                expanded = showAttachMenu,
+                                                onDismissRequest = { showAttachMenu = false },
+                                                items = attachMenuItems,
+                                                onItemClick = { clicked -> pickAttachment(clicked.value) },
+                                            )
+                                        }
                                         Spacer(Modifier.weight(1f))
                                         SessionPermissionControl(s)
                                         Spacer(Modifier.width(6.dp))
@@ -751,54 +760,6 @@ fun AgyScreen(
                                 },
                                 onSubmit = { submit(s, input, attachments.toList()) { attachments.clear() } },
                             )
-                            if (showAttachMenu) {
-                                // 底部面板 + COUI 标准列表行：这里是「点一次就执行」，
-                                // 不是「记住选中项」，所以不用带单选圆点的 SingleChoiceDialog
-                                Dialog(
-                                    onDismissRequest = { showAttachMenu = false },
-                                    title = "添加附件",
-                                    confirmAction = CouiDialogAction(
-                                        "取消",
-                                        onClick = { showAttachMenu = false },
-                                    ),
-                                    placement = CouiDialogPlacement.Bottom,
-                                ) {
-                                    val onPick: (String) -> Unit = { picked ->
-                                        showAttachMenu = false
-                                        when (picked) {
-                                            "image" -> pickImage.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                            )
-                                            "file" -> pickFiles.launch(arrayOf("*/*"))
-                                            "camera" -> {
-                                                runCatching {
-                                                    val dir = File(ctx.cacheDir, "attachments").apply { mkdirs() }
-                                                    val f = File(dir, "cam_${System.currentTimeMillis()}.jpg")
-                                                    val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
-                                                    cameraOutputUri = u
-                                                    takePicture.launch(u)
-                                                }.onFailure {
-                                                    showToast("无法打开相机")
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Item(
-                                        title = { Text(text = "相册", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                        onClick = { onPick("image") },
-                                    )
-                                    Divider()
-                                    Item(
-                                        title = { Text(text = "文件", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                        onClick = { onPick("file") },
-                                    )
-                                    Divider()
-                                    Item(
-                                        title = { Text(text = "拍照", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                        onClick = { onPick("camera") },
-                                    )
-                                }
-                            }
                         } else {
                         val composerShape = CouiShape(24.dp, 3f)
                         Column(
