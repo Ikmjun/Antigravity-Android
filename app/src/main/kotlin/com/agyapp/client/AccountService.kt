@@ -507,6 +507,51 @@ fun AgySession.addNewAccount() {
         }.start()
     }
 
+    /**
+     * 立即刷新登录态：跑一次真实的 CLI 请求（`usage`），让 CLI 用 refresh_token 去换新的
+     * access_token 并写回凭证文件；完成后重新判定凭据状态与额度。
+     *
+     * App 自己没有 client_secret，刷不了 OAuth，只能借 CLI 这一趟请求把状态带起来。
+     * 回调返回一句给用户看的结果（成功/失败原因），失败时把 CLI 的原话附上，便于判断
+     * 是网络、代理还是真的需要重新登录。
+     */
+fun AgySession.refreshLoginNow(onDone: (String) -> Unit = {}) {
+        Thread {
+            val before = runCatching { AccountVault.readTokenStatus() }.getOrDefault("")
+            val out = runCatching {
+                val p = execSu(
+                    "${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin timeout 25 $NATIVE usage 2>&1",
+                )
+                val text = p.inputStream.bufferedReader().readText()
+                p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)
+                text
+            }.getOrElse { "执行失败：" + (it.message ?: it.javaClass.simpleName) }
+
+            val cleaned = out.lines()
+                .filterNot { it.startsWith("ERROR: logging before google.Init") }
+                .joinToString("\n").trim()
+            val after = runCatching { AccountVault.readTokenStatus() }.getOrDefault("")
+            main.post {
+                // 状态判定与额度一起刷新，界面上的「待刷新」会立刻变成新的过期时间
+                refreshRuntime()
+                refreshAccounts()
+                if (cleaned.contains("Please sign in", ignoreCase = true) ||
+                    cleaned.contains("not signed in", ignoreCase = true) ||
+                    cleaned.contains("authentication required", ignoreCase = true)
+                ) {
+                    onDone("刷新失败：CLI 已不认这份登录，需要重新登录。$after")
+                } else if (cleaned.contains("Limit Remaining") || cleaned.contains("Models")) {
+                    onDone("已刷新登录态：$after")
+                    runCatching { refreshQuota() }
+                } else if (cleaned.isBlank()) {
+                    onDone("刷新完成，但 CLI 没有输出。$after")
+                } else {
+                    onDone("刷新返回：${cleaned.take(120)}（原状态 $before）")
+                }
+            }
+        }.start()
+    }
+
     /** 把当前凭据同步保存到账号仓库。 */
 fun AgySession.saveAsAccount(name: String) {
         val n = name.trim()

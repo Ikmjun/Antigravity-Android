@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
@@ -95,6 +97,8 @@ fun AccountStatusAndPingCard(
     val savedAccounts = s.savedAccounts
     val activeAcc = savedAccounts.firstOrNull { it.id == s.activeAccountId } ?: savedAccounts.firstOrNull()
     var tokenStatus by remember(s.activeAccountId, savedAccounts.size) { mutableStateOf("正在读取凭证状态…") }
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshHint by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         s.refreshAccounts()
@@ -146,6 +150,55 @@ fun AccountStatusAndPingCard(
                             .clickable { onRequestDeleteAccount(activeAcc) }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
+                }
+            },
+        )
+
+        Divider()
+        // 立即刷新登录态：借 CLI 的一次真实请求把 access_token 换新（App 自身刷不了 OAuth）
+        Item(
+            icon = {
+                Icon(
+                    imageVector = CouiIcons.Outlined.CloudLink,
+                    contentDescription = null,
+                    tint = if (refreshing) cs.onSurfaceVariant else cs.accent,
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+            iconSize = 20.dp,
+            title = {
+                Text(
+                    text = if (refreshing) "正在刷新登录态…" else "立即刷新登录态",
+                    kind = CouiTextKind.ItemTitle,
+                    color = cs.onSurface,
+                )
+            },
+            summary = {
+                Text(
+                    text = refreshHint
+                        ?: "跑一次 CLI 请求换取新的 access_token；失败会给出原因",
+                    kind = CouiTextKind.ItemSummary,
+                    color = if (refreshHint != null)
+                        (if (refreshHint!!.startsWith("刷新失败")) ThemeTokens.danger(isDark) else cs.accent)
+                    else cs.onSurfaceVariant,
+                )
+            },
+            trailing = {
+                Text(
+                    text = if (refreshing) "" else "刷新",
+                    kind = CouiTextKind.ItemValue,
+                    color = cs.accent,
+                )
+            },
+            onClick = {
+                if (!refreshing) {
+                    refreshing = true
+                    refreshHint = null
+                    s.refreshLoginNow { msg ->
+                        refreshing = false
+                        refreshHint = msg
+                        tokenStatus = AccountVault.readTokenStatus()
+                    }
                 }
             },
         )
