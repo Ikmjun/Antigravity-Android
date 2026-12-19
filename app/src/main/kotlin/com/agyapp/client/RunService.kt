@@ -61,7 +61,8 @@ class RunService : Service() {
                     nm.notify(RUN_NOTIFICATION_ID, buildRunning(this@RunService, label, null, silentUpdate = true))
                 }
             }
-            main.postDelayed(this, 8_000L)
+            // #19 保活通知跨进程 IPC 较贵，8s→20s；状态文字变化另有 updateStatus 即时刷新
+            main.postDelayed(this, 20_000L)
         }
     }
 
@@ -85,7 +86,7 @@ class RunService : Service() {
         } else {
             startForeground(RUN_NOTIFICATION_ID, notification)
         }
-        main.postDelayed(islandKeepAlive, 8_000L)
+        main.postDelayed(islandKeepAlive, 20_000L)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -244,12 +245,22 @@ class RunService : Service() {
         @Volatile
         private var lastStatusNotifyAt = 0L
 
+        @Volatile
+        private var lastNotifiedStatus: String = ""
+
         fun updateStatus(text: String) {
-            currentStatus = text.take(40)
+            val next = text.take(40)
+            // #19 文字没变就不跨进程 notify（工具密集时每个事件都会调到这里）
+            if (next == lastNotifiedStatus) {
+                currentStatus = next
+                return
+            }
+            currentStatus = next
             val svc = instance ?: return
             val now = System.currentTimeMillis()
             if (now - lastStatusNotifyAt < 500L) return
             lastStatusNotifyAt = now
+            lastNotifiedStatus = next
             svc.main.post {
                 if (currentPendingPerm == null) {
                     svc.statusView?.text = currentStatus.take(24)

@@ -64,19 +64,46 @@ internal fun parseModelsOutput(stdout: String): List<Pair<String, String>> {
     return out
 }
 
-fun AgySession.loadModels() {
+private const val MODELS_CACHE_TTL_MS = 24L * 3600 * 1000
+
+/** #2 模型表缓存：CLI 的 models 命令每次要起进程 + 联网，结果按 id\t名 存 prefs，24h 内直接复用。 */
+internal fun AgySession.loadModels(force: Boolean = false) {
+        val sp = context.getSharedPreferences("agy", 0)
+        val now = System.currentTimeMillis()
+        if (!force) {
+            val ts = sp.getLong("models_cache_at", 0L)
+            val raw = sp.getString("models_cache", null)
+            if (!raw.isNullOrBlank() && now - ts in 0 until MODELS_CACHE_TTL_MS) {
+                val cached = raw.lineSequence().filter { it.isNotBlank() }.map { line ->
+                    val i = line.indexOf('\t')
+                    if (i >= 0) line.substring(0, i) to line.substring(i + 1) else line to ""
+                }.toList()
+                if (cached.isNotEmpty()) {
+                    applyModelList(cached)
+                    return
+                }
+            }
+        }
         val out = runCatching {
             val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE models")
             p.inputStream.bufferedReader().readText().also { p.waitFor() }
         }.getOrNull().orEmpty()
         val parsed = parseModelsOutput(out)
         if (parsed.isNotEmpty()) {
-            main.post {
-                parsed.forEach { (id, name) ->
-                    if (name.isNotEmpty()) modelDisplayNames[id] = name
-                }
-                if (models.isEmpty()) models.addAll(parsed.map { it.first })
+            sp.edit()
+                .putString("models_cache", parsed.joinToString("\n") { "${it.first}\t${it.second}" })
+                .putLong("models_cache_at", now)
+                .apply()
+            applyModelList(parsed)
+        }
+    }
+
+private fun AgySession.applyModelList(parsed: List<Pair<String, String>>) {
+        main.post {
+            parsed.forEach { (id, name) ->
+                if (name.isNotEmpty()) modelDisplayNames[id] = name
             }
+            if (models.isEmpty()) models.addAll(parsed.map { it.first })
         }
     }
 
@@ -506,6 +533,11 @@ internal fun AgySession.execSu(cmd: String): Process = RuntimeEnv.exec(cmd)
 
 fun AgySession.ensureWorkspaceDocs(host: String) {
     runCatching {
+        // #3 存在就直接返回（本地文件判断，毫秒级）；以前每轮发送前都同步 su 跑一条 test/cp。
+        val target = File(host, "AGENTS.md")
+        if (target.isFile) return
+        // 优先直接写（App 有 root 权限可直接落盘）；不可写再回落 su cp
+        if (runCatching { target.writeText(AGENTS_MD) }.isSuccess) return
         val doc = File(context.cacheDir, "AGENTS.md")
         if (!doc.exists()) doc.writeText(AGENTS_MD)
         execSu("test -f " + shq(host + "/AGENTS.md") + " || cp " + shq(doc.absolutePath) + " " + shq(host + "/AGENTS.md"))
@@ -528,7 +560,6 @@ internal val SYSTEM_APPEND = """
 - 看屏幕：`screencap -p /sdcard/s.png` 再用 view_file 查看图片。
 - 启动应用：`am start -n 包名/Activity`；枚举：`pm list packages`。
 - 删改文件前先说明影响；只做被要求的事。
-- 每次回复的最后一行附带 3 条用户最可能接着说的简短追问或继续任务指令（每条 ≤ 14 字），格式固定为：<!-- NEXT: 建议1 | 建议2 | 建议3 -->
 """.trimIndent()
 
 internal val AGENTS_MD = """

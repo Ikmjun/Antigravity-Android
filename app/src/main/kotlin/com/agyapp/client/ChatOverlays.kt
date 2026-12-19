@@ -226,7 +226,7 @@ internal fun ChatOverlayHost(
                 selectedModel = s.model,
                 orchestratorPlanner = s.orchestratorPlanner,
                 orchestratorExecutor = s.orchestratorExecutor,
-                onRefresh = { Thread { runCatching { s.loadModels() } }.start() },
+                onRefresh = { Thread { runCatching { s.loadModels(force = true) } }.start() },
                 onApplyOrchestrator = { plannerId, executorId ->
                     s.updateCliSettings(
                         orchestratorPlanner = plannerId,

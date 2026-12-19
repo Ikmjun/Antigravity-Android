@@ -66,6 +66,8 @@ internal object McpPluginBridge {
             val (code, out) = s.runCliWithCode("mcp add ${shq(name)} ${shq(url)}")
             if (code == 0 || out.contains("Added") || out.contains("Updated")) added.add(name)
         }
+        cacheStamp = -1L
+        cacheJson = null
         return added
     }
 
@@ -74,7 +76,13 @@ internal object McpPluginBridge {
         serversOf(pluginName).forEach { (name, _) ->
             runCatching { s.runCliWithCode("mcp remove ${shq(name)}") }
         }
+        cacheStamp = -1L
+        cacheJson = null
     }
+
+    /** 解析后的服务器列表内存缓存：mtime 变了才重读（每个新会话都要读一次，原来每次都磁盘解析）。 */
+    @Volatile private var cacheStamp: Long = -1L
+    @Volatile private var cacheJson: JSONArray? = null
 
     /**
      * 已注册的 MCP 服务器，读 CLI 的配置文件。
@@ -83,6 +91,8 @@ internal object McpPluginBridge {
     fun registeredServers(): JSONArray = runCatching {
         val f = File(RuntimeEnv.homeDir(), ".gemini/config/mcp_config.json")
         if (!f.isFile) return JSONArray()
+        val stamp = f.lastModified()
+        cacheJson?.let { if (cacheStamp == stamp) return it }
         val root = JSONObject(f.readText())
         // 注意：**配置文件**里 mcpServers 是对象（name -> config），
         // 但 **ACP session/new 的 mcpServers 参数是数组**（[]schema.MCPServerConfig）。
@@ -108,10 +118,53 @@ internal object McpPluginBridge {
             }
             out.put(entry)
         }
+        cacheStamp = stamp
+        cacheJson = out
         out
     }.getOrDefault(JSONArray())
 
     private fun shq(x: String) = "'" + x.replace("'", "'\\''") + "'"
+
+    /** 提到这些词就视为「可能要用任意插件」，全量挂载。 */
+    private val MCP_ALL_HINTS = listOf("插件", "mcp", "plugin", "全部插件", "所有插件", "zapier 全部", "mcp 服务")
+
+    /** 常见服务器的触发词（名称拆词之外再补的别名）。 */
+    private val MCP_ALIASES = mapOf(
+        "sinch" to listOf("sinch", "短信", "sms"),
+        "zapier" to listOf("zapier", "自动化流程"),
+        "gmail" to listOf("gmail", "邮件", "邮箱", "mail"),
+        "github" to listOf("github", "仓库", "issue"),
+        "pixiv" to listOf("pixiv", "插画"),
+        "bilibili" to listOf("bilibili", "哔哩哔哩", "b站", "bv"),
+        "xhs" to listOf("小红书", "xiaohongshu", "xhs"),
+    )
+
+    /**
+     * #7 按 prompt 挑出本次会话要挂载的 MCP 服务器：
+     *  - prompt 为空（预热 / 恢复会话）或提到「插件 / MCP」→ 全量；
+     *  - 否则只挂 prompt 里点到名字的服务器；一个都没点到就空数组（session/new 快很多）。
+     */
+    fun serversForPrompt(prompt: String): JSONArray {
+        val all = registeredServers()
+        if (all.length() == 0) return all
+        val p = prompt.trim()
+        if (p.isEmpty()) return all
+        val low = p.lowercase()
+        if (MCP_ALL_HINTS.any { low.contains(it) }) return all
+        val out = JSONArray()
+        for (i in 0 until all.length()) {
+            val e = all.optJSONObject(i) ?: continue
+            val name = e.optString("name")
+            if (name.isBlank()) continue
+            val kws = buildSet {
+                add(name.lowercase())
+                name.lowercase().split('-', '_', '.', ' ', '/').filter { it.length >= 3 }.forEach { add(it) }
+                MCP_ALIASES[name.lowercase()]?.forEach { add(it) }
+            }
+            if (kws.any { low.contains(it) }) out.put(e)
+        }
+        return out
+    }
 
     /** 供 UI 展示：当前已注册几个 MCP 服务器。 */
     fun registeredCount(): Int = runCatching { registeredServers().length() }.getOrDefault(0)

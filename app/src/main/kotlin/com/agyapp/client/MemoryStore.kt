@@ -45,8 +45,9 @@ internal object MemoryStore {
     /** 核心区标题标记 */
     private const val CORE_MARKER = "# 核心记忆"
 
-    /** 默认字数预算（对齐 Eta 的 32000 字上限，可按需调整） */
-    const val DEFAULT_BUDGET_CHARS = 32_000
+    /** 默认字数预算：#4 从 32000 降到 12000 —— 每轮都整段注入 prompt，过长会线性拖慢首 token；
+     *  细节留在文件里按需读，用户仍可在设置里手动调高（上限 32000 不变）。 */
+    const val DEFAULT_BUDGET_CHARS = 12_000
 
     /** 预算下限/上限，防止用户设成 0 或大得离谱 */
     const val MIN_BUDGET_CHARS = 2_000
@@ -88,16 +89,28 @@ internal object MemoryStore {
         }
     }
 
+    // #4 读缓存：每轮发消息都要读整份 MEMORY.md 抠核心区；文件 mtime/size 没变就直接复用。
+    private data class ReadCache(val stamp: Long, val len: Long, val text: String)
+    @Volatile private var readCache: ReadCache? = null
+    @Volatile private var coreCache: Pair<String, String>? = null
+
     /** 读取整个文件；不存在时返回骨架。 */
     fun read(ctx: Context): String {
         val f = file(ctx)
         if (!f.isFile) return SKELETON
-        return runCatching { f.readText() }.getOrDefault(SKELETON)
+        val stamp = f.lastModified()
+        val len = f.length()
+        readCache?.let { if (it.stamp == stamp && it.len == len) return it.text }
+        val text = runCatching { f.readText() }.getOrDefault(SKELETON)
+        readCache = ReadCache(stamp, len, text)
+        return text
     }
 
     /** 整体写入（用户在编辑页保存时调用）。 */
     fun write(ctx: Context, content: String): Boolean = runCatching {
         AtomicFileWriter.writeText(file(ctx), content)
+        readCache = null
+        coreCache = null
         true
     }.getOrDefault(false)
 
@@ -108,10 +121,15 @@ internal object MemoryStore {
      * @return 注入文本；没有核心区或内容为空时返回空串（此时完全不注入）。
      */
     fun coreSection(ctx: Context, budget: Int = DEFAULT_BUDGET_CHARS): String {
+        val f = file(ctx)
+        val stamp = if (f.isFile) f.lastModified() else -1L
+        val len = if (f.isFile) f.length() else -1L
+        val key = "$stamp|$len|$budget"
+        coreCache?.let { if (it.first == key) return it.second }
         val full = read(ctx)
         val body = extractCore(full).trim()
-        if (body.isEmpty()) return ""
-        if (body.length <= budget) return body
+        if (body.isEmpty()) return "".also { coreCache = key to it }
+        if (body.length <= budget) return body.also { coreCache = key to it }
 
         // 超预算：按行截，避免把一句话切断
         val sb = StringBuilder()
@@ -124,7 +142,7 @@ internal object MemoryStore {
         sb.append("\n（核心记忆超出预算，其余内容未注入；详见 ")
             .append(file(ctx).absolutePath)
             .append("）")
-        return sb.toString()
+        return sb.toString().also { coreCache = key to it }
     }
 
     /** 从整份 Markdown 里抠出「# 核心记忆」到下一个「# 」之间。 */

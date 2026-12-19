@@ -287,7 +287,8 @@ internal fun TurnRow(
             LaunchedEffect(thoughtExpanded, turn.running, turn.thoughtText) {
                 // 首次布局前 maxValue 还是 0，此时不滚，等下一帧文本变化再审
                 if (thoughtExpanded && turn.running && followTail && thoughtScroll.maxValue > 0) {
-                    thoughtScroll.animateScrollTo(thoughtScroll.maxValue)
+                    // #15 流式更新可能每 80ms 一次：直接跳到尾部（scrollTo），不再每次起一个滚动动画
+                    thoughtScroll.scrollTo(thoughtScroll.maxValue)
                 }
             }
             val thoughtChevron by animateFloatAsState(

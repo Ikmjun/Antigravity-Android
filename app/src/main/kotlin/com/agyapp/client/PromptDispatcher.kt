@@ -208,20 +208,39 @@ internal fun AgySession.compressImageAttachment(uri: Uri, dir: File, idx: Int): 
     val origH = bounds.outHeight
     if (origW <= 0 || origH <= 0) return null
 
-    val sample = computeImageSampleSize(origW, origH, 2048)
+    // #5 附件图压小一档：长边 2048→1280、质量 85→75（超 800KB 再降到 60）。
+    //    多图时 base64 后体积直接决定上传/首 token 延迟；1280 对模型读图仍足够清晰。
+    val maxSide = 1280
+    val sample = computeImageSampleSize(origW, origH, maxSide)
     val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-    val bmp = context.contentResolver.openInputStream(uri)?.use { ins ->
+    var bmp = context.contentResolver.openInputStream(uri)?.use { ins ->
         BitmapFactory.decodeStream(ins, null, decodeOpts)
     } ?: return null
+    val longest = maxOf(bmp.width, bmp.height)
+    if (longest > maxSide) {
+        val scale = maxSide.toFloat() / longest
+        val scaled = runCatching {
+            Bitmap.createScaledBitmap(
+                bmp,
+                (bmp.width * scale).toInt().coerceAtLeast(1),
+                (bmp.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        }.getOrNull()
+        if (scaled != null && scaled !== bmp) {
+            bmp.recycle()
+            bmp = scaled
+        }
+    }
 
     val outFile = File(dir, "img_${System.currentTimeMillis()}_$idx.jpg")
     try {
         FileOutputStream(outFile).use { fos ->
-            bmp.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 75, fos)
         }
-        if (outFile.length() > 1_500_000L) {
+        if (outFile.length() > 800_000L) {
             FileOutputStream(outFile).use { fos ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 70, fos)
+                bmp.compress(Bitmap.CompressFormat.JPEG, 60, fos)
             }
         }
         return outFile.absolutePath

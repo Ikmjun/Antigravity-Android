@@ -45,6 +45,10 @@ class SessionStore(private val legacyFile: File) {
     /** 上次写盘时每个会话的指纹：内容没变就跳过重写。 */
     private val fingerprints = HashMap<String, Int>()
 
+    /** #17 上次写盘时的会话 id 集合与 index.json 文本：没变就不重写 index、不扫目录。 */
+    private val knownIds = HashSet<String>()
+    private var lastIndexText: String? = null
+
     fun load(): Pair<List<Session>, String?> {
         migrateLegacyIfNeeded()
         if (!indexFile.exists()) return emptyList<Session>() to null
@@ -93,18 +97,27 @@ class SessionStore(private val legacyFile: File) {
                 writeAtomic(target, sessionTo(s).toString())
                 fingerprints[s.id] = fp
             }
-            // 清掉已被删除的会话文件
-            dir.listFiles { f -> f.isFile && f.name.endsWith(".json") && f.name != "index.json" }
-                ?.forEach { f ->
-                    val id = f.name.removeSuffix(".json")
-                    if (id !in keep) {
-                        f.delete()
-                        fingerprints.remove(id)
-                    }
-                }
+            // #17 index.json 只在 id 列表 / 当前会话变化时重写（原来每次保存都写一遍）
             val ids = JSONArray()
             sessions.forEach { ids.put(it.id) }
-            writeAtomic(indexFile, JSONObject().put("ids", ids).put("current", currentId ?: "").toString())
+            val indexText = JSONObject().put("ids", ids).put("current", currentId ?: "").toString()
+            if (indexText != lastIndexText) {
+                // 会话集合变了才扫目录清掉已删除的会话文件
+                if (knownIds != keep) {
+                    dir.listFiles { f -> f.isFile && f.name.endsWith(".json") && f.name != "index.json" }
+                        ?.forEach { f ->
+                            val id = f.name.removeSuffix(".json")
+                            if (id !in keep) {
+                                f.delete()
+                                fingerprints.remove(id)
+                            }
+                        }
+                }
+                writeAtomic(indexFile, indexText)
+                lastIndexText = indexText
+                knownIds.clear()
+                knownIds.addAll(keep)
+            }
         }
     }
 
@@ -122,11 +135,25 @@ class SessionStore(private val legacyFile: File) {
     }
 
     /** 会话的变更指纹：更新时间 + 消息数 + 末条消息长度，够用来判断「要不要重写」。 */
+    /**
+     * #16 内容指纹：原来只看「最后一条的长度」，同为长度但内容变了会漏写、改中间某条也不触发。
+     * 现在把全部 turn 的 data class hashCode 滚进来（在保存线程算，不占主线程）。
+     */
     private fun fingerprint(s: Session): Int {
-        val last = s.turns.lastOrNull()
-        val size = (last?.text?.length ?: 0) + (last?.thoughtText?.length ?: 0) +
-            (last?.tools?.sumOf { it.output.length } ?: 0)
-        return "${s.updatedAt}|${s.turns.size}|$size|${s.title}|${s.permission ?: ""}|${s.model ?: ""}".hashCode()
+        var h = 17
+        h = 31 * h + s.title.hashCode()
+        h = 31 * h + (s.agyId ?: "").hashCode()
+        h = 31 * h + (s.permission ?: "").hashCode()
+        h = 31 * h + (s.model ?: "").hashCode()
+        h = 31 * h + s.workspace
+        h = 31 * h + s.contextUsed
+        h = 31 * h + s.contextLimit
+        h = 31 * h + (if (s.pinned) 1 else 0)
+        h = 31 * h + (if (s.archived) 1 else 0)
+        h = 31 * h + s.updatedAt.hashCode()
+        h = 31 * h + s.turns.size
+        for (t in s.turns) h = 31 * h + t.hashCode()
+        return h
     }
 
     private fun migrateLegacyIfNeeded() {

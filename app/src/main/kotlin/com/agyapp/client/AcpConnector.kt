@@ -44,7 +44,7 @@ internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: 
                     return
                 }
             }
-            val sid = ensureSession(session) ?: run {
+            val sid = ensureSession(session, prompt) ?: run {
                 val detail = lastSessionFailure.ifBlank { "未能创建会话，原因未知" }
                 fail(session, "会话建立失败：$detail")
                 return
@@ -78,6 +78,8 @@ internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
         val thought = usage?.optInt("thoughtTokens", 0) ?: 0
 
         main.post {
+            // #12 先把还没落盘的工具事件刷进 Turn，否则终态 copy 会把最后一次工具状态覆盖掉
+            flushToolUpdates(sessionId)
             val ctx = runs.remove(sessionId)
             val errMsg = err?.optString("message").orEmpty()
             if (errMsg.contains("keyringAuth: failed to load stored token")) {
@@ -149,6 +151,7 @@ internal fun AgySession.fail(session: Session, msg: String) {
             Thread { repairTokenIfNeeded() }.start()
         }
         main.post {
+            flushToolUpdates(session.id)
             val ctx = runs.remove(session.id)
             if (ctx != null && !ctx.retried && shouldAutoRetry(msg)) {
                 retryRun(session.id, ctx, msg)
@@ -169,12 +172,20 @@ internal fun AgySession.fail(session: Session, msg: String) {
 
     private val streamFlushPending = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
+/** 流式刷新的目标间隔：首块立即上屏，之后按这个节奏合并（原 100ms 固定延迟）。 */
+private const val STREAM_FLUSH_INTERVAL_MS = 80L
+
 internal fun AgySession.scheduleStreamFlush(sessionId: String, ctx: RunCtx) {
         if (streamFlushPending.putIfAbsent(sessionId, true) != null) return
-        main.postDelayed({
+        // #10 首个 chunk 立即上屏，不再白等一个节流周期；后续按「距上次刷新已过多久」补足间隔。
+        val now = System.currentTimeMillis()
+        val delayMs = if (!ctx.firstFlushDone) 0L
+            else (STREAM_FLUSH_INTERVAL_MS - (now - ctx.lastFlushAt)).coerceAtLeast(0L)
+        val flush = Runnable {
             streamFlushPending.remove(sessionId)
+            ctx.firstFlushDone = true
+            ctx.lastFlushAt = System.currentTimeMillis()
             // 只做 UI 状态刷新；写盘由 AgySession.save() 的 800ms 防抖统一负责。
-            // 100ms 一次（原来 50ms）：既保留"流式"观感，又把主线程整段拷贝/解析的次数砍半。
             // 锁里只做长度判断 + 拷贝，clamp 放到锁外，尽量缩短与读线程 append 的争用。
             val (textRaw, thoughtRaw) = synchronized(ctx) {
                 val textChanged = ctx.acc.length != ctx.lastFlushLen
@@ -188,23 +199,38 @@ internal fun AgySession.scheduleStreamFlush(sessionId: String, ctx: RunCtx) {
                         (if (thoughtChanged) ctx.thoughtAcc.toString() else null)
                 }
             }
-            if (textRaw == null && thoughtRaw == null) return@postDelayed
-            val textSnap = textRaw?.let { clampStreamText(it) }
-            val thoughtSnap = thoughtRaw?.let { clampStreamText(it) }
+            if (textRaw == null && thoughtRaw == null) return@Runnable
+            // #11 clampStreamText 未超上限本来就原样返回，这里只在超限时才走裁剪。
+            val textSnap = textRaw?.let { if (it.length > MAX_STREAM_CHARS) clampStreamText(it) else it }
+            val thoughtSnap = thoughtRaw?.let { if (it.length > MAX_STREAM_CHARS) clampStreamText(it) else it }
             getTurn(sessionId, ctx.index)?.let { old ->
                 val newText = textSnap ?: old.text
                 val newThought = thoughtSnap ?: old.thoughtText
-                if (old.text != newText || old.thoughtText != newThought) {
+                // #11 先比长度（O(1)），长度相同才逐字符比；没变就不 setTurn
+                val textSame = old.text.length == newText.length && (textSnap == null || old.text == newText)
+                val thoughtSame = old.thoughtText.length == newThought.length && (thoughtSnap == null || old.thoughtText == newThought)
+                if (!textSame || !thoughtSame) {
                     setTurn(sessionId, ctx.index, old.copy(text = newText, thoughtText = newThought))
                 }
             }
-        }, 100L)
+        }
+        if (delayMs <= 0L) main.post(flush) else main.postDelayed(flush, delayMs)
     }
 
-internal fun AgySession.shouldAutoRetry(errMsg: String): Boolean {
+/** 只有明确的连接/鉴权类瞬时故障才自动重试；其它错误（参数错、被拒、模型业务错）直接展示，不再白等一轮。 */
+private val RETRYABLE_HINTS = listOf(
+    "keyringauth", "authentication required", "unauthorized", "401",
+    "timeout", "timed out", "deadline", "connection", "connect", "network", "socket",
+    "econn", "reset", "broken pipe", "eof", "unavailable", "overloaded", "rate limit",
+    "429", "500", "502", "503", "504", "temporar", "stream", "internal",
+)
+
+internal fun AgySession.shouldAutoRetry(errMsg: String, attempt: Int = 0): Boolean {
         if (errMsg.isBlank()) return false
+        if (attempt >= 1) return false
         val low = errMsg.lowercase()
-        return !low.contains("security_blocked") && !low.contains("cancel")
+        if (low.contains("security_blocked") || low.contains("cancel")) return false
+        return RETRYABLE_HINTS.any { low.contains(it) }
     }
 
 internal fun AgySession.retryRun(sessionId: String, prev: RunCtx, errMsg: String) {
@@ -215,12 +241,29 @@ internal fun AgySession.retryRun(sessionId: String, prev: RunCtx, errMsg: String
             untrackedBefore = prev.untrackedBefore
         }
         runs[sessionId] = retryCtx
+        // #8 已经有产出（会话已拿到原 prompt，模型执行到一半断了）时只发简短的「继续」提示；
+        //    只有连一个字都没回来（多半连 session/prompt 都没送达）才重发原 prompt。
+        val hadProgress = synchronized(prev) {
+            prev.acc.isNotEmpty() || prev.thoughtAcc.isNotEmpty() || prev.toolIds.isNotEmpty()
+        }
         getTurn(sessionId, prev.index)?.let {
-            setTurn(sessionId, prev.index, it.copy(text = "", meta = "agy · 失败自动重试中…", status = RunStatus.RUNNING))
+            setTurn(sessionId, prev.index, it.copy(
+                text = if (hadProgress) it.text else "",
+                meta = "agy · 连接中断，自动重试中…",
+                status = RunStatus.RUNNING,
+            ))
         }
         RunService.updateStatus("agy · 自动重试中")
-        val retryPrompt = "上一轮执行失败，报错信息如下：\n$errMsg\n\n请根据报错修正后重新完成任务：\n${prev.prompt}"
-        Thread { runPrompt(session, retryPrompt, prev.imageFiles) }.start()
+        val retryPrompt = if (hadProgress) {
+            "上一轮执行因连接/服务错误中断：${errMsg.take(300)}\n请从中断处继续完成原任务，不要重复已经完成的部分。"
+        } else {
+            "上一轮请求未能送达或执行失败，报错：${errMsg.take(300)}\n请重新完成以下任务：\n${prev.prompt}"
+        }
+        // #20 连接类错误先异步重建 ACP（若还活着会直接复用），不阻塞重试线程
+        Thread {
+            runCatching { ensureClient() }
+            runPrompt(session, retryPrompt, prev.imageFiles)
+        }.start()
     }
 
 internal fun AgySession.captureGitSnapshot(session: Session, ctx: RunCtx) {
@@ -405,17 +448,17 @@ internal fun AgySession.ensureClient(): Boolean {
         return true
     }
 
-internal fun AgySession.ensureSession(session: Session): String? {
+internal fun AgySession.ensureSession(session: Session, promptHint: String = ""): String? {
         acpSessions[session.id]?.let { return it }
         val cwdPath = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
         val extra = JSONArray()
         workspaces.map { it.host }.distinct().filter { it != cwdPath }.forEach { extra.put(it) }
-        // mcpServers 必须是 JSON Object（CLI 会校验 "must be a JSON object"），
-        // 此前写死空数组 → 插件市场里装的 MCP 插件在会话里根本不可见。
+        // #7 按需挂载 MCP：session/new 时每个远程 MCP 都要握手（网络慢时白白几秒），
+        //    所以只把当前 prompt 可能用到的服务器传进去；无 prompt（预热/恢复）或提到「插件/MCP」时全量。
         val base = JSONObject()
             .put("cwd", cwdPath)
             .put("additionalDirectories", extra)
-            .put("mcpServers", McpPluginBridge.registeredServers())
+            .put("mcpServers", McpPluginBridge.serversForPrompt(promptHint))
         val method = if (session.agyId != null) "session/load" else "session/new"
         session.agyId?.let { base.put("sessionId", it) }
         android.util.Log.i("agy", "[ACP.$method.req] $base")
@@ -639,6 +682,8 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
             }
 
             "tool_call", "tool_call_update" -> {
+                // #12 工具事件批量合并：原来每个事件都在主线程 setTurn 一次，工具输出流式回传时
+                //     每 100ms 十几次整表拷贝+重组。现在先进 pending，按 80ms 合并成一次 setTurn。
                 val tcId = update.optString("toolCallId")
                 val name = update.optString("name").ifEmpty { "tool" }
                 val title = update.optString("title")
@@ -665,24 +710,7 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                 RunService.updateStatus(if (done) "agy · 生成中" else "agy · $name")
                 val outputNow = outText.toString().trimEnd()
                 fun applyToolUpdate(imgPath: String?) {
-                    main.post {
-                        val cur = getTurn(sessionId, ctx.index) ?: return@post
-                        val list = cur.tools.toMutableList()
-                        val idx = ctx.toolIds[tcId]
-                        if (idx == null) {
-                            ctx.toolIds[tcId] = list.size
-                            list.add(ToolCall(name, detail, "", !done, status == "failed", imagePath = imgPath))
-                        } else if (idx < list.size) {
-                            list[idx] = list[idx].copy(
-                                running = !done,
-                                failed = status == "failed",
-                                detail = if (detail.isNotEmpty()) detail else list[idx].detail,
-                                output = if (outputNow.isNotEmpty()) outputNow else list[idx].output,
-                                imagePath = imgPath ?: list[idx].imagePath,
-                            )
-                        }
-                        setTurn(sessionId, ctx.index, cur.copy(tools = list))
-                    }
+                    enqueueToolUpdate(sessionId, ctx, tcId, name, detail, outputNow, done, status == "failed", imgPath)
                 }
                 val b64 = imgB64
                 if (b64 != null) {
@@ -701,11 +729,120 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
             }
 
             "session_info_update" -> {
+                // #13 标题事件防抖：模型经常重复发同一个标题，原来每个事件都整会话落盘。
                 val title = update.optString("title")
-                if (title.isNotEmpty()) main.post {
-                    sessionOf(sessionId)?.let { it.title = title; it.updatedAt = System.currentTimeMillis(); save() }
-                }
+                if (title.isNotEmpty()) scheduleTitleUpdate(sessionId, title)
             }
         }
     }
 
+
+// ---------- #12 工具事件批处理 / #13 标题防抖 ----------
+
+private const val TOOL_FLUSH_INTERVAL_MS = 80L
+
+private class PendingToolUpdate(
+    val sessionId: String,
+    val ctx: RunCtx,
+    val tcId: String,
+    var name: String,
+    var detail: String,
+    var output: String,
+    var done: Boolean,
+    var failed: Boolean,
+    var imagePath: String?,
+)
+
+private val toolUpdatePending = java.util.concurrent.ConcurrentHashMap<String, PendingToolUpdate>()
+private val toolFlushScheduled = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+private fun AgySession.enqueueToolUpdate(
+    sessionId: String,
+    ctx: RunCtx,
+    tcId: String,
+    name: String,
+    detail: String,
+    output: String,
+    done: Boolean,
+    failed: Boolean,
+    imgPath: String?,
+) {
+    val key = "$sessionId|$tcId"
+    toolUpdatePending.compute(key) { _, prev ->
+        if (prev == null) {
+            PendingToolUpdate(sessionId, ctx, tcId, name, detail, output, done, failed, imgPath)
+        } else {
+            prev.apply {
+                if (name.isNotEmpty() && name != "tool") this.name = name
+                if (detail.isNotEmpty()) this.detail = detail
+                if (output.isNotEmpty()) this.output = output
+                this.done = done
+                this.failed = failed
+                if (imgPath != null) this.imagePath = imgPath
+            }
+        }
+    }
+    if (toolFlushScheduled.putIfAbsent(sessionId, true) == null) {
+        main.postDelayed({ flushToolUpdates(sessionId) }, TOOL_FLUSH_INTERVAL_MS)
+    }
+}
+
+/** 立即把 pending 的工具更新刷进 Turn（结束/失败/取消时调用，保证终态不丢）。 */
+internal fun AgySession.flushToolUpdates(sessionId: String) {
+    toolFlushScheduled.remove(sessionId)
+    val prefix = "$sessionId|"
+    val entries = ArrayList<PendingToolUpdate>()
+    for (k in toolUpdatePending.keys.toList()) {
+        if (!k.startsWith(prefix)) continue
+        toolUpdatePending.remove(k)?.let { entries.add(it) }
+    }
+    if (entries.isEmpty()) return
+    // 同一 ctx 的多条更新合并成一次 setTurn
+    entries.groupBy { it.ctx }.forEach { (ctx, list) ->
+        val cur = getTurn(sessionId, ctx.index) ?: return@forEach
+        val tools = cur.tools.toMutableList()
+        var changed = false
+        for (u in list) {
+            val idx = ctx.toolIds[u.tcId]
+            if (idx == null) {
+                ctx.toolIds[u.tcId] = tools.size
+                tools.add(ToolCall(u.name, u.detail, u.output, !u.done, u.failed, imagePath = u.imagePath))
+                changed = true
+            } else if (idx < tools.size) {
+                val old = tools[idx]
+                val updated = old.copy(
+                    running = !u.done,
+                    failed = u.failed,
+                    detail = if (u.detail.isNotEmpty()) u.detail else old.detail,
+                    output = if (u.output.isNotEmpty()) u.output else old.output,
+                    imagePath = u.imagePath ?: old.imagePath,
+                )
+                if (updated != old) {
+                    tools[idx] = updated
+                    changed = true
+                }
+            }
+        }
+        if (changed) setTurn(sessionId, ctx.index, cur.copy(tools = tools))
+    }
+}
+
+private const val TITLE_DEBOUNCE_MS = 1000L
+private val titlePending = java.util.concurrent.ConcurrentHashMap<String, String>()
+private val titleFlushScheduled = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+private fun AgySession.scheduleTitleUpdate(sessionId: String, title: String) {
+    titlePending[sessionId] = title
+    if (titleFlushScheduled.putIfAbsent(sessionId, true) != null) return
+    main.postDelayed({
+        titleFlushScheduled.remove(sessionId)
+        val t = titlePending.remove(sessionId) ?: return@postDelayed
+        sessionOf(sessionId)?.let { s ->
+            if (s.title != t) {
+                s.title = t
+                s.updatedAt = System.currentTimeMillis()
+                save()
+            }
+        }
+    }, TITLE_DEBOUNCE_MS)
+}

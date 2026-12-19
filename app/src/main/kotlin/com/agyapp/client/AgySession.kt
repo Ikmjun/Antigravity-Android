@@ -111,6 +111,9 @@ internal class RunCtx(
     /** 上次刷新到 UI 时两个缓冲区的长度：没变就不再 toString()，避免大文本重复拷贝。 */
     @Volatile var lastFlushLen: Int = 0
     @Volatile var lastFlushThoughtLen: Int = 0
+    /** #10 首块是否已经刷新过（首块立即上屏，不等节流周期）；上次刷新时刻用于补足间隔。 */
+    @Volatile var firstFlushDone: Boolean = false
+    @Volatile var lastFlushAt: Long = 0L
     val toolIds = HashMap<String, Int>()
     @Volatile var snapshotRef: String = ""
     @Volatile var snapshotHost: String = ""
@@ -185,7 +188,7 @@ class AgySession(internal val context: Context) {
     internal var oauthThread: Thread? = null
     @Volatile internal var ptyRunning = false
     @Volatile internal var pendingPrevAccountId: String? = null
-    var model by mutableStateOf("gemini-4-neon-high")
+    var model by mutableStateOf("gemini-4-neon-medium")
         internal set
     val models = mutableStateListOf<String>()
     val modelDisplayNames = androidx.compose.runtime.mutableStateMapOf<String, String>()
@@ -331,7 +334,9 @@ class AgySession(internal val context: Context) {
             if (c == null || !c.alive()) {
                 return
             }
-            val idleLimitMs = if (isPowerSaveMode(context)) 120_000L else 300_000L
+            // #1 空闲回收拉长：原来 2/5 分钟就杀 ACP，回来要重新 su 起进程 + initialize + session/new
+            //    冷启动好几秒。现在省电模式 10 分钟、普通 30 分钟才回收。
+            val idleLimitMs = if (isPowerSaveMode(context)) 600_000L else 1_800_000L
             val idleMs = System.currentTimeMillis() - lastActiveAt
             if (runs.isEmpty() && pendingPerm == null && idleMs > idleLimitMs) {
                 killCliIdle()
@@ -373,8 +378,8 @@ class AgySession(internal val context: Context) {
 
     init {
         val prefs = context.getSharedPreferences("agy", 0)
-        model = prefs.getString("model", "gemini-4-neon-high")
-            ?: "gemini-4-neon-high"
+        model = prefs.getString("model", "gemini-4-neon-medium")
+            ?: "gemini-4-neon-medium"
         version = prefs.getString("cli_version", "") ?: ""
         splitMode = prefs.getBoolean("split_mode", true)
         superIslandEnabled = prefs.getBoolean("super_island_enabled", true)
@@ -458,9 +463,12 @@ class AgySession(internal val context: Context) {
                 }
             }
         }, 5_000L)
+        // #2 启动预热顺序：先让 warmupAcp 独占 su/CPU 建好 ACP，配额/版本/模型表延后再跑，
+        //    模型表优先命中本地缓存（loadModels 自带 24h 缓存）。
         ioPool.execute {
             refreshQuota()
             loadVersion()
+            Thread.sleep(2_500L)
             loadModels()
         }
     }
@@ -597,7 +605,9 @@ class AgySession(internal val context: Context) {
 
     internal val saveRunnable = Runnable {
         flushCurrent()
-        val snap = sessions.map { it.copy(turns = it.turns.toList()) }
+        // #16 浅拷贝：逐个会话 toList() 拷 turns 在大会话上要占主线程几十毫秒；
+        //     Session 的 turns 字段本身只整体替换（不原地改），浅拷贝足够安全。
+        val snap = sessions.toList()
         val cid = currentId
         saveExecutor.execute {
             safeRunUnit("AgySession.save") { store.save(snap, cid) }
@@ -742,7 +752,9 @@ class AgySession(internal val context: Context) {
     /** 把全部会话导出成一份 JSON 写到用户选的位置（SAF 的 URI），供分享或导入到别的设备。 */
     fun exportSessionsTo(uri: Uri, onDone: (Result<String>) -> Unit = {}) {
         flushCurrent()
-        val snap = sessions.map { it.copy(turns = it.turns.toList()) }
+        // #16 浅拷贝：逐个会话 toList() 拷 turns 在大会话上要占主线程几十毫秒；
+        //     Session 的 turns 字段本身只整体替换（不原地改），浅拷贝足够安全。
+        val snap = sessions.toList()
         val cid = currentId
         ioPool.execute {
             val r = runCatching {

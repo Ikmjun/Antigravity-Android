@@ -30,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -917,7 +919,18 @@ fun MarkdownBody(
     onCopy: (String) -> Unit = {},
 ) {
     val renderText = rememberStreamStableText(text)
-    val blocks = remember(renderText) { parseMarkdown(renderText) }
+    // #14 Markdown 解析移出主线程：长回复/多代码块时每次采样都在主线程全量重解析，会卡一帧。
+    //      小文本（≤2000 字）仍同步解析；长文本放到 Default 线程，结果回来再换。
+    val blocksState = remember { mutableStateOf(parseMarkdown(renderText)) }
+    var parsedFor by remember { mutableStateOf(renderText) }
+    LaunchedEffect(renderText) {
+        if (renderText == parsedFor) return@LaunchedEffect
+        val parsed = if (renderText.length <= 2000) parseMarkdown(renderText)
+            else withContext(Dispatchers.Default) { parseMarkdown(renderText) }
+        parsedFor = renderText
+        blocksState.value = parsed
+    }
+    val blocks = blocksState.value
     if (blocks.isEmpty()) return
 
     val isDark = color.luminance() > 0.5f

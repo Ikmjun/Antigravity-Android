@@ -140,11 +140,30 @@ class AcpClient(
     private fun readLoop(p: Process) {
         val w = worker
         runCatching {
-            BufferedReader(InputStreamReader(p.inputStream, Charsets.UTF_8)).useLines { lines ->
-                for (line in lines) {
-                    val s = line.trim()
-                    if (!s.startsWith("{")) continue
-                    if (w == null) dispatchLine(s) else runCatching { w.execute { dispatchLine(s) } }
+            BufferedReader(InputStreamReader(p.inputStream, Charsets.UTF_8)).use { br ->
+                val batch = ArrayList<String>(32)
+                var raw: String? = br.readLine()
+                while (raw != null) {
+                    val s = raw.trim()
+                    if (s.startsWith("{")) batch.add(s)
+                    // #18 攒批派发：读缓冲里已有的行一次性收进来（不阻塞），最多 64 行一批，
+                    //     原来每个 chunk 一个 worker 任务 + 一次 JSONObject 解析的调度开销。
+                    while (batch.size < 64 && br.ready()) {
+                        val next = br.readLine() ?: break
+                        raw = next
+                        val t = next.trim()
+                        if (t.startsWith("{")) batch.add(t)
+                    }
+                    if (batch.isNotEmpty()) {
+                        val chunk = ArrayList(batch)
+                        batch.clear()
+                        if (w == null) {
+                            chunk.forEach { dispatchLine(it) }
+                        } else {
+                            runCatching { w.execute { chunk.forEach { dispatchLine(it) } } }
+                        }
+                    }
+                    raw = br.readLine()
                 }
             }
         }
