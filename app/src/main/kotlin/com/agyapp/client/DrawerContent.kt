@@ -174,11 +174,13 @@ fun DrawerContent(
                         ),
                 )
                 LazyColumn(
-                    Modifier.fillMaxSize(),
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = with(density) { footerHeightPx.toDp() }),
                     overscrollEffect = overscroll,
                     contentPadding = PaddingValues(
                         top = with(density) { headerHeightPx.toDp() },
-                        bottom = with(density) { footerHeightPx.toDp() } + DrawerBottomBlur + 8.dp,
+                        bottom = DrawerBottomBlur + 8.dp,
                     ),
                 ) {
                     if (emptyText != null) {
@@ -347,24 +349,14 @@ fun DrawerContent(
                 }
             }
 
-            // 底栏（账号 + 设置）：底栏整块盖抽屉同款毛玻璃底（不透明，列表不会从卡片后面透出来），
-            // 渐进模糊只在卡片上方的一条窄带里：TopAppBarSurface 纵向翻转，顶边 0、底边（底栏顶边）满模糊。
+            // 底栏（账号 + 设置）：LazyColumn 视口已止于底栏顶边，列表不会滚到卡片或导航栏下方透出；
+            // 底栏直接复用来源层的抽屉毛玻璃底，零色差且无白斑。
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .onSizeChanged { footerHeightPx = it.height },
             ) {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .drawCouiBackdrop(
-                            backdrop = backdrop,
-                            shape = { RectangleShape },
-                            effects = { blur(blurRadiusPx) },
-                            onDrawSurface = { drawRect(glassTint) },
-                        ),
-                )
                 Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
                     Divider()
                     Group {
