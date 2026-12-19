@@ -31,6 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -51,7 +54,6 @@ import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
-import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.menu.ProvideCouiMenuBackdrop
@@ -68,9 +70,9 @@ import java.util.Calendar
 /** 抽屉背景模糊半径：取整页 backdrop 高斯模糊后再盖半透明 surface。 */
 private val DrawerBackdropBlur = 24.dp
 
-/** 翻转 TopAppBarSurface 的 fadeHeight：模糊从卡片顶边为 0 起、在这段距离内渐强到满。
- *  取 20dp（小于卡片高度），卡片顶边很快进入全模糊，暗色半透明卡片下露出的列表文字不会太久保持清晰。 */
-private val DrawerFooterFade = 20.dp
+/** 底栏上方渐进模糊带的高度：从列表清晰渐强到满模糊，止于底栏顶边（Divider）。
+ *  模糊只作用在卡片上方这一条窄带里，不再压到账号卡片上。 */
+private val DrawerBottomBlur = 36.dp
 
 /** 压色透明度对齐 COUI 菜单材质（暗色 mix 0x99≈0.6，亮色 blend 0xBF≈0.75）。 */
 private const val DrawerBackdropTintDark = 0.60f
@@ -172,7 +174,7 @@ fun DrawerContent(
                     overscrollEffect = overscroll,
                     contentPadding = PaddingValues(
                         top = with(density) { headerHeightPx.toDp() },
-                        bottom = with(density) { footerHeightPx.toDp() } + 8.dp,
+                        bottom = with(density) { footerHeightPx.toDp() } + DrawerBottomBlur + 8.dp,
                     ),
                 ) {
                     if (emptyText != null) {
@@ -341,9 +343,8 @@ fun DrawerContent(
                 }
             }
 
-            // 底栏（账号 + 设置）：模糊范围只限在账号卡片以内，Divider 之上不留模糊带。
-            // 玻璃底层盖住 Divider 与卡片之间 Group 自带的 16dp 顶部间隙，免得列表内容从缝里透出来；
-            // 卡片区里 TopAppBarSurface 翻转成「下糊上清」，模糊从卡片顶边为 0 起渐强到底。
+            // 底栏（账号 + 设置）：底栏整块盖抽屉同款毛玻璃底（不透明，列表不会从卡片后面透出来），
+            // 渐进模糊只在卡片上方的一条窄带里：TopAppBarSurface 纵向翻转，顶边 0、底边（底栏顶边）满模糊。
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -355,102 +356,103 @@ fun DrawerContent(
                         .matchParentSize()
                         .drawCouiBackdrop(
                             backdrop = backdrop,
-                            shape = { drawerShape },
+                            shape = { RectangleShape },
                             effects = { blur(blurRadiusPx) },
                             onDrawSurface = { drawRect(glassTint) },
                         ),
                 )
                 Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
                     Divider()
-                    Box(Modifier.fillMaxWidth()) {
-                        // 卡片区：Group 自带 groupSpacing 顶部间隙，模糊层从卡片顶边（间隙之后）才开始
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .padding(top = CouiPageDefaults.groupSpacing),
-                        ) {
-                            Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .graphicsLayer { scaleY = -1f },
-                            ) {
-                                TopAppBarSurface(
-                                    modifier = Modifier.fillMaxSize(),
-                                    backdrop = listBackdrop,
-                                    gradientColor = Color.Transparent,
-                                    fadeHeight = DrawerFooterFade,
-                                    useCouiBlur = true,
-                                    dark = dark,
-                                ) {
-                                    Box(Modifier.fillMaxSize())
-                                }
-                            }
-                        }
-                        Group {
-                            if (activeAccount != null) {
-                                val sub = listOfNotNull(
-                                    activeAccount.email.takeIf { it.isNotBlank() },
-                                    "切号 · ${s.accounts.size}".takeIf { s.accounts.size > 1 },
-                                ).joinToString(" · ")
-                                Item(
-                                    icon = { AccountAvatar(account = activeAccount, size = 40.dp) },
-                                    iconSize = 40.dp,
-                                    title = {
+                    Group {
+                        if (activeAccount != null) {
+                            val sub = listOfNotNull(
+                                activeAccount.email.takeIf { it.isNotBlank() },
+                                "切号 · ${s.accounts.size}".takeIf { s.accounts.size > 1 },
+                            ).joinToString(" · ")
+                            Item(
+                                icon = { AccountAvatar(account = activeAccount, size = 40.dp) },
+                                iconSize = 40.dp,
+                                title = {
+                                    Text(
+                                        text = activeAccount.displayName.ifBlank { activeAccount.email.substringBefore("@").ifBlank { "已登录账号" } },
+                                        kind = CouiTextKind.ItemTitle,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                summary = if (sub.isNotBlank()) {
+                                    {
                                         Text(
-                                            text = activeAccount.displayName.ifBlank { activeAccount.email.substringBefore("@").ifBlank { "已登录账号" } },
-                                            kind = CouiTextKind.ItemTitle,
-                                            color = cs.onSurface,
+                                            text = sub,
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = cs.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                    },
-                                    summary = if (sub.isNotBlank()) {
-                                        {
-                                            Text(
-                                                text = sub,
-                                                kind = CouiTextKind.ItemSummary,
-                                                color = cs.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    } else null,
-                                    trailing = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CouiShape(12.dp, 3f))
-                                                .clickable { onSettings() },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = CouiIcons.Outlined.Setting,
-                                                contentDescription = "设置",
-                                                tint = cs.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        }
-                                    },
-                                    onClick = { showAccountPicker = true },
-                                )
-                            } else {
-                                Item(
-                                    title = {
-                                        Text(text = "设置", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
-                                    },
-                                    trailing = {
+                                    }
+                                } else null,
+                                trailing = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CouiShape(12.dp, 3f))
+                                            .clickable { onSettings() },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         Icon(
                                             imageVector = CouiIcons.Outlined.Setting,
-                                            contentDescription = null,
+                                            contentDescription = "设置",
                                             tint = cs.onSurfaceVariant,
                                             modifier = Modifier.size(20.dp),
                                         )
-                                    },
-                                    onClick = { onSettings() },
-                                )
-                            }
+                                    }
+                                },
+                                onClick = { showAccountPicker = true },
+                            )
+                        } else {
+                            Item(
+                                title = {
+                                    Text(text = "设置", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                                },
+                                trailing = {
+                                    Icon(
+                                        imageVector = CouiIcons.Outlined.Setting,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                onClick = { onSettings() },
+                            )
                         }
+                    }
 
+                }
+            }
+
+            // 卡片上方的渐进模糊带：贴在底栏顶边之上（Divider 之上），列表滚进来由清晰渐糊到满。
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset { IntOffset(0, -footerHeightPx) }
+                    .fillMaxWidth()
+                    .height(DrawerBottomBlur),
+            ) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .graphicsLayer { scaleY = -1f },
+                ) {
+                    TopAppBarSurface(
+                        modifier = Modifier.fillMaxSize(),
+                        backdrop = listBackdrop,
+                        gradientColor = Color.Transparent,
+                        fadeHeight = DrawerBottomBlur,
+                        useCouiBlur = true,
+                        dark = dark,
+                    ) {
+                        Box(Modifier.fillMaxSize())
                     }
                 }
             }
