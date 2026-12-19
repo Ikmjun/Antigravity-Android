@@ -388,6 +388,7 @@ internal fun DrawerOverlay(
     drawerProgress: Animatable<Float, *>,
     panelWidthPx: Float,
     s: AgySession,
+    backdrop: CouiBackdrop,
     onPick: (Session) -> Unit,
     onDelete: (Session) -> Unit,
     onRename: (Session) -> Unit,
@@ -430,6 +431,7 @@ internal fun DrawerOverlay(
         ) {
             DrawerContent(
                 s = s,
+                backdrop = backdrop,
                 onPick = onPick,
                 onDelete = onDelete,
                 onRename = onRename,

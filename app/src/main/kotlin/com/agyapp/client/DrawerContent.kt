@@ -7,7 +7,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +32,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
+import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.backdrop.drawCouiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
@@ -58,6 +60,13 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import java.util.Calendar
 
+/** 抽屉背景模糊半径：取整页 backdrop 高斯模糊后再盖半透明 surface。 */
+private val DrawerBackdropBlur = 24.dp
+
+/** 压色透明度对齐 COUI 菜单材质（暗色 mix 0x99≈0.6，亮色 blend 0xBF≈0.75）。 */
+private const val DrawerBackdropTintDark = 0.60f
+private const val DrawerBackdropTintLight = 0.74f
+
 /** 抽屉内折叠区的高度动画参数（与「深度思考」「执行轨迹」同一组弹簧）。 */
 private val DrawerExpandSpec = spring<Float>(dampingRatio = 1f, stiffness = 322.2728f)
 private val DrawerExpandSizeSpec = spring<IntSize>(dampingRatio = 1f, stiffness = 322.2728f)
@@ -70,6 +79,7 @@ private val DrawerExpandSizeSpec = spring<IntSize>(dampingRatio = 1f, stiffness 
 @Composable
 fun DrawerContent(
     s: AgySession,
+    backdrop: CouiBackdrop,
     onPick: (Session) -> Unit,
     onDelete: (Session) -> Unit,
     onRename: (Session) -> Unit,
@@ -105,15 +115,27 @@ fun DrawerContent(
     val archivedVisible = showArchived || (isSearching && archivedShown.isNotEmpty())
 
     ProvideCouiMenuBackdrop(searchBackdrop) {
+        val drawerShape = CouiShape(24.dp, 3f)
+        val blurRadiusPx = with(LocalDensity.current) { DrawerBackdropBlur.toPx() }
+        val glassTint = cs.surface.copy(
+            alpha = if (CouiTheme.isDark) DrawerBackdropTintDark else DrawerBackdropTintLight,
+        )
         Box(
             Modifier
                 .fillMaxSize()
-                .clip(CouiShape(24.dp, 3f)),
+                .clip(drawerShape),
         ) {
+            // 抽屉底不再画实色：跟顶栏/底栏同一套 COUI 采样遮挡，取整页 backdrop 做高斯模糊，
+            // 再盖一层半透明 surface；页面内容从抽屉底下透出来是糊的。
             Box(
                 Modifier
                     .matchParentSize()
-                    .background(cs.surface),
+                    .drawCouiBackdrop(
+                        backdrop = backdrop,
+                        shape = { drawerShape },
+                        effects = { blur(blurRadiusPx) },
+                        onDrawSurface = { drawRect(glassTint) },
+                    ),
             )
             Column(
                 Modifier

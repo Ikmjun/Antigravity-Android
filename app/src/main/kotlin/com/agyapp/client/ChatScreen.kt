@@ -963,6 +963,7 @@ fun AgyScreen(
                 modelPickerState = modelPickerState,
                 drawerProgress = drawerProgress,
                 drawerPanelWidthPx = drawerPanelWidthPx,
+                pageBackdrop = pageBackdrop,
                 copy = copy,
                 onToast = { showToast(it) },
                 onDismissDrawer = { drawerOpen = false },
