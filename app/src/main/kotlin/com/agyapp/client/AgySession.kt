@@ -190,6 +190,9 @@ class AgySession(internal val context: Context) {
     @Volatile internal var pendingPrevAccountId: String? = null
     var model by mutableStateOf("gemini-4-neon-medium")
         internal set
+    /** 当前 AI 后端 id（见 Backends.kt）：agy 是默认；其它 ACP CLI 用同一套链路。 */
+    var backendId by mutableStateOf(Backends.DEFAULT_ID)
+        internal set
     val models = mutableStateListOf<String>()
     val modelDisplayNames = androidx.compose.runtime.mutableStateMapOf<String, String>()
     var pendingPerm by mutableStateOf<PermRequest?>(null)
@@ -386,6 +389,7 @@ class AgySession(internal val context: Context) {
         virtualDisplayMode = prefs.getBoolean("virtual_display_mode", false)
         themeMode = prefs.getInt("theme_mode", 0)
         fontScale = prefs.getFloat("font_scale", 1.0f)
+        backendId = Backends.activeId(context)
         loadCustomWorkspaces(prefs.getString("custom_workspaces", null))
         loadSavedFlows(prefs.getString("saved_flows", null))
         loadCliSettingsFromPrefs(prefs)
@@ -496,6 +500,7 @@ class AgySession(internal val context: Context) {
     internal fun newSessionObject(title: String? = null, agyId: String? = null, workspace: Int = workIndex): Session {
         val now = System.currentTimeMillis()
         return Session(UUID.randomUUID().toString(), title ?: defaultSessionTitle(now), now, now, agyId, workspace)
+            .also { it.backend = backendId }
     }
 
     fun newSession() {
@@ -923,6 +928,7 @@ class AgySession(internal val context: Context) {
         model = id
         context.getSharedPreferences("agy", 0).edit().putString("model", id).apply()
         current()?.let { it.model = id; save() }
+        if (!Backends.active(context).cap(Backends.CAP_MODELS)) return
         val sid = acpSessions[currentId] ?: return
         client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", id))
     }
@@ -1083,6 +1089,22 @@ class AgySession(internal val context: Context) {
         acpSessions.clear()
         client?.stop(); client = null
         acpState = "未连接"
+    }
+
+    /** 切换 AI 后端：停掉旧 ACP 进程、清会话映射，后台预热新后端。 */
+    fun switchBackend(id: String) {
+        if (id == backendId) return
+        val spec = Backends.allSpecs(context).firstOrNull { it.id == id } ?: return
+        backendId = spec.id
+        Backends.setActive(context, spec.id)
+        acpSessions.clear()
+        acpModelSynced.clear()
+        client?.stop(); client = null
+        acpState = "未连接"
+        models.clear()
+        modelDisplayNames.clear()
+        save()
+        warmupAcp()
     }
 
     fun toggleVirtualDisplayMode() {

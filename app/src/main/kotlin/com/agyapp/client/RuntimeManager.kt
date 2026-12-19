@@ -68,6 +68,8 @@ private const val MODELS_CACHE_TTL_MS = 24L * 3600 * 1000
 
 /** #2 模型表缓存：CLI 的 models 命令每次要起进程 + 联网，结果按 id\t名 存 prefs，24h 内直接复用。 */
 internal fun AgySession.loadModels(force: Boolean = false) {
+        // 模型表兜底（antigravity models）只对 agy 有效；其它后端的模型列表由各自 ACP 返回
+        if (!Backends.active(context).cap(Backends.CAP_MODELS)) return
         val sp = context.getSharedPreferences("agy", 0)
         val now = System.currentTimeMillis()
         if (!force) {

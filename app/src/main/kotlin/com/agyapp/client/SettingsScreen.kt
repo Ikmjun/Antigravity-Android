@@ -110,6 +110,7 @@ internal enum class SettingsPage(val title: String, val depth: Int = 1) {
     MemoryAdd("新增记忆", depth = 2),
     Personas("角色与提示词预设"),
     Permissions("权限与安全"),
+    Backends("AI 后端"),
     Runtime("运行环境与备份"),
     LinuxEnv("Linux 环境"),
     Agents("子代理"),
@@ -427,6 +428,8 @@ internal fun SettingsScreen(
                     )
 
                     SettingsPage.Flows -> FlowsPanel(s = s, pad = pad)
+
+                    SettingsPage.Backends -> BackendsPanel(s = s, pad = pad)
 
                     SettingsPage.About -> AboutPanel(pad)
                 }

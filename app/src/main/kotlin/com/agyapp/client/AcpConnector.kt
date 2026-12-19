@@ -412,31 +412,48 @@ internal fun AgySession.ensureClient(): Boolean {
                 main.post { acpState = msg }
             },
         )
-        val binDir = PhoneCtlInstaller.ensureInstalled(context)
+        // 通用后端：活动后端决定启动命令/参数/HOME（agy 是其一；其它 ACP CLI 走同一套协议）
+        val spec = Backends.active(context)
+        val isAgy = spec.id == Backends.DEFAULT_ID
+        val backendHome = Backends.homeDir(spec)
+        val binDir = if (isAgy) PhoneCtlInstaller.ensureInstalled(context) else ""
         val bridgeEnv = PhoneBridgeServer.bridgeEnvPath.ifEmpty { File(context.filesDir, "bridge.env").absolutePath }
         val tmpDir = PhoneCtlInstaller.tmpDir(context)
-        val cmd = "mkdir -p $HOME_DIR ${shq(tmpDir)}; " +
-            "echo \$\$ > ${shq(cliPidFile.absolutePath)}; " +
-            proxyEnvPrefix() +
-            "HOME=$HOME_DIR " +
-            "AGY_BRIDGE_ENV=${shq(bridgeEnv)} " +
-            "AGY_TMP_DIR=${shq(tmpDir)} " +
-            "AGY_LAUNCH_MODE=${if (splitMode) "SPLIT" else "FULL"} " +
-            "PATH=${shq(binDir)}:/system/bin:/system/xbin:/vendor/bin " +
-            "exec $NATIVE acp"
+        val pathValue = Backends.pathFor(backendHome, binDir)
+        val argLine = spec.args.joinToString(" ") { shq(it) }
+        val cmd = buildString {
+            append("mkdir -p ${shq(backendHome)} ${shq(tmpDir)}; ")
+            append("echo \$\$ > ${shq(cliPidFile.absolutePath)}; ")
+            append(proxyEnvPrefix())
+            append("HOME=${shq(backendHome)} ")
+            if (isAgy) {
+                append("AGY_BRIDGE_ENV=${shq(bridgeEnv)} ")
+                append("AGY_TMP_DIR=${shq(tmpDir)} ")
+                append("AGY_LAUNCH_MODE=${if (splitMode) "SPLIT" else "FULL"} ")
+            } else {
+                append("XDG_CONFIG_HOME=${shq("$backendHome/.config")} ")
+            }
+            append("PATH=${shq(pathValue)} ")
+            append("exec ${shq(spec.command)}")
+            if (argLine.isNotEmpty()) append(" ").append(argLine)
+        }
         if (!c.start(cmd)) return false
         client = c
         acpModelSynced.clear()
         touchActivity()
         main.post { scheduleIdleCheck() }
         main.post { acpState = "启动中…" }
-        val init = rpc("initialize", JSONObject()
+        val initParams = JSONObject()
             .put("protocolVersion", 1)
             .put("clientCapabilities", JSONObject()
                 .put("fs", JSONObject().put("readTextFile", true).put("writeTextFile", false))
                 .put("terminal", false))
-            .put("_meta", JSONObject().put("antigravity", JSONObject()
-                .put("systemPrompt", JSONObject().put("append", SYSTEM_APPEND)))), 30000)
+        // _meta.antigravity 是 agy 专属约定（追加安全红线系统提示）；其它 ACP 后端不带
+        if (spec.cap(Backends.CAP_SYSTEM_PROMPT)) {
+            initParams.put("_meta", JSONObject().put("antigravity", JSONObject()
+                .put("systemPrompt", JSONObject().put("append", SYSTEM_APPEND))))
+        }
+        val init = rpc("initialize", initParams, 30000)
         if (init == null) {
             main.post { acpState = "initialize 超时" }
             runCatching { c.stop() }
@@ -450,15 +467,21 @@ internal fun AgySession.ensureClient(): Boolean {
 
 internal fun AgySession.ensureSession(session: Session, promptHint: String = ""): String? {
         acpSessions[session.id]?.let { return it }
+        val spec = Backends.active(context)
         val cwdPath = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
         val extra = JSONArray()
         workspaces.map { it.host }.distinct().filter { it != cwdPath }.forEach { extra.put(it) }
+        // 后端切换后旧的 sessionId 不属于新后端：清掉重建（上下文从头开始）
+        if (session.backend != spec.id && session.agyId != null) {
+            session.agyId = null
+        }
         // #7 按需挂载 MCP：session/new 时每个远程 MCP 都要握手（网络慢时白白几秒），
         //    所以只把当前 prompt 可能用到的服务器传进去；无 prompt（预热/恢复）或提到「插件/MCP」时全量。
+        //    MCP 是 agy 的插件体系，只有声明了 mcp 能力的后端才带。
         val base = JSONObject()
             .put("cwd", cwdPath)
             .put("additionalDirectories", extra)
-            .put("mcpServers", McpPluginBridge.serversForPrompt(promptHint))
+            .put("mcpServers", if (spec.cap(Backends.CAP_MCP)) McpPluginBridge.serversForPrompt(promptHint) else JSONArray())
         val method = if (session.agyId != null) "session/load" else "session/new"
         session.agyId?.let { base.put("sessionId", it) }
         android.util.Log.i("agy", "[ACP.$method.req] $base")
@@ -485,7 +508,7 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         if (resp == null) {
             lastSessionFailure = "会话请求超时：$method 在 20 秒内没有返回"
             main.post { acpState = "会话请求超时（$method）" }
-            if (models.isEmpty()) ioPool.execute { runCatching { loadModels() } }
+            if (models.isEmpty() && spec.cap(Backends.CAP_MODELS)) ioPool.execute { runCatching { loadModels() } }
             return null
         }
         val res = resp.optJSONObject("result") ?: run {
@@ -498,7 +521,7 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
                 else -> "服务端没有返回会话数据（响应缺少 result 字段）"
             }
             main.post { acpState = if (msg.isNotEmpty()) "会话建立失败：$msg" else "会话建立失败" }
-            if (models.isEmpty()) ioPool.execute { runCatching { loadModels() } }
+            if (models.isEmpty() && spec.cap(Backends.CAP_MODELS)) ioPool.execute { runCatching { loadModels() } }
             return null
         }
         val sid = res.optString("sessionId").ifEmpty {
@@ -507,6 +530,7 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         }
         acpSessions[session.id] = sid
         session.agyId = sid
+        session.backend = spec.id
         res.optJSONObject("models")?.optJSONArray("availableModels")?.let { arr ->
             val list = mutableListOf<String>()
             val names = mutableMapOf<String, String>()
@@ -527,9 +551,9 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
                 }
             }
         }
-        if (models.isEmpty()) ioPool.execute { runCatching { loadModels() } }
+        if (models.isEmpty() && spec.cap(Backends.CAP_MODELS)) ioPool.execute { runCatching { loadModels() } }
         val wanted = session.model ?: model
-        if (wanted.isNotEmpty()) {
+        if (wanted.isNotEmpty() && spec.cap(Backends.CAP_MODELS)) {
             if (acpModelSynced[sid] != wanted) {
                 client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))
                 acpModelSynced[sid] = wanted
@@ -544,7 +568,13 @@ internal fun AgySession.rpc(method: String, params: JSONObject, timeoutMs: Long)
         val latch = CountDownLatch(1)
         var out: JSONObject? = null
         c.request(method, params) { r -> out = r; latch.countDown() }
-        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        // 进程中途退出（例如后端命令不存在）时立刻返回，不等满超时：
+        // 否则 ensureClient 的 @Synchronized 锁会被白占 30 秒，切回可用后端也跟着卡住。
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (latch.await(150, TimeUnit.MILLISECONDS)) break
+            if (client !== c || !c.alive()) break
+        }
         return out
     }
 

@@ -35,6 +35,8 @@ data class Session(
     var contextLimit: Int = 1_000_000,
     val pinned: Boolean = false,
     val archived: Boolean = false,
+    /** 该会话是在哪个 AI 后端上建立的（见 Backends.kt；空串兼容旧数据 → 按 agy 处理）。 */
+    var backend: String = "",
 )
 
 class SessionStore(private val legacyFile: File) {
@@ -145,6 +147,7 @@ class SessionStore(private val legacyFile: File) {
         h = 31 * h + (s.agyId ?: "").hashCode()
         h = 31 * h + (s.permission ?: "").hashCode()
         h = 31 * h + (s.model ?: "").hashCode()
+        h = 31 * h + s.backend.hashCode()
         h = 31 * h + s.workspace
         h = 31 * h + s.contextUsed
         h = 31 * h + s.contextLimit
@@ -191,6 +194,7 @@ class SessionStore(private val legacyFile: File) {
             .put("contextLimit", s.contextLimit)
             .put("pinned", s.pinned)
             .put("archived", s.archived)
+            .put("backend", s.backend)
             .put("turns", turns)
     }
 
@@ -215,6 +219,7 @@ class SessionStore(private val legacyFile: File) {
             contextLimit = o.optInt("contextLimit", 1_000_000).coerceAtLeast(1),
             pinned = o.optBoolean("pinned", false),
             archived = o.optBoolean("archived", false),
+            backend = o.optString("backend").ifEmpty { "agy" },
         )
     }
 

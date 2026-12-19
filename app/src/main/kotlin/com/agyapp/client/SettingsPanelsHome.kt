@@ -274,6 +274,7 @@ internal fun HomePanel(
             onNavigate(SettingsPage.Cron)
         }),
         SettingsSearchEntry("子代理", "设置 · 扩展与任务", s.selectedAgent.ifBlank { "默认" }, "子代理 agent subagent", { onNavigate(SettingsPage.Agents) }),
+        SettingsSearchEntry("AI 后端", "设置 · 扩展与任务", Backends.active(ctx).label, "后端 backend codex claude gemini opencode acp 模型", { onNavigate(SettingsPage.Backends) }),
         SettingsSearchEntry("后台虚拟屏执行", "设置 · 控机与虚拟屏", if (s.virtualDisplayMode) "已允许" else "未允许", "虚拟屏 后台 控机 vdisplay", { s.toggleVirtualDisplayMode() }),
         SettingsSearchEntry("权限与安全", "设置 · 权限与安全", "$healthOkCount/6 就绪", "权限 安全 审批 模式 无障碍 悬浮窗 电池 白名单 权限模式", { onNavigate(SettingsPage.Permissions) }),
         SettingsSearchEntry("模型编排（双模型）", "设置 · 权限与安全", "规划模型 + 执行模型", "模型 编排 orchestrator 规划 执行", { dlg.editOrchestrator = true }),
@@ -414,6 +415,15 @@ internal fun HomePanel(
                     icon = CouiIcons.Filled.Users,
                     showArrow = true,
                     onClick = { onNavigate(SettingsPage.Agents) },
+                )
+                Divider()
+                SettingItem(
+                    title = "AI 后端",
+                    value = Backends.active(ctx).label,
+                    valueColor = if (s.backendId != Backends.DEFAULT_ID) cs.accent else cs.onSurfaceVariant,
+                    icon = CouiIcons.Filled.SettingDetail,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.Backends) },
                 )
             }
         }
