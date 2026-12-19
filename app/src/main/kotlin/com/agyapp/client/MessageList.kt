@@ -653,7 +653,7 @@ internal fun TurnRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MessageActionChip(icon = CouiIcons.Outlined.WandSpark, label = "切换模型", tint = cs.accent, onClick = onOpenModelPicker)
-                MessageActionChip(icon = CouiIcons.Outlined.CloudLink, label = "切换账号", tint = cs.accent, onClick = onOpenSettings)
+                MessageActionChip(icon = CouiIcons.Filled.UserCircle, label = "切换账号", tint = cs.accent, onClick = onOpenSettings)
             }
         }
 

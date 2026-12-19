@@ -111,7 +111,7 @@ internal fun ChatTopBarSection(
                         CouiMenuItem(onOpenSearch, "搜索当前对话", icon = CouiIcons.Outlined.Search),
                         CouiMenuItem(onNewSession, "新建对话", icon = CouiIcons.Outlined.Add),
                         CouiMenuItem(onOpenTerminal, "打开终端", icon = CouiIcons.Outlined.Keyboard),
-                        CouiMenuItem(onOpenBrowser, "打开浏览器", icon = CouiIcons.Outlined.CloudLink),
+                        CouiMenuItem(onOpenBrowser, "打开浏览器", icon = CouiIcons.Filled.BookOpen),
                         CouiMenuItem(
                             onOpenQuotaSheet,
                             "账号额度",

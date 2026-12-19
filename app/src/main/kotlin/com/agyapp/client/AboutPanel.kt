@@ -122,7 +122,7 @@ internal fun AboutPanel(pad: PaddingValues) {
                         is UpdateResult.Failed -> CouiDestructive
                         else -> cs.accent
                     },
-                    icon = CouiIcons.Outlined.CloudLink,
+                    icon = CouiIcons.Filled.AppUpdate,
                     onClick = {
                         if (checking) return@SettingItem
                         checking = true

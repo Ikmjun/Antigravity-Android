@@ -386,7 +386,7 @@ internal fun HomePanel(
                     title = "MCP 服务",
                     value = if (s.mcpServers.isEmpty()) "未配置" else "${s.mcpServers.size} 项",
                     valueColor = cs.onSurfaceVariant,
-                    icon = CouiIcons.Outlined.CloudLink,
+                    icon = CouiIcons.Filled.CloudData,
                     showArrow = true,
                     onClick = {
                         // 统一进页面：列表 / 空态 / 添加入口都在页内，点一下不再直接弹窗

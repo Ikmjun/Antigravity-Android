@@ -159,7 +159,7 @@ fun AccountStatusAndPingCard(
         Item(
             icon = {
                 Icon(
-                    imageVector = CouiIcons.Outlined.CloudLink,
+                    imageVector = CouiIcons.Filled.ShieldKey,
                     contentDescription = null,
                     tint = if (refreshing) cs.onSurfaceVariant else cs.accent,
                     modifier = Modifier.size(20.dp),
