@@ -507,8 +507,13 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         session.agyId?.let { base.put("sessionId", it) }
         android.util.Log.i("agy", "[ACP.$method.req] $base")
         var resp = rpc(method, base, 20000)
-        if (resp == null && method == "session/load") {
-            // 原会话在 CLI 侧已失效：清掉死指针，改用新建，避免永远 load 失败
+        // load 失败（超时/进程退出，或返回 error）都降级新建：
+        // codex-acp 的 thread 在第一条用户消息前不会写 rollout 文件，预热建出来的空会话
+        // 在 ACP 进程重启后 session/load 会直接回 error "Internal error"（no rollout found），
+        // 不降级就会让用户看到「会话建立失败：服务端返回错误：Internal error」。
+        if (method == "session/load" && resp?.optJSONObject("result") == null) {
+            val loadErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
+            if (loadErr.isNotEmpty()) android.util.Log.w("agy", "[ACP.load.err] $loadErr -> 重建会话")
             session.agyId = null
             acpSessions.remove(session.id)
             runCatching { save() }
@@ -517,8 +522,12 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             resp = rpc("session/new", base, 20000)
         }
         val firstErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
-        if (firstErr.contains("Authentication required", ignoreCase = true)) {
-            android.util.Log.w("agy", "[ACP.auth] 检测到 Authentication required，修正 token 权限并重建 ACP 重试")
+        if (firstErr.contains("Authentication required", ignoreCase = true) ||
+            firstErr.contains("please sign in", ignoreCase = true) ||
+            firstErr.contains("not signed in", ignoreCase = true) ||
+            firstErr.contains("not logged in", ignoreCase = true)
+        ) {
+            android.util.Log.w("agy", "[ACP.auth] 检测到未登录/认证失败（$firstErr），修正凭据权限与会话标记并重建 ACP 重试")
             runCatching { AccountVault.fixTokenPerms() }
             runCatching { client?.stop() }
             client = null

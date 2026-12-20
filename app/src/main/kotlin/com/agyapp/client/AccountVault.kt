@@ -40,6 +40,26 @@ object AccountVault {
     val ACTIVE_TOKEN: String
         get() = TOKEN_CANDIDATES.firstOrNull { java.io.File(it).isFile } ?: TOKEN_CANDIDATES[0]
 
+    /**
+     * 新版 CLI 的 unified 凭证配套的会话标记文件。
+     *
+     * 实测（2026-12-20）：CLI 只有看到这枚文件才会认 `antigravity-oauth-token-unified`；
+     * 缺它时哪怕 token 还没过期，`antigravity usage/-p` 也直接报 "Please sign in"（等于登录掉了）。
+     * 补一个空文件后立刻恢复，并且能拿 refresh_token 自动续期。
+     * 发起登录前 App 会先跑一次 `antigravity logout`，标记会随之消失，所以登录成功后必须补回来。
+     */
+    private val UNIFIED_TOKEN get() = "${HOME_DIR}/.gemini/antigravity-cli/antigravity-oauth-token-unified"
+    private val UNIFIED_SESSION get() = "${HOME_DIR}/.gemini/antigravity-cli/antigravity-oauth-token-unified-session"
+
+    /** 有 unified 凭证就确保配套的 -unified-session 标记存在（登录 / 切号 / 换环境 / 启动 ACP 前兜底）。 */
+    fun ensureUnifiedSession() {
+        execSu(
+            "if [ -f ${shq(UNIFIED_TOKEN)} ]; then " +
+                "if [ ! -f ${shq(UNIFIED_SESSION)} ]; then : > ${shq(UNIFIED_SESSION)} 2>/dev/null; fi; " +
+                "chmod 600 ${shq(UNIFIED_SESSION)} 2>/dev/null; fi; true",
+        )
+    }
+
     private val LEGACY_TOKEN: String get() = "${HOME_DIR}/.gemini/antigravity-oauth-token"
     val VAULT_DIR: String get() = "${RuntimeEnv.agyRoot()}/accounts"
 
@@ -342,6 +362,8 @@ object AccountVault {
             "mkdir -p ${shq(VAULT_DIR)} && cp -f ${shq(ACTIVE_TOKEN)} ${shq(vaultToken)} && chmod 600 ${shq(vaultToken)}",
         )
         if (cpCode != 0) return null
+        // 登录刚完成时 CLI 一般只写 unified 凭证、不写会话标记；缺标记 = 一小时后失效且不会续期
+        ensureUnifiedSession()
 
         var avatarLocalPath = ""
         if (avatarUrl.isNotBlank()) {
@@ -439,7 +461,13 @@ object AccountVault {
         // 两个可能的文件名都要 chmod，避免新版本写出的 -unified 文件权限不对
         val activeUnified = shq("$agyRoot/home/.gemini/antigravity-cli/antigravity-oauth-token-unified")
         val active = shq("$agyRoot/home/.gemini/antigravity-cli/antigravity-oauth-token")
-        execSu("chown -R $uid:$uid $home 2>/dev/null; chown -R $uid:$uid $vault 2>/dev/null; chmod 600 $active 2>/dev/null; chmod 600 $activeUnified 2>/dev/null; true")
+        val unifiedSession = shq("$agyRoot/home/.gemini/antigravity-cli/antigravity-oauth-token-unified-session")
+        execSu(
+            "chown -R $uid:$uid $home 2>/dev/null; chown -R $uid:$uid $vault 2>/dev/null; " +
+                "chmod 600 $active 2>/dev/null; chmod 600 $activeUnified 2>/dev/null; " +
+                "if [ -f $activeUnified ]; then if [ ! -f $unifiedSession ]; then : > $unifiedSession 2>/dev/null; fi; " +
+                "chmod 600 $unifiedSession 2>/dev/null; fi; true",
+        )
     }
 
     /** 删除账号：删 token 文件、头像与元数据；若删的是当前激活账号则同时清掉 ACTIVE_TOKEN。 */
@@ -500,16 +528,23 @@ object AccountVault {
      * 复制回去之后 CLI 下次启动会自行用 refresh_token 续期。
      */
     fun restoreActiveTokenFromVault(): Boolean {
-        if (java.io.File(ACTIVE_TOKEN).isFile) return false
+        if (java.io.File(ACTIVE_TOKEN).isFile) {
+            ensureUnifiedSession()
+            return false
+        }
         val vaultDir = java.io.File(VAULT_DIR)
         val latest = vaultDir.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".token") }
             ?.maxByOrNull { it.lastModified() }
-            ?: return false
+        if (latest == null) {
+            ensureUnifiedSession()
+            return false
+        }
         val dir = ACTIVE_TOKEN.substringBeforeLast('/')
         val (code, _) = execSu(
             "mkdir -p ${shq(dir)} && cp -f ${shq(latest.absolutePath)} ${shq(ACTIVE_TOKEN)} && chmod 600 ${shq(ACTIVE_TOKEN)}",
         )
+        ensureUnifiedSession()
         return code == 0
     }
 

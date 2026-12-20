@@ -42,6 +42,10 @@ internal object AccountSync {
         val dstHome = "$dst/home"
         val srcActive = "$srcHome/.gemini/antigravity-cli/antigravity-oauth-token"
         val dstActive = "$dstHome/.gemini/antigravity-cli/antigravity-oauth-token"
+        // 新版 CLI 用的是 unified 凭证 + 配套的 -unified-session 标记文件（缺标记 CLI 不认登录）
+        val srcUnified = "$srcHome/.gemini/antigravity-cli/antigravity-oauth-token-unified"
+        val dstUnified = "$dstHome/.gemini/antigravity-cli/antigravity-oauth-token-unified"
+        val dstUnifiedSession = "$dstHome/.gemini/antigravity-cli/antigravity-oauth-token-unified-session"
 
         // 1) 源环境根本没有账号痕迹 → 不动目标，避免把已登录的一侧清掉
         val probe = runCatching {
@@ -66,7 +70,10 @@ internal object AccountSync {
             append("if [ -z " + DQ + "\$latest" + DQ + " ] || [ " + DQ + "\$f" + DQ + " -nt " + DQ + "\$latest" + DQ + " ]; then latest=" + DQ + "\$f" + DQ + "; fi; ")
             append("done; [ -n " + DQ + "\$latest" + DQ + " ] && cp -f " + DQ + "\$latest" + DQ + " ${shq(dstActive)}; ")
             append("fi; ")
-            append("chmod 600 ${shq(dstActive)} 2>/dev/null; ")
+            // unified 凭证也搬：有就原样带过去并补上会话标记
+            append("if [ -f ${shq(srcUnified)} ]; then cp -f ${shq(srcUnified)} ${shq(dstUnified)}; : > ${shq(dstUnifiedSession)}; ")
+            append("elif [ -f ${shq(dstActive)} ]; then cp -f ${shq(dstActive)} ${shq(dstUnified)}; : > ${shq(dstUnifiedSession)}; fi; ")
+            append("chmod 600 ${shq(dstActive)} ${shq(dstUnified)} ${shq(dstUnifiedSession)} 2>/dev/null; ")
             append("echo DONE")
         }
 
