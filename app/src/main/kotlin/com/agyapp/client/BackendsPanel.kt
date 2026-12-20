@@ -320,6 +320,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
         var key by remember { mutableStateOf("") }
         var saving by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
+        val getOpenAiKey = spec.id == "codex" && key.isBlank()
         LaunchedEffect(saving) {
             if (!saving) return@LaunchedEffect
             val input = key.trim()
@@ -339,16 +340,33 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
             title = "登录 ${spec.label}",
             onDismissRequest = { if (!saving) keySpec = null },
             confirmAction = CouiDialogAction(
-                text = if (saving) "保存中…" else "用 API Key 登录",
+                text = when {
+                    saving -> "保存中…"
+                    getOpenAiKey -> "获取 API Key"
+                    else -> "用 API Key 登录"
+                },
                 style = CouiButtonStyle.Primary,
-                onClick = { if (!saving) saving = true },
+                onClick = {
+                    if (!saving) {
+                        if (getOpenAiKey) {
+                            val url = "https://platform.openai.com/api-keys"
+                            runCatching {
+                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }.onFailure {
+                                Toast.makeText(ctx, "无法打开浏览器，请手动访问 $url", Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            saving = true
+                        }
+                    }
+                },
             ),
         ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
                 Text(
                     text = if (failed) "保存失败，请检查密钥、Linux 环境和后端命令。"
                         else if (spec.id == "claude") "Anthropic API Key 将保存在 Claude 独立 HOME，优先于原有登录。API 单独计费，保存时不验证密钥。"
-                        else "OpenAI API Key 将保存在 Codex 独立 HOME。API 单独计费，保存时不验证密钥。",
+                        else "已有 OpenAI API Key 可直接粘贴。也可以点「获取 API Key」，在网页创建后返回这里粘贴。密钥保存在 Codex 独立 HOME，API 单独计费，保存时不验证密钥。",
                     kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant,
                 )
                 if (!saving) {
