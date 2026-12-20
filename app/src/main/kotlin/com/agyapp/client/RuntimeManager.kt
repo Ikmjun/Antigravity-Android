@@ -149,12 +149,18 @@ data class QuotaDetail(
     val codexWeeklyPct: Int? = null,
     val codexWeeklyReset: String = "",
     val codexPlan: String = "",
-    /** 这份额度属于哪个后端（agy / codex …） */
+    /** Claude Code（Claude 订阅）额度：来自 api.anthropic.com/api/oauth/usage */
+    val cc5hPct: Int? = null,
+    val cc5hReset: String = "",
+    val ccWeeklyPct: Int? = null,
+    val ccWeeklyReset: String = "",
+    val ccSonnetWeeklyPct: Int? = null,
+    /** 这份额度属于哪个后端（agy / codex / claude …） */
     val backend: String = Backends.DEFAULT_ID,
 ) {
     /** 有没有任何一项额度数据 */
     fun hasAny(): Boolean = listOf(
-        claude5hPct, claudeWeeklyPct, gemini5hPct, geminiWeeklyPct, codex5hPct, codexWeeklyPct,
+        claude5hPct, claudeWeeklyPct, gemini5hPct, geminiWeeklyPct, codex5hPct, codexWeeklyPct, cc5hPct, ccWeeklyPct,
     ).any { it != null }
 }
 
@@ -223,13 +229,78 @@ internal fun codexDetailFrom(result: JSONObject): QuotaDetail? {
     )
 }
 
+/** 把 Claude 订阅的 usage 接口结果（five_hour / seven_day / seven_day_sonnet）解析成 QuotaDetail。 */
+internal fun claudeCcDetailFrom(result: JSONObject): QuotaDetail? {
+    fun remain(o: JSONObject?): Int? {
+        if (o == null || !o.has("utilization") || o.isNull("utilization")) return null
+        val u = o.optDouble("utilization", Double.NaN)
+        if (u.isNaN()) return null
+        // 接口给的是 0~1 的比例；个别版本可能直接给 0~100 的百分数，按量级兼容
+        val used = if (u <= 1.5) u * 100.0 else u
+        return (100.0 - used).let { kotlin.math.round(it).toInt() }.coerceIn(0, 100)
+    }
+    fun reset(o: JSONObject?): String {
+        val iso = o?.optString("resets_at").orEmpty().ifBlank { o?.optString("resetsAt").orEmpty() }
+        return normalizeToUtcZ(iso)
+    }
+    val five = result.optJSONObject("five_hour") ?: result.optJSONObject("fiveHour")
+    val week = result.optJSONObject("seven_day") ?: result.optJSONObject("sevenDay")
+    val sonnet = result.optJSONObject("seven_day_sonnet") ?: result.optJSONObject("sevenDaySonnet")
+    val p5 = remain(five)
+    val pw = remain(week)
+    if (p5 == null && pw == null) return null
+    return QuotaDetail(
+        cc5hPct = p5,
+        cc5hReset = formatResetRelative(reset(five)),
+        ccWeeklyPct = pw,
+        ccWeeklyReset = formatResetAbsolute(reset(week)),
+        ccSonnetWeeklyPct = remain(sonnet),
+        backend = "claude",
+    )
+}
+
+/** 把接口给的 ISO 时间（可能带毫秒/微秒与 +00:00 偏移或 Z）归一成 formatReset* 能吃的 `yyyy-MM-dd'T'HH:mm:ss'Z'`（UTC）。 */
+internal fun normalizeToUtcZ(iso: String): String {
+    val t = iso.trim()
+    if (t.isEmpty()) return ""
+    val instant = runCatching { java.time.OffsetDateTime.parse(t).toInstant() }
+        .recoverCatching { java.time.Instant.parse(t) }
+        .getOrNull() ?: return ""
+    val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+    fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+    return fmt.format(Date(instant.toEpochMilli()))
+}
+
 /**
  * 非 agy 后端的额度刷新：按当前后端分发。
  *  - codex：真实额度（codex app-server account/rateLimits/read）；
- *  - 其它后端（claude / gemini / opencode / qwen / pi / 自定义）：没有统一额度接口，清掉 quota，
+ *  - claude：Claude 订阅额度（api.anthropic.com/api/oauth/usage，与 claude CLI 的 /usage 同源）；
+ *  - 其它后端（gemini / opencode / qwen / pi / 自定义）：没有统一额度接口，清掉 quota，
  *    面板里改为说明「当前后端不提供额度查询」——绝不能把 agy 的 Gemini/Claude 额度留在这里。
  */
 internal fun AgySession.refreshBackendQuota(spec: BackendSpec) {
+    if (spec.id == "claude") {
+        val (obj, err) = runCatching { Backends.claudeUsage(context, spec) }.getOrElse { null to (it.message ?: "查询失败") }
+        if (Backends.activeId(context) != spec.id) return
+        val detail = obj?.let { claudeCcDetailFrom(it) }
+        if (detail == null) {
+            if (err.isNotEmpty()) main.post { backendQuotaNote = err }
+            if (!quotaDetail.hasAny()) main.post { quotaDetail = QuotaDetail(backend = spec.id) }
+            return
+        }
+        main.post { backendQuotaNote = "" }
+        val text = buildString {
+            detail.cc5hPct?.let { append("5h ").append(it).append('%') }
+            detail.ccWeeklyPct?.let { if (isNotEmpty()) append(" · "); append("周 ").append(it).append('%') }
+        }
+        main.post {
+            quotaDetail = detail
+            quota = text
+        }
+        QuotaStore.saveBackendQuota(context, spec.id, text, detail)
+        notifyLowQuota(detail)
+        return
+    }
     if (spec.id == "codex") {
         val result = runCatching { Backends.codexRateLimits(context) }.getOrNull()
         val detail = result?.let { codexDetailFrom(it) }
@@ -239,6 +310,7 @@ internal fun AgySession.refreshBackendQuota(spec: BackendSpec) {
             if (!quotaDetail.hasAny()) main.post { quotaDetail = QuotaDetail(backend = spec.id) }
             return
         }
+        main.post { backendQuotaNote = "" }
         val text = buildString {
             detail.codex5hPct?.let { append("5h ").append(it).append('%') }
             detail.codexWeeklyPct?.let { if (isNotEmpty()) append(" · "); append("周 ").append(it).append('%') }
@@ -253,6 +325,7 @@ internal fun AgySession.refreshBackendQuota(spec: BackendSpec) {
     }
     if (Backends.activeId(context) == spec.id) {
         main.post {
+            backendQuotaNote = ""
             quotaDetail = QuotaDetail(backend = spec.id)
             quota = ""
         }
@@ -702,6 +775,8 @@ internal fun AgySession.notifyLowQuota(detail: QuotaDetail) {
         Triple("Claude / GPT 每周", detail.claudeWeeklyPct, detail.claudeWeeklyReset),
         Triple("Codex 5 小时", detail.codex5hPct, detail.codex5hReset),
         Triple("Codex 每周", detail.codexWeeklyPct, detail.codexWeeklyReset),
+        Triple("Claude 5 小时", detail.cc5hPct, detail.cc5hReset),
+        Triple("Claude 每周", detail.ccWeeklyPct, detail.ccWeeklyReset),
     ).filter { it.second != null }
     val worst = candidates.minByOrNull { it.second ?: 100 } ?: return
     val pct = worst.second ?: return
@@ -724,6 +799,8 @@ internal fun AgySession.quotaOneLine(): String {
         d.claude5hPct?.let { Triple("Claude / GPT 5 小时", it, d.claude5hReset) },
         d.codexWeeklyPct?.let { Triple("Codex 每周", it, d.codexWeeklyReset) },
         d.codex5hPct?.let { Triple("Codex 5 小时", it, d.codex5hReset) },
+        d.ccWeeklyPct?.let { Triple("Claude 每周", it, d.ccWeeklyReset) },
+        d.cc5hPct?.let { Triple("Claude 5 小时", it, d.cc5hReset) },
     )
     if (items.isEmpty()) return quota.ifBlank { "" }
     return items.joinToString(" · ") { (name, pct, reset) ->

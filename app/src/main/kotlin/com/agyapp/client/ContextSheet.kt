@@ -48,6 +48,7 @@ internal fun QuotaBottomSheet(
     quotaText: String,
     detail: QuotaDetail = QuotaDetail(),
     backendId: String = Backends.DEFAULT_ID,
+    note: String = "",
     onRefresh: (onDone: () -> Unit) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -76,6 +77,7 @@ internal fun QuotaBottomSheet(
                 text = when (backendId) {
                     Backends.DEFAULT_ID -> "会员额度"
                     "codex" -> "Codex 额度"
+                    "claude" -> "Claude 额度"
                     else -> "额度"
                 },
                 kind = CouiTextKind.SheetTitle,
@@ -163,10 +165,59 @@ internal fun QuotaBottomSheet(
                         )
                     }
                 }
+                "claude" -> {
+                    val hasCc = detail.cc5hPct != null || detail.ccWeeklyPct != null
+                    if (hasCc) {
+                        QuotaGroup(
+                            title = "Claude（订阅）",
+                            fiveHourPct = detail.cc5hPct,
+                            fiveHourReset = detail.cc5hReset,
+                            weeklyPct = detail.ccWeeklyPct,
+                            weeklyReset = detail.ccWeeklyReset,
+                            isDark = isDark,
+                        )
+                        if (detail.ccSonnetWeeklyPct != null) {
+                            Group(title = "Claude Sonnet 每周") {
+                                QuotaItem(
+                                    label = "Sonnet 每周额度",
+                                    resetHint = detail.ccWeeklyReset,
+                                    pct = detail.ccSonnetWeeklyPct,
+                                    isDark = isDark,
+                                )
+                            }
+                        }
+                    } else {
+                        Group(title = "Claude（订阅）") {
+                            Item(
+                                title = {
+                                    Text(
+                                        text = note.ifBlank { "暂无额度数据，点右上角「刷新」重新获取" },
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    Group(
+                        title = "说明",
+                        footer = "数据来自 Claude 订阅用量接口（api.anthropic.com/api/oauth/usage，与 claude CLI 的 /usage 同源）；左侧百分比为「剩余」额度，5 小时窗口为会话限额、每周窗口为周全局限额。只有用 Claude 订阅登录（浏览器登录）才有这份数据，API Key 按量计费没有订阅额度。",
+                    ) {
+                        Item(
+                            title = {
+                                Text(
+                                    text = "当前后端：$backendLabel",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                        )
+                    }
+                }
                 else -> {
                     Group(
                         title = "$backendLabel 不提供额度查询",
-                        footer = "只有 Antigravity（agy）和 Codex 后端提供额度接口；其余后端按 API Key / 订阅方式计费，可到对应提供方控制台查看用量。",
+                        footer = "目前 Antigravity（agy）、Codex、Claude Code 三个后端提供额度查询；其余后端按 API Key / 订阅方式计费，可到对应提供方控制台查看用量。",
                     ) {
                         Item(
                             title = {

@@ -731,5 +731,66 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
         return result
     }
 
+       /** 在 Linux 环境里跑一段 shell 脚本，拿回 (退出码, 输出)。用于调各后端的 HTTP 额度接口。 */
+    private fun runRunnerCapture(ctx: Context, spec: BackendSpec, script: String, timeoutMs: Long = 30_000): Pair<Int, String> {
+        val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return (-1) to ""
+        val cmd = "/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " sh -c " + shq(script)
+        return runCatching {
+            val p = RuntimeEnv.exec(cmd)
+            var out = ""
+            val t = Thread {
+                out = runCatching { p.inputStream.bufferedReader().readText() }.getOrDefault("")
+            }.apply { start() }
+            val finished = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!finished) {
+                runCatching { p.destroy() }
+                return@runCatching (-2) to ""
+            }
+            t.join(1500)
+            (p.exitValue()) to out
+        }.getOrElse { (-1) to "" }
+    }
+
+    /**
+     * Claude Code（Claude 订阅）额度：调 `GET https://api.anthropic.com/api/oauth/usage`
+     * （与 claude CLI 的 `/usage` 同一个接口，claude-agent-sdk cli.js 里就是这么调的）：
+     *  - Authorization: Bearer <OAuth access token>；
+     *  - anthropic-beta: oauth-2025-04-20；
+     *  - 返回 five_hour / seven_day / seven_day_sonnet / seven_day_opus，各含 utilization（0~1）与 resets_at。
+     *
+     * Token 来源（按优先级）：
+     *  1) `$HOME/.claude/.credentials.json` 的 claudeAiOauth.accessToken（claude 自己登录时写的，带过期时间）；
+     *  2) `$HOME/.agyapp-oauth-token`（本 App「使用浏览器登录」setup-token 保存的长效 OAuth token）。
+     * 只有 API Key（.agyapp-api-key）时没有订阅额度可查 → 返回 null。
+     *
+     * 返回的是原始 HTTP 正文（JSON）；调用方解析。拿不到时返回 (null, 原因)。
+     */
+    fun claudeUsage(ctx: Context, spec: BackendSpec): Pair<org.json.JSONObject?, String> {
+        val script = """
+            if [ -s "${'$'}HOME/.agyapp-env" ]; then set -a; . "${'$'}HOME/.agyapp-env" 2>/dev/null; set +a; fi
+            tok=""
+            if [ -s "${'$'}HOME/.claude/.credentials.json" ]; then
+              tok=${'$'}(node -e 'try{const fs=require("fs");const j=JSON.parse(fs.readFileSync(process.env.HOME+"/.claude/.credentials.json","utf8"));const o=j.claudeAiOauth||{};if(o.accessToken&&(!o.expiresAt||o.expiresAt>Date.now()))process.stdout.write(o.accessToken)}catch(e){}' 2>/dev/null)
+            fi
+            if [ -z "${'$'}tok" ] && [ -s "${'$'}HOME/.agyapp-oauth-token" ]; then tok=${'$'}(cat "${'$'}HOME/.agyapp-oauth-token"); fi
+            if [ -z "${'$'}tok" ]; then echo "__NO_TOKEN__"; exit 3; fi
+            curl -sS -m 15 -H "Authorization: Bearer ${'$'}tok" -H "anthropic-beta: oauth-2025-04-20" -H "Content-Type: application/json" -H "User-Agent: claude-code/2.1.44" "https://api.anthropic.com/api/oauth/usage"
+        """.trimIndent()
+        val (code, out) = runRunnerCapture(ctx, spec, script)
+        if (out.contains("__NO_TOKEN__")) return null to "未登录 Claude 订阅（没有 OAuth token），只有 API Key 时无法查询订阅额度"
+        if (out.isBlank()) return null to if (code == -2) "请求超时" else "没有返回内容（退出码 $code）"
+        val obj = runCatching { org.json.JSONObject(out.trim()) }.getOrNull()
+        if (obj == null) return null to "返回不是 JSON：${out.trim().take(120)}"
+        if (obj.has("error")) {
+            val err = obj.opt("error")
+            val msg = when (err) {
+                is org.json.JSONObject -> err.optString("message").ifEmpty { err.toString() }
+                else -> err.toString()
+            }
+            return null to "接口返回错误：${msg.take(160)}"
+        }
+        return obj to ""
+    }
+
     private fun shq(x: String) = "'" + x.replace("'", "'\\''") + "'"
 }

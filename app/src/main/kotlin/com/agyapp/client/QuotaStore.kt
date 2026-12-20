@@ -107,6 +107,11 @@ internal object QuotaStore {
         .put("codexWeeklyPct", d.codexWeeklyPct ?: JSONObject.NULL)
         .put("codexWeeklyReset", d.codexWeeklyReset)
         .put("codexPlan", d.codexPlan)
+        .put("cc5hPct", d.cc5hPct ?: JSONObject.NULL)
+        .put("cc5hReset", d.cc5hReset)
+        .put("ccWeeklyPct", d.ccWeeklyPct ?: JSONObject.NULL)
+        .put("ccWeeklyReset", d.ccWeeklyReset)
+        .put("ccSonnetWeeklyPct", d.ccSonnetWeeklyPct ?: JSONObject.NULL)
         .put("backend", d.backend)
 
     private fun optPct(o: JSONObject, key: String): Int? =
@@ -126,6 +131,11 @@ internal object QuotaStore {
         codexWeeklyPct = optPct(o, "codexWeeklyPct"),
         codexWeeklyReset = o.optString("codexWeeklyReset"),
         codexPlan = o.optString("codexPlan"),
+        cc5hPct = optPct(o, "cc5hPct"),
+        cc5hReset = o.optString("cc5hReset"),
+        ccWeeklyPct = optPct(o, "ccWeeklyPct"),
+        ccWeeklyReset = o.optString("ccWeeklyReset"),
+        ccSonnetWeeklyPct = optPct(o, "ccSonnetWeeklyPct"),
         backend = o.optString("backend").ifEmpty { Backends.DEFAULT_ID },
     )
 

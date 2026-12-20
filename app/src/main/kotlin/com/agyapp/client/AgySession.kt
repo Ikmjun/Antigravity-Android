@@ -148,6 +148,8 @@ class AgySession(internal val context: Context) {
     var workIndex by mutableStateOf(0)
     var quota by mutableStateOf("")
     var quotaDetail by mutableStateOf(QuotaDetail())
+    /** 额度拿不到时的原因（如 Claude 未用订阅登录），面板里展示给用户 */
+    var backendQuotaNote by mutableStateOf("")
     var version by mutableStateOf("")
     var runtimeReady by mutableStateOf(File(NATIVE).exists())
         internal set
@@ -1166,6 +1168,7 @@ class AgySession(internal val context: Context) {
         model = savedModelFor(spec.id)
         // 额度按后端隔离：先清掉旧后端的，再读新后端上次的缓存（没有就是空），后台再刷新一次
         val cachedQuota = runCatching { QuotaStore.backendQuota(context, spec.id) }.getOrNull()
+        backendQuotaNote = ""
         if (cachedQuota != null) {
             quota = cachedQuota.first
             quotaDetail = cachedQuota.second.copy(backend = spec.id)

@@ -433,6 +433,7 @@ internal fun ChatOverlayHost(
                     quotaText = s.quota,
                     detail = s.quotaDetail,
                     backendId = s.backendId,
+                    note = s.backendQuotaNote,
                     onRefresh = { done -> s.refreshQuotaAsync(done) },
                 )
             }
