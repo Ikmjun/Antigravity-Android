@@ -688,5 +688,48 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
         }.getOrNull()
     }
 
+    /**
+     * Codex（ChatGPT 套餐）额度：临时起一个 `codex app-server`，发 initialize + account/rateLimits/read，
+     * 返回 result（含 rateLimits.primary = 5 小时窗口、secondary = 每周窗口的 usedPercent / resetsAt / windowDurationMins，
+     * 以及 planType、credits）。需要 Codex 已登录；未登录 / API Key 模式 / 超时返回 null。
+     *
+     * 为什么不用 `codex` 的某个子命令：CLI 没有额度子命令，只有 app-server 的 JSON-RPC 暴露了这份数据。
+     */
+    fun codexRateLimits(ctx: Context, timeoutMs: Long = 25_000): org.json.JSONObject? {
+        val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return null
+        val cmd = "/system/bin/sh " + shq(runner) + " codex sh -c " + shq("exec codex app-server 2>/dev/null")
+        val p = runCatching { RuntimeEnv.exec(cmd) }.getOrNull() ?: return null
+        var result: org.json.JSONObject? = null
+        val done = java.util.concurrent.CountDownLatch(1)
+        Thread {
+            try {
+                val w = p.outputStream.bufferedWriter()
+                w.write(org.json.JSONObject().put("id", 1).put("method", "initialize")
+                    .put("params", org.json.JSONObject().put("clientInfo", org.json.JSONObject().put("name", "agyapp").put("version", "1.0")))
+                    .toString() + "\n")
+                w.write(org.json.JSONObject().put("id", 2).put("method", "account/rateLimits/read")
+                    .put("params", org.json.JSONObject()).toString() + "\n")
+                w.flush()
+                val reader = p.inputStream.bufferedReader()
+                while (result == null) {
+                    val line = reader.readLine() ?: break
+                    val t = line.trim()
+                    if (t.isEmpty() || !t.startsWith("{")) continue
+                    val o = runCatching { org.json.JSONObject(t) }.getOrNull() ?: continue
+                    if (o.optInt("id", -1) == 2) {
+                        result = o.optJSONObject("result")
+                        break
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                done.countDown()
+            }
+        }.start()
+        runCatching { done.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        runCatching { p.destroy() }
+        return result
+    }
+
     private fun shq(x: String) = "'" + x.replace("'", "'\\''") + "'"
 }

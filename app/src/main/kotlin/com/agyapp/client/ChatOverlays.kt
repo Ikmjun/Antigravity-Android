@@ -432,6 +432,7 @@ internal fun ChatOverlayHost(
                     visible = state.showQuotaSheet,
                     quotaText = s.quota,
                     detail = s.quotaDetail,
+                    backendId = s.backendId,
                     onRefresh = { done -> s.refreshQuotaAsync(done) },
                 )
             }

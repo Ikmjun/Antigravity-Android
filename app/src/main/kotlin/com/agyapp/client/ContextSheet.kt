@@ -35,14 +35,22 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 
-/** 会员额度面板：COUI BottomSheet + Group/Item，刷新按钮放在面板顶栏右侧。 */
+/**
+ * 额度面板：COUI BottomSheet + Group/Item，刷新按钮放在面板顶栏右侧。
+ * 内容跟着当前 AI 后端走（[backendId]）：
+ *  - agy：Gemini / Claude·GPT 两个模型组 + 近 7 天趋势（沿用原样）；
+ *  - codex：ChatGPT 套餐的 5 小时 + 每周余量（codex app-server account/rateLimits/read）；
+ *  - 其它后端：说明「不提供额度查询」。
+ */
 @Composable
 internal fun QuotaBottomSheet(
     visible: androidx.compose.runtime.MutableState<Boolean>,
     quotaText: String,
     detail: QuotaDetail = QuotaDetail(),
+    backendId: String = Backends.DEFAULT_ID,
     onRefresh: (onDone: () -> Unit) -> Unit,
 ) {
+    val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
     val isDark = CouiTheme.isDark
     var refreshing by remember { mutableStateOf(false) }
@@ -54,6 +62,9 @@ internal fun QuotaBottomSheet(
     }
     val cWeekly = detail.claudeWeeklyPct ?: fallbackClaude
     val gWeekly = detail.geminiWeeklyPct ?: fallbackGemini
+    val backendLabel = remember(backendId) {
+        Backends.allSpecs(ctx).firstOrNull { it.id == backendId }?.label ?: backendId
+    }
 
     BottomSheet(
         visible = visible,
@@ -62,7 +73,11 @@ internal fun QuotaBottomSheet(
         material = null,
         titleContent = {
             Text(
-                text = "会员额度",
+                text = when (backendId) {
+                    Backends.DEFAULT_ID -> "会员额度"
+                    "codex" -> "Codex 额度"
+                    else -> "额度"
+                },
                 kind = CouiTextKind.SheetTitle,
                 color = cs.onSurface,
             )
@@ -83,26 +98,88 @@ internal fun QuotaBottomSheet(
                 .fillMaxWidth()
                 .padding(bottom = 24.dp),
         ) {
-            QuotaGroup(
-                title = "Claude / GPT 模型组",
-                fiveHourPct = detail.claude5hPct,
-                fiveHourReset = detail.claude5hReset,
-                weeklyPct = cWeekly,
-                weeklyReset = detail.claudeWeeklyReset,
-                isDark = isDark,
-                // 套餐不含该模型组时，CLI usage 根本不会输出这一组的行（pct 为 null）
-                unavailable = detail.claude5hPct == null && cWeekly == null,
-            )
-            QuotaGroup(
-                title = "Gemini 模型组",
-                fiveHourPct = detail.gemini5hPct,
-                fiveHourReset = detail.gemini5hReset,
-                weeklyPct = gWeekly,
-                weeklyReset = detail.geminiWeeklyReset,
-                isDark = isDark,
-                unavailable = detail.gemini5hPct == null && gWeekly == null,
-            )
-            QuotaTrendGroup()
+            when (backendId) {
+                Backends.DEFAULT_ID -> {
+                    QuotaGroup(
+                        title = "Claude / GPT 模型组",
+                        fiveHourPct = detail.claude5hPct,
+                        fiveHourReset = detail.claude5hReset,
+                        weeklyPct = cWeekly,
+                        weeklyReset = detail.claudeWeeklyReset,
+                        isDark = isDark,
+                        // 套餐不含该模型组时，CLI usage 根本不会输出这一组的行（pct 为 null）
+                        unavailable = detail.claude5hPct == null && cWeekly == null,
+                    )
+                    QuotaGroup(
+                        title = "Gemini 模型组",
+                        fiveHourPct = detail.gemini5hPct,
+                        fiveHourReset = detail.gemini5hReset,
+                        weeklyPct = gWeekly,
+                        weeklyReset = detail.geminiWeeklyReset,
+                        isDark = isDark,
+                        unavailable = detail.gemini5hPct == null && gWeekly == null,
+                    )
+                    QuotaTrendGroup()
+                }
+                "codex" -> {
+                    val hasCodex = detail.codex5hPct != null || detail.codexWeeklyPct != null
+                    if (hasCodex) {
+                        val title = if (detail.codexPlan.isNotBlank()) {
+                            "Codex（ChatGPT ${codexPlanLabel(detail.codexPlan)} 套餐）"
+                        } else "Codex（ChatGPT 套餐）"
+                        QuotaGroup(
+                            title = title,
+                            fiveHourPct = detail.codex5hPct,
+                            fiveHourReset = detail.codex5hReset,
+                            weeklyPct = detail.codexWeeklyPct,
+                            weeklyReset = detail.codexWeeklyReset,
+                            isDark = isDark,
+                        )
+                    } else {
+                        Group(title = "Codex（ChatGPT 套餐）") {
+                            Item(
+                                title = {
+                                    Text(
+                                        text = "暂无额度数据，点右上角「刷新」重新获取（需已用 ChatGPT 账号登录 Codex）",
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    Group(
+                        title = "说明",
+                        footer = "数据来自 codex app-server 的账号限额（account/rateLimits/read）；左侧百分比为「剩余」额度，5 小时窗口滚动刷新、每周窗口按自然周重置。",
+                    ) {
+                        Item(
+                            title = {
+                                Text(
+                                    text = "当前后端：$backendLabel",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                        )
+                    }
+                }
+                else -> {
+                    Group(
+                        title = "$backendLabel 不提供额度查询",
+                        footer = "只有 Antigravity（agy）和 Codex 后端提供额度接口；其余后端按 API Key / 订阅方式计费，可到对应提供方控制台查看用量。",
+                    ) {
+                        Item(
+                            title = {
+                                Text(
+                                    text = "当前后端：$backendLabel，暂无额度信息",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -300,4 +377,16 @@ private fun TrendLegend(color: Color, label: String) {
         androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
         Text(text = label, kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
     }
+}
+
+/** 把 Codex 的 planType（plus / pro / team / free …）翻成中文套餐名。 */
+private fun codexPlanLabel(plan: String): String = when (plan.trim().lowercase()) {
+    "free" -> "Free"
+    "plus" -> "Plus"
+    "pro" -> "Pro"
+    "team" -> "Team"
+    "business" -> "Business"
+    "enterprise" -> "Enterprise"
+    "edu" -> "Edu"
+    else -> plan.trim()
 }

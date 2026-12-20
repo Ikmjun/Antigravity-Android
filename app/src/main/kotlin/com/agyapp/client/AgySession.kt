@@ -1164,8 +1164,18 @@ class AgySession(internal val context: Context) {
         models.clear()
         modelDisplayNames.clear()
         model = savedModelFor(spec.id)
+        // 额度按后端隔离：先清掉旧后端的，再读新后端上次的缓存（没有就是空），后台再刷新一次
+        val cachedQuota = runCatching { QuotaStore.backendQuota(context, spec.id) }.getOrNull()
+        if (cachedQuota != null) {
+            quota = cachedQuota.first
+            quotaDetail = cachedQuota.second.copy(backend = spec.id)
+        } else {
+            quota = ""
+            quotaDetail = QuotaDetail(backend = spec.id)
+        }
         save()
         warmupAcp()
+        ioPool.execute { runCatching { refreshQuota() } }
     }
 
     /** 重启当前后端的 ACP 进程：保存登录凭据 / 换 Key 后调用，下次 startup 读新的环境变量。 */

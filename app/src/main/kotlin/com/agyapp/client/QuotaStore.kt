@@ -89,6 +89,60 @@ internal object QuotaStore {
         return runCatching { JSONObject(raw).optString(accountId, "") }.getOrDefault("")
     }
 
+    // ---------- 按后端缓存最近一次额度（切后端时立即显示上次拿到的，再后台刷新） ----------
+
+    private const val KEY_BACKEND_CACHE = "quota_backend_cache"
+
+    private fun detailToJson(d: QuotaDetail): JSONObject = JSONObject()
+        .put("claude5hPct", d.claude5hPct ?: JSONObject.NULL)
+        .put("claude5hReset", d.claude5hReset)
+        .put("claudeWeeklyPct", d.claudeWeeklyPct ?: JSONObject.NULL)
+        .put("claudeWeeklyReset", d.claudeWeeklyReset)
+        .put("gemini5hPct", d.gemini5hPct ?: JSONObject.NULL)
+        .put("gemini5hReset", d.gemini5hReset)
+        .put("geminiWeeklyPct", d.geminiWeeklyPct ?: JSONObject.NULL)
+        .put("geminiWeeklyReset", d.geminiWeeklyReset)
+        .put("codex5hPct", d.codex5hPct ?: JSONObject.NULL)
+        .put("codex5hReset", d.codex5hReset)
+        .put("codexWeeklyPct", d.codexWeeklyPct ?: JSONObject.NULL)
+        .put("codexWeeklyReset", d.codexWeeklyReset)
+        .put("codexPlan", d.codexPlan)
+        .put("backend", d.backend)
+
+    private fun optPct(o: JSONObject, key: String): Int? =
+        if (!o.has(key) || o.isNull(key)) null else o.optInt(key, -1).takeIf { it in 0..100 }
+
+    private fun detailFromJson(o: JSONObject): QuotaDetail = QuotaDetail(
+        claude5hPct = optPct(o, "claude5hPct"),
+        claude5hReset = o.optString("claude5hReset"),
+        claudeWeeklyPct = optPct(o, "claudeWeeklyPct"),
+        claudeWeeklyReset = o.optString("claudeWeeklyReset"),
+        gemini5hPct = optPct(o, "gemini5hPct"),
+        gemini5hReset = o.optString("gemini5hReset"),
+        geminiWeeklyPct = optPct(o, "geminiWeeklyPct"),
+        geminiWeeklyReset = o.optString("geminiWeeklyReset"),
+        codex5hPct = optPct(o, "codex5hPct"),
+        codex5hReset = o.optString("codex5hReset"),
+        codexWeeklyPct = optPct(o, "codexWeeklyPct"),
+        codexWeeklyReset = o.optString("codexWeeklyReset"),
+        codexPlan = o.optString("codexPlan"),
+        backend = o.optString("backend").ifEmpty { Backends.DEFAULT_ID },
+    )
+
+    fun saveBackendQuota(ctx: Context, backendId: String, text: String, detail: QuotaDetail) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val root = runCatching { JSONObject(prefs.getString(KEY_BACKEND_CACHE, null) ?: "{}") }.getOrDefault(JSONObject())
+        root.put(backendId, JSONObject().put("text", text).put("detail", detailToJson(detail)))
+        prefs.edit().putString(KEY_BACKEND_CACHE, root.toString()).apply()
+    }
+
+    /** 取某后端上次缓存的 (摘要文本, 明细)；没有缓存返回 null。 */
+    fun backendQuota(ctx: Context, backendId: String): Pair<String, QuotaDetail>? {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_BACKEND_CACHE, null) ?: return null
+        val o = runCatching { JSONObject(raw).optJSONObject(backendId) }.getOrNull() ?: return null
+        return o.optString("text", "") to detailFromJson(o.optJSONObject("detail") ?: JSONObject())
+    }
+
     /** 低额度通知节流：返回 true 表示这次可以发通知。 */
     fun claimLowQuotaNotification(ctx: Context, cooldownMs: Long = 6L * 3600 * 1000): Boolean {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

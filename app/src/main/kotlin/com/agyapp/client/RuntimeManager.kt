@@ -143,7 +143,20 @@ data class QuotaDetail(
     val gemini5hReset: String = "",
     val geminiWeeklyPct: Int? = null,
     val geminiWeeklyReset: String = "",
-)
+    /** Codex（ChatGPT 套餐）额度：来自 codex app-server 的 account/rateLimits/read */
+    val codex5hPct: Int? = null,
+    val codex5hReset: String = "",
+    val codexWeeklyPct: Int? = null,
+    val codexWeeklyReset: String = "",
+    val codexPlan: String = "",
+    /** 这份额度属于哪个后端（agy / codex …） */
+    val backend: String = Backends.DEFAULT_ID,
+) {
+    /** 有没有任何一项额度数据 */
+    fun hasAny(): Boolean = listOf(
+        claude5hPct, claudeWeeklyPct, gemini5hPct, geminiWeeklyPct, codex5hPct, codexWeeklyPct,
+    ).any { it != null }
+}
 
 internal fun parseIsoUtcMillis(iso: String): Long? {
     val clean = iso.trim()
@@ -176,7 +189,83 @@ internal fun formatResetAbsolute(iso: String): String {
     return "${fmt.format(java.util.Date(target))} 重置"
 }
 
+/** 把 Codex app-server 的 account/rateLimits/read 结果解析成 QuotaDetail（核心字段：usedPercent / resetsAt / windowDurationMins）。 */
+internal fun codexDetailFrom(result: JSONObject): QuotaDetail? {
+    val rl = result.optJSONObject("rateLimits") ?: result
+    val primary = rl.optJSONObject("primary")
+    val secondary = rl.optJSONObject("secondary")
+    fun remain(o: JSONObject?): Int? {
+        if (o == null || !o.has("usedPercent")) return null
+        return (100 - o.optInt("usedPercent", 0)).coerceIn(0, 100)
+    }
+    fun window(o: JSONObject?, fallbackMins: Int): Int = o?.optInt("windowDurationMins", fallbackMins) ?: fallbackMins
+    fun resetIso(o: JSONObject?): String {
+        val sec = o?.optLong("resetsAt", 0L) ?: 0L
+        if (sec <= 0L) return ""
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+        fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+        return fmt.format(Date(sec * 1000L))
+    }
+    // primary 通常是短窗口（5 小时），secondary 是每周；用 windowDurationMins 判定，避免某版本顺序变化
+    val pShort = primary != null && window(primary, 300) <= window(secondary, 10080)
+    val shortWin = if (pShort) primary else secondary
+    val longWin = if (pShort) secondary else primary
+    val p5 = remain(shortWin)
+    val pw = remain(longWin)
+    if (p5 == null && pw == null) return null
+    return QuotaDetail(
+        codex5hPct = p5,
+        codex5hReset = formatResetRelative(resetIso(shortWin)),
+        codexWeeklyPct = pw,
+        codexWeeklyReset = formatResetAbsolute(resetIso(longWin)),
+        codexPlan = rl.optString("planType"),
+        backend = "codex",
+    )
+}
+
+/**
+ * 非 agy 后端的额度刷新：按当前后端分发。
+ *  - codex：真实额度（codex app-server account/rateLimits/read）；
+ *  - 其它后端（claude / gemini / opencode / qwen / pi / 自定义）：没有统一额度接口，清掉 quota，
+ *    面板里改为说明「当前后端不提供额度查询」——绝不能把 agy 的 Gemini/Claude 额度留在这里。
+ */
+internal fun AgySession.refreshBackendQuota(spec: BackendSpec) {
+    if (spec.id == "codex") {
+        val result = runCatching { Backends.codexRateLimits(context) }.getOrNull()
+        val detail = result?.let { codexDetailFrom(it) }
+        if (Backends.activeId(context) != spec.id) return
+        if (detail == null) {
+            // 拿不到（未登录 / API Key 模式 / 超时）：保留缓存，但若当前没有缓存就记一个空壳标明后端
+            if (!quotaDetail.hasAny()) main.post { quotaDetail = QuotaDetail(backend = spec.id) }
+            return
+        }
+        val text = buildString {
+            detail.codex5hPct?.let { append("5h ").append(it).append('%') }
+            detail.codexWeeklyPct?.let { if (isNotEmpty()) append(" · "); append("周 ").append(it).append('%') }
+        }
+        main.post {
+            quotaDetail = detail
+            quota = text
+        }
+        QuotaStore.saveBackendQuota(context, spec.id, text, detail)
+        notifyLowQuota(detail)
+        return
+    }
+    if (Backends.activeId(context) == spec.id) {
+        main.post {
+            quotaDetail = QuotaDetail(backend = spec.id)
+            quota = ""
+        }
+    }
+    QuotaStore.saveBackendQuota(context, spec.id, "", QuotaDetail(backend = spec.id))
+}
+
 internal fun AgySession.refreshQuota() {
+        val spec = Backends.active(context)
+        if (spec.id != Backends.DEFAULT_ID) {
+            refreshBackendQuota(spec)
+            return
+        }
         val out = runCatching {
             val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE usage")
             p.inputStream.bufferedReader().readText().also { p.waitFor() }
@@ -204,17 +293,21 @@ internal fun AgySession.refreshQuota() {
             geminiWeeklyPct = gWeekly,
             geminiWeeklyReset = formatResetAbsolute(gWeeklyIso),
         )
-        if (gWeekly != null || cWeekly != null || g5h != null || c5h != null) main.post {
-            quotaDetail = detail
-            quota = buildString {
+        if (gWeekly != null || cWeekly != null || g5h != null || c5h != null) {
+            val text = buildString {
                 if (gWeekly != null) append("G ").append(gWeekly).append('%')
                 if (cWeekly != null) {
                     if (isNotEmpty()) append(" · ")
                     append("C ").append(cWeekly).append('%')
                 }
             }
+            main.post {
+                quotaDetail = detail.copy(backend = Backends.DEFAULT_ID)
+                quota = text
+            }
             QuotaStore.record(context, detail)
-            QuotaStore.cacheForAccount(context, activeAccountId, quota)
+            QuotaStore.cacheForAccount(context, activeAccountId, text)
+            QuotaStore.saveBackendQuota(context, Backends.DEFAULT_ID, text, detail)
             notifyLowQuota(detail)
         }
     }
@@ -607,6 +700,8 @@ internal fun AgySession.notifyLowQuota(detail: QuotaDetail) {
         Triple("Gemini 每周", detail.geminiWeeklyPct, detail.geminiWeeklyReset),
         Triple("Claude / GPT 5 小时", detail.claude5hPct, detail.claude5hReset),
         Triple("Claude / GPT 每周", detail.claudeWeeklyPct, detail.claudeWeeklyReset),
+        Triple("Codex 5 小时", detail.codex5hPct, detail.codex5hReset),
+        Triple("Codex 每周", detail.codexWeeklyPct, detail.codexWeeklyReset),
     ).filter { it.second != null }
     val worst = candidates.minByOrNull { it.second ?: 100 } ?: return
     val pct = worst.second ?: return
@@ -627,6 +722,8 @@ internal fun AgySession.quotaOneLine(): String {
         d.gemini5hPct?.let { Triple("Gemini 5 小时", it, d.gemini5hReset) },
         d.claudeWeeklyPct?.let { Triple("Claude / GPT 每周", it, d.claudeWeeklyReset) },
         d.claude5hPct?.let { Triple("Claude / GPT 5 小时", it, d.claude5hReset) },
+        d.codexWeeklyPct?.let { Triple("Codex 每周", it, d.codexWeeklyReset) },
+        d.codex5hPct?.let { Triple("Codex 5 小时", it, d.codex5hReset) },
     )
     if (items.isEmpty()) return quota.ifBlank { "" }
     return items.joinToString(" · ") { (name, pct, reset) ->
