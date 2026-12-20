@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -89,6 +91,20 @@ fun OnboardingScreen(
         val errColor = CouiDestructive
         val overlayOk by rememberOverlayGranted()
         var linuxOk by remember { mutableStateOf(isAgyLinuxInstalled()) }
+        var binsInstalling by remember { mutableStateOf(false) }
+        var binsReady by remember { mutableStateOf<Boolean?>(null) }
+        var binsMsg by remember { mutableStateOf("") }
+        val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+        LaunchedEffect(linuxOk) {
+            if (linuxOk) {
+                val (c, cl) = withContext(Dispatchers.IO) {
+                    val codex = Backends.allSpecs(ctx).firstOrNull { it.id == "codex" }
+                    val claude = Backends.allSpecs(ctx).firstOrNull { it.id == "claude" }
+                    (codex?.let { Backends.probe(ctx, it) } ?: false) to (claude?.let { Backends.probe(ctx, it) } ?: false)
+                }
+                binsReady = c && cl
+            }
+        }
         val overscroll = rememberCouiOverscrollEffect()
         var editProxy by remember { mutableStateOf(false) }
         var showLoginDialog by remember { mutableStateOf(false) }
@@ -125,7 +141,7 @@ fun OnboardingScreen(
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
                         Text(
-                            text = "欢迎使用 agy",
+                            text = "欢迎使用 AGY",
                             kind = CouiTextKind.HomeTitle,
                             color = cs.onSurface,
                         )
@@ -192,7 +208,7 @@ fun OnboardingScreen(
                         Divider()
                         OnboardingStatusRow(
                             title = "Linux 独立环境",
-                            summary = "Ubuntu 24.04 ARM64（Node / FFmpeg / Python，按需启动零驻留）",
+                            summary = "Ubuntu 24.04 ARM64（Node / FFmpeg / Python，按需启动零驻留；不内置进安装包，按需下载）",
                             ready = linuxOk,
                             readyText = "已就绪",
                             pendingText = "未安装",
@@ -261,6 +277,100 @@ fun OnboardingScreen(
                             onClick = {
                                 showLoginDialog = true
                                 s.startOAuthLogin()
+                            },
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
+
+                item {
+                    // 可选 · 多 AI 后端：Linux 独立环境 + npm 适配器不内置进安装包（太占空间），按需下载
+                    Group(
+                        title = "可选 · 多 AI 后端支持（Codex / Claude Code 等）",
+                        footer = "安装包不内置 Linux 环境与适配器（合计 1–2 GB，内置会让 APK 暴涨），需要时再按需下载到 /data/local/tmp/agy。",
+                    ) {
+                        Item(
+                            title = {
+                                Text(
+                                    text = "为什么需要 Linux 环境",
+                                    kind = CouiTextKind.ItemTitle,
+                                    color = cs.onSurface,
+                                )
+                            },
+                            summary = {
+                                Text(
+                                    text = "Codex、Claude Code、Gemini CLI 等第三方后端的适配器依赖 Node.js 20 + Linux 文件系统，不能直接跑在 Android 上；装进 agy 的独立 Linux 容器（Ubuntu 24.04 ARM64）后，在「设置 → AI 后端」即可切换使用。",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                            trailing = {},
+                        )
+                        Divider()
+                        Item(
+                            title = {
+                                Text(
+                                    text = "需要安装的依赖",
+                                    kind = CouiTextKind.ItemTitle,
+                                    color = cs.onSurface,
+                                )
+                            },
+                            summary = {
+                                Text(
+                                    text = "① Linux 独立环境（Ubuntu 24.04 ARM64）；② Node.js 20；③ npm 全局包：@agentclientprotocol/codex-acp（含 codex 本体）与 @zed-industries/claude-code-acp；④ 各后端自己的账号登录（如 codex login）。",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                            trailing = {},
+                        )
+                        Divider()
+                        Item(
+                            title = {
+                                Text(
+                                    text = "安装后端适配器",
+                                    kind = CouiTextKind.ItemTitle,
+                                    color = if (binsInstalling) cs.onSurfaceVariant else cs.accent,
+                                )
+                            },
+                            summary = {
+                                Text(
+                                    text = when {
+                                        binsInstalling -> "正在 Linux 环境中 npm install…"
+                                        binsMsg.isNotEmpty() -> binsMsg
+                                        binsReady == true -> "已安装：codex-acp、claude-code-acp"
+                                        else -> "在 Linux 环境里执行 npm i -g codex-acp claude-code-acp（需约 500 MB 空间）"
+                                    },
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                            trailing = {
+                                if (!binsInstalling) {
+                                    Icon(
+                                        imageVector = CouiIcons.Outlined.Setting,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            },
+                            onClick = {
+                                if (!binsInstalling) {
+                                    if (!isAgyLinuxInstalled()) {
+                                        binsMsg = "请先安装 Linux 独立环境"
+                                    } else {
+                                        binsInstalling = true
+                                        binsMsg = ""
+                                        Backends.linuxNpmInstall("@agentclientprotocol/codex-acp @zed-industries/claude-code-acp") { ok, out ->
+                                            mainHandler.post {
+                                                binsInstalling = false
+                                                binsMsg = if (ok) "安装完成" else "安装失败：${out.takeLast(120)}"
+                                                binsReady = ok
+                                            }
+                                        }
+                                    }
+                                }
                             },
                         )
                     }

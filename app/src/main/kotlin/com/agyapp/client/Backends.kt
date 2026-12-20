@@ -179,44 +179,43 @@ object Backends {
 
     // ---------- Linux 环境执行器 ----------
 
-    private const val LINUX_RUNNER_MARK = "# agyapp linux-acp-run v4"
+    private const val LINUX_RUNNER_MARK = "# agyapp linux-acp-run v5"
 
+    /**
+     * Linux 环境执行器：只在 agy 自己的独立 Linux 环境（Ubuntu 24.04 ARM64，
+     * /data/local/tmp/agy/linux/rootfs，设置 → Linux 独立环境）里运行，不依赖任何外部 App 的环境。
+     * 用法: linux-acp-run <homeKey> <command> [args...]
+     *  - homeKey：每个后端独立的 HOME=/root/.agyapp-backends/<homeKey>（登录态互相隔离）；
+     *  - 挂载 dev/devpts/proc/sys/workspace/sdcard（与 agy-linux-inner.sh 一致）；
+     *  - 若 rootfs 不存在则直接报错退出（127）。
+     */
     private fun runnerScript(): String = """#!/system/bin/sh
 $LINUX_RUNNER_MARK
-# 在 Eta 的 Debian(Linux) chroot 里运行 ACP 后端（供 agyapp 的「AI 后端」使用）
-# 用法: linux-acp-run <homeKey> <command> [args...]
 # su 起的外层 shell 环境极简（PATH 可能为空），这里显式给 PATH 并使用绝对路径。
 PATH=/system/bin:/system/xbin:/vendor/bin
 export PATH
-LOG=/data/local/tmp/linux-acp-run.log
-echo "[run] args=${'$'}* HOME=${'$'}HOME" >> "${'$'}LOG" 2>/dev/null
 if [ "${'$'}1" != "--ns" ]; then
-  /system/bin/nsenter -t 1 -m -- /system/bin/sh "${'$'}0" --ns "${'$'}@" 2>>"${'$'}LOG"
-  rc=${'$'}?
-  echo "[nsenter exit=${'$'}rc]" >> "${'$'}LOG" 2>/dev/null
-  exit ${'$'}rc
+  exec /system/bin/nsenter -t 1 -m -- /system/bin/sh "${'$'}0" --ns "${'$'}@"
 fi
 shift
 H="${'$'}1"; shift
-R=""
-for c in /data/data/io.github.mangi.eta.coexist/files/terminal/debian/rootfs /data/data/io.github.mangi.eta/files/terminal/debian/rootfs; do
-  if [ -x "${'$'}c/usr/bin/env" ]; then R="${'$'}c"; break; fi
-done
-if [ -z "${'$'}R" ]; then echo "agyapp-linux: Debian rootfs not found" >&2; exit 127; fi
+R=/data/local/tmp/agy/linux/rootfs
+if [ ! -x "${'$'}R/usr/bin/env" ]; then
+  echo "agy Linux 独立环境未安装：${'$'}R/usr/bin/env 不存在" >&2
+  exit 127
+fi
 isMounted() { grep -q " ${'$'}1 " /proc/mounts; }
-mkdir -p "${'$'}R/dev" "${'$'}R/proc" "${'$'}R/sys" "${'$'}R/workspace" "${'$'}R/storage/emulated/0" "${'$'}R/system" "${'$'}R/apex" "${'$'}R/data/local/tmp" "${'$'}R/root/.agyapp-backends/${'$'}H"
-isMounted "${'$'}R/dev" || mount --bind /dev "${'$'}R/dev" 2>/dev/null
-isMounted "${'$'}R/proc" || mount -t proc proc "${'$'}R/proc" 2>/dev/null
+mkdir -p "${'$'}R/dev" "${'$'}R/dev/pts" "${'$'}R/proc" "${'$'}R/sys" "${'$'}R/workspace" "${'$'}R/sdcard" "${'$'}R/root/.agyapp-backends/${'$'}H"
+isMounted "${'$'}R/dev"     || mount --bind /dev "${'$'}R/dev" 2>/dev/null
+isMounted "${'$'}R/dev/pts" || mount -t devpts devpts "${'$'}R/dev/pts" 2>/dev/null
+isMounted "${'$'}R/proc"    || mount -t proc proc "${'$'}R/proc" 2>/dev/null
 # 旧会话留下的 proc 挂载可能属于别的 pid 命名空间（目录空、/proc/self/exe 不可用），
 # codex 等工具依赖它定位自身可执行文件，这里发现不可用就再叠挂一层新的 proc。
 [ -e "${'$'}R/proc/self/status" ] || mount -t proc proc "${'$'}R/proc" 2>/dev/null
-isMounted "${'$'}R/sys" || mount -t sysfs sysfs "${'$'}R/sys" 2>/dev/null
-isMounted "${'$'}R/workspace" || mount --bind /data/local/tmp/eta "${'$'}R/workspace" 2>/dev/null
-isMounted "${'$'}R/storage/emulated/0" || mount --bind /storage/emulated/0 "${'$'}R/storage/emulated/0" 2>/dev/null
-isMounted "${'$'}R/system" || mount --rbind /system "${'$'}R/system" 2>/dev/null
-isMounted "${'$'}R/apex" || mount --rbind /apex "${'$'}R/apex" 2>/dev/null
-isMounted "${'$'}R/data/local/tmp" || mount --bind /data/local/tmp "${'$'}R/data/local/tmp" 2>/dev/null
-exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM=xterm-256color LANG=C.UTF-8 PATH="/root/.agyapp-backends/${'$'}H/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "${'$'}@"
+isMounted "${'$'}R/sys"     || mount -t sysfs sysfs "${'$'}R/sys" 2>/dev/null
+isMounted "${'$'}R/workspace" || mount --bind /data/local/tmp/agy/linux/workspace "${'$'}R/workspace" 2>/dev/null
+isMounted "${'$'}R/sdcard"  || mount --bind /storage/emulated/0 "${'$'}R/sdcard" 2>/dev/null
+exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM=xterm-256color LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive PATH="/root/.agyapp-backends/${'$'}H/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "${'$'}@"
 """
 
     /** 写/更新 linux-acp-run 脚本到 app 私有目录，返回脚本路径。 */
@@ -292,7 +291,7 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
                 val cmd = if (runner.isNotEmpty()) {
                     "/system/bin/sh " + shq(runner) + " installer sh -c " + shq(inner)
                 } else {
-                    "chroot /data/data/io.github.mangi.eta.coexist/files/terminal/debian/rootfs /usr/bin/env -i HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c " + shq(inner)
+                    "/data/local/tmp/agy/agy-linux.sh /bin/sh -c " + shq(inner)
                 }
                 val p = RuntimeEnv.exec(cmd)
                 val out = p.inputStream.bufferedReader().readText().also { p.waitFor() }
@@ -300,6 +299,57 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
             }.getOrElse { false to (it.message ?: "安装失败") }
             onDone(r.first, r.second)
         }.start()
+    }
+
+    // ---------- 登录（Codex OAuth：codex login 启动本地 1455 回调服务器并打印登录链接） ----------
+
+    /** 该后端是否支持在应用内一键登录。 */
+    fun supportsLogin(spec: BackendSpec): Boolean = spec.id == "codex" && spec.viaLinux
+
+    /** 登录态检查：只看该后端自己的 HOME 里有没有登录凭据文件。 */
+    fun isLoggedIn(ctx: Context, spec: BackendSpec): Boolean {
+        return when (spec.id) {
+            "codex" -> File("/data/local/tmp/agy/linux/rootfs${homeDir(spec)}/.codex/auth.json").let { it.isFile && it.length() > 16 }
+            "claude" -> File("/data/local/tmp/agy/linux/rootfs${homeDir(spec)}/.claude/.credentials.json").isFile
+            else -> false
+        }
+    }
+
+    @Volatile private var loginProc: Process? = null
+
+    /** 结束当前登录进程（关闭弹窗时调用）。 */
+    fun stopLogin() {
+        runCatching { loginProc?.destroy() }
+        loginProc = null
+        // 用 [c]odex 写法避免 pkill 自身的 sh 命令行被同一模式匹配到
+        runCatching { RuntimeEnv.exec("pkill -9 -f '[c]odex login' 2>/dev/null").waitFor() }
+    }
+
+    /** 启动后端登录进程（在 agy 独立 Linux 环境里跑 `<cmd> login`），输出行回调给 UI。 */
+    fun startLogin(
+        ctx: Context,
+        spec: BackendSpec,
+        onLine: (String) -> Unit,
+        onExit: (Int) -> Unit,
+    ): Process? {
+        val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return null
+        val inner = when (spec.id) {
+            "codex" -> listOf("codex", "login")
+            else -> return null
+        }
+        val cmd = "/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " " + inner.joinToString(" ") { shq(it) }
+        return runCatching {
+            val p = RuntimeEnv.exec(cmd)
+            loginProc = p
+            Thread {
+                runCatching {
+                    p.inputStream.bufferedReader().forEachLine { onLine(it) }
+                }
+                val code = runCatching { p.waitFor() }.getOrDefault(-1)
+                onExit(code)
+            }.start()
+            p
+        }.getOrNull()
     }
 
     private fun shq(x: String) = "'" + x.replace("'", "'\\''") + "'"

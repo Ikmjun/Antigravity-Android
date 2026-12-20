@@ -1,14 +1,19 @@
 package com.agyapp.client
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
@@ -55,11 +62,19 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
     var newViaLinux by remember { mutableStateOf(false) }
     var installing by remember { mutableStateOf<String?>(null) }
     var installMsg by remember { mutableStateOf("") }
+    var loggedIn by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var loginSpec by remember { mutableStateOf<BackendSpec?>(null) }
+    var loginLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var loginUrl by remember { mutableStateOf<String?>(null) }
+    var loginDone by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(refresh, s.backendId) {
         specs = Backends.allSpecs(ctx)
         installed = withContext(Dispatchers.IO) {
             Backends.allSpecs(ctx).associate { it.id to Backends.probe(ctx, it) }
+        }
+        loggedIn = withContext(Dispatchers.IO) {
+            Backends.allSpecs(ctx).filter { Backends.isLoggedIn(ctx, it) }.map { it.id }.toSet()
         }
     }
 
@@ -76,7 +91,8 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                     val runner = if (spec.viaLinux) "Linux 环境 · " else ""
                     val status = when {
                         spec.id == Backends.DEFAULT_ID -> "内置运行时"
-                        ok -> runner + "已找到命令"
+                        ok -> runner + "已找到命令" + if (spec.id in loggedIn) " · 已登录" else
+                            if (Backends.supportsLogin(spec)) " · 未登录" else ""
                         else -> runner + "未找到命令：${spec.command}"
                     }
                     Item(
@@ -95,17 +111,47 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                             )
                         },
                         trailing = {
-                            if (active) {
-                                Text(text = "当前", kind = CouiTextKind.ItemValue, color = cs.accent)
-                            } else {
-                                Button(
-                                    text = "使用",
-                                    style = CouiButtonStyle.Secondary,
-                                    onClick = {
-                                        s.switchBackend(spec.id)
-                                        Toast.makeText(ctx, "已切换后端：${spec.label}", Toast.LENGTH_SHORT).show()
-                                    },
-                                )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (Backends.supportsLogin(spec)) {
+                                    Button(
+                                        text = if (spec.id in loggedIn) "重新登录" else "登录",
+                                        style = CouiButtonStyle.Secondary,
+                                        onClick = {
+                                            loginSpec = spec
+                                            loginLines = emptyList()
+                                            loginUrl = null
+                                            loginDone = null
+                                            val p = Backends.startLogin(
+                                                ctx, spec,
+                                                onLine = { line ->
+                                                    s.main.post {
+                                                        loginLines = (loginLines + line).takeLast(30)
+                                                        Regex("https://\\S+").find(line)?.value?.let { loginUrl = it }
+                                                    }
+                                                },
+                                                onExit = { code ->
+                                                    s.main.post {
+                                                        loginDone = if (code == 0) "登录成功" else "登录未完成（退出码 $code）"
+                                                        refresh += 1
+                                                    }
+                                                },
+                                            )
+                                            if (p == null) loginDone = "无法启动登录进程"
+                                        },
+                                    )
+                                }
+                                if (active) {
+                                    Text(text = "当前", kind = CouiTextKind.ItemValue, color = cs.accent)
+                                } else {
+                                    Button(
+                                        text = "使用",
+                                        style = CouiButtonStyle.Secondary,
+                                        onClick = {
+                                            s.switchBackend(spec.id)
+                                            Toast.makeText(ctx, "已切换后端：${spec.label}", Toast.LENGTH_SHORT).show()
+                                        },
+                                    )
+                                }
                             }
                         },
                         onClick = {
@@ -197,7 +243,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                         title = { Text(text = "在 Linux 环境中运行", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                         summary = {
                             Text(
-                                text = if (newViaLinux) "命令在 Eta 的 Debian(Linux) 环境里执行（node/npm 装的 ACP 适配器选这个）"
+                                text = if (newViaLinux) "命令在 agy 独立 Linux 环境（Ubuntu 24.04）里执行（node/npm 装的 ACP 适配器选这个）"
                                 else "命令直接在 Android 上执行",
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.onSurfaceVariant,
@@ -245,13 +291,68 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                 Item(
                     title = {
                         Text(
-                            text = "Codex / Claude Code / Gemini 等预设跑在 Eta 的 Linux（Debian chroot）环境里，用 node/npm 安装对应 ACP 适配器并登录；各后端 HOME 独立（Linux 内 /root/.agyapp-backends/<id>），登录态与 agy 互不影响。",
+                            text = "Codex / Claude Code / Gemini 等预设跑在 agy 自己的独立 Linux 环境（设置 → Linux 独立环境，Ubuntu 24.04 ARM64）里，按需下载不内置进安装包；需要用 node/npm 在 Linux 环境里装对应 ACP 适配器（codex-acp / claude-code-acp）并登录。各后端 HOME 独立（Linux 内 /root/.agyapp-backends/<id>），登录态互不影响。",
                             kind = CouiTextKind.ItemSummary,
                             color = cs.onSurfaceVariant,
                         )
                     },
                     trailing = {},
                 )
+            }
+        }
+    }
+
+    loginSpec?.let { spec ->
+        Dialog(
+            onDismissRequest = {
+                loginSpec = null
+                // 关掉弹窗时结束还在等回调的 codex login 进程（1455 端口随之释放）
+                Backends.stopLogin()
+            },
+            title = "登录 ${spec.label}",
+            confirmAction = CouiDialogAction(
+                text = if (loginUrl != null) "打开登录页" else "关闭",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    val u = loginUrl
+                    if (u != null) {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(u))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    } else {
+                        loginSpec = null
+                        Backends.stopLogin()
+                    }
+                },
+            ),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = loginDone ?: "在 agy 独立 Linux 环境里运行 codex login，完成后会自动写入登录态。",
+                    kind = CouiTextKind.ItemSummary,
+                    color = if (loginDone == "登录成功") cs.accent else cs.onSurfaceVariant,
+                )
+                if (loginUrl != null) {
+                    Text(
+                        text = "点下方「打开登录页」在浏览器完成授权，完成后回到这里即可。",
+                        kind = CouiTextKind.GroupFooter,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+                if (loginLines.isNotEmpty()) {
+                    Text(
+                        text = loginLines.joinToString("\n"),
+                        kind = CouiTextKind.GroupFooter,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+                    )
+                }
             }
         }
     }
