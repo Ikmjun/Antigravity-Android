@@ -306,12 +306,24 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
     /** 该后端是否支持在应用内一键登录。 */
     fun supportsLogin(spec: BackendSpec): Boolean = spec.id == "codex" && spec.viaLinux
 
-    /** 登录态检查：只看该后端自己的 HOME 里有没有登录凭据文件。 */
+    // 由 runner 在独立 HOME 内检查，应用 UID 无法直接读取 root 目录。
     fun isLoggedIn(ctx: Context, spec: BackendSpec): Boolean {
-        return when (spec.id) {
-            "codex" -> File("/data/local/tmp/agy/linux/rootfs${homeDir(spec)}/.codex/auth.json").let { it.isFile && it.length() > 16 }
-            "claude" -> File("/data/local/tmp/agy/linux/rootfs${homeDir(spec)}/.claude/.credentials.json").isFile
-            else -> false
+        if (!supportsLogin(spec)) return false
+        return runCatching {
+            val p = RuntimeEnv.exec("/system/bin/sh ${shq(ensureLinuxRunner(ctx))} codex codex login status >/dev/null 2>&1")
+            p.waitFor() == 0
+        }.getOrDefault(false)
+    }
+
+    fun saveKey(ctx: Context, spec: BackendSpec, key: String): Boolean {
+        require(supportsLogin(spec) && key.isNotBlank() && key.none { it.isWhitespace() })
+        val cmd = "codex login --with-api-key"
+        val p = RuntimeEnv.exec("/system/bin/sh ${shq(ensureLinuxRunner(ctx))} ${shq(spec.id)} $cmd >/dev/null 2>&1")
+        return try {
+            p.outputStream.bufferedWriter().use { it.write(key) }
+            p.waitFor() == 0
+        } finally {
+            p.destroy()
         }
     }
 

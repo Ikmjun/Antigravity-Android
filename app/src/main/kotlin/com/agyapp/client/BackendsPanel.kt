@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +67,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
     var installing by remember { mutableStateOf<String?>(null) }
     var installMsg by remember { mutableStateOf("") }
     var loggedIn by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var keySpec by remember { mutableStateOf<BackendSpec?>(null) }
     var loginSpec by remember { mutableStateOf<BackendSpec?>(null) }
     var loginLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var loginUrl by remember { mutableStateOf<String?>(null) }
@@ -117,26 +122,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                                         text = if (spec.id in loggedIn) "重新登录" else "登录",
                                         style = CouiButtonStyle.Secondary,
                                         onClick = {
-                                            loginSpec = spec
-                                            loginLines = emptyList()
-                                            loginUrl = null
-                                            loginDone = null
-                                            val p = Backends.startLogin(
-                                                ctx, spec,
-                                                onLine = { line ->
-                                                    s.main.post {
-                                                        loginLines = (loginLines + line).takeLast(30)
-                                                        Regex("https://\\S+").find(line)?.value?.let { loginUrl = it }
-                                                    }
-                                                },
-                                                onExit = { code ->
-                                                    s.main.post {
-                                                        loginDone = if (code == 0) "登录成功" else "登录未完成（退出码 $code）"
-                                                        refresh += 1
-                                                    }
-                                                },
-                                            )
-                                            if (p == null) loginDone = "无法启动登录进程"
+                                            keySpec = spec
                                         },
                                     )
                                 }
@@ -302,6 +288,70 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
         }
     }
 
+    keySpec?.let { spec ->
+        var key by remember { mutableStateOf("") }
+        var saving by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(saving) {
+            if (!saving) return@LaunchedEffect
+            val input = key.trim()
+            key = ""
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { Backends.saveKey(ctx, spec, input) }.getOrDefault(false)
+            }
+            saving = false
+            failed = !saved
+            if (saved) {
+                keySpec = null
+                refresh++
+                Toast.makeText(ctx, "密钥已保存，重启后端后生效", Toast.LENGTH_LONG).show()
+            }
+        }
+        Dialog(
+            title = "登录 ${spec.label}",
+            onDismissRequest = { if (!saving) keySpec = null },
+            confirmAction = CouiDialogAction(
+                text = if (saving) "保存中…" else "用 API Key 登录",
+                style = CouiButtonStyle.Primary,
+                onClick = { if (!saving) saving = true },
+            ),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                Text(
+                    text = if (failed) "保存失败，请检查密钥和 Linux 内的 Codex CLI。"
+                        else "OpenAI API Key 将保存在该后端独立 HOME。API 单独计费，保存时不验证额度。",
+                    kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant,
+                )
+                if (!saving) {
+                    FieldBox(key, "API Key", cs, secret = true) { key = it; failed = false }
+                    Button(text = "使用浏览器登录", style = CouiButtonStyle.Secondary, onClick = {
+                        keySpec = null
+                        loginSpec = spec
+                        loginLines = emptyList()
+                        loginUrl = null
+                        loginDone = null
+                        val p = Backends.startLogin(
+                            ctx, spec,
+                            onLine = { line ->
+                                s.main.post {
+                                    loginLines = (loginLines + line).takeLast(30)
+                                    Regex("https://\\S+").find(line)?.value?.let { loginUrl = it }
+                                }
+                            },
+                            onExit = { code ->
+                                s.main.post {
+                                    loginDone = if (code == 0) "登录成功" else "登录未完成（退出码 $code）"
+                                    refresh += 1
+                                }
+                            },
+                        )
+                        if (p == null) loginDone = "无法启动登录进程"
+                    })
+                }
+            }
+        }
+    }
+
     loginSpec?.let { spec ->
         Dialog(
             onDismissRequest = {
@@ -365,6 +415,7 @@ private fun FieldBox(
     cs: com.itos.coui.theme.CouiColorScheme,
     singleLine: Boolean = true,
     mono: Boolean = false,
+    secret: Boolean = false,
     onValueChange: (String) -> Unit,
 ) {
     Box(
@@ -379,6 +430,8 @@ private fun FieldBox(
             value = value,
             onValueChange = onValueChange,
             singleLine = singleLine,
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
             textStyle = TextStyle(
                 color = cs.onSurface,
                 fontSize = if (mono) 14.sp else 15.sp,
