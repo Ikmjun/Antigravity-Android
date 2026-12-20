@@ -413,29 +413,37 @@ internal fun AgySession.ensureClient(): Boolean {
             },
         )
         // 通用后端：活动后端决定启动命令/参数/HOME（agy 是其一；其它 ACP CLI 走同一套协议）
+        // viaLinux 的后端（codex-acp / claude-code-acp / gemini …）套在 Eta 的 Debian(Linux) chroot 里跑，
+        // 由 Backends.launchCommand 生成 runner 调用（脚本负责 nsenter 挂载 + chroot + HOME/PATH）。
         val spec = Backends.active(context)
         val isAgy = spec.id == Backends.DEFAULT_ID
-        val backendHome = Backends.homeDir(spec)
-        val binDir = if (isAgy) PhoneCtlInstaller.ensureInstalled(context) else ""
-        val bridgeEnv = PhoneBridgeServer.bridgeEnvPath.ifEmpty { File(context.filesDir, "bridge.env").absolutePath }
         val tmpDir = PhoneCtlInstaller.tmpDir(context)
-        val pathValue = Backends.pathFor(backendHome, binDir)
-        val argLine = spec.args.joinToString(" ") { shq(it) }
-        val cmd = buildString {
-            append("mkdir -p ${shq(backendHome)} ${shq(tmpDir)}; ")
-            append("echo \$\$ > ${shq(cliPidFile.absolutePath)}; ")
-            append(proxyEnvPrefix())
-            append("HOME=${shq(backendHome)} ")
-            if (isAgy) {
-                append("AGY_BRIDGE_ENV=${shq(bridgeEnv)} ")
-                append("AGY_TMP_DIR=${shq(tmpDir)} ")
-                append("AGY_LAUNCH_MODE=${if (splitMode) "SPLIT" else "FULL"} ")
-            } else {
-                append("XDG_CONFIG_HOME=${shq("$backendHome/.config")} ")
+        val cmd = if (spec.viaLinux) {
+            "echo \$\$ > ${shq(cliPidFile.absolutePath)}; " +
+                "mkdir -p ${shq("${RuntimeEnv.agyRoot()}/backends")} 2>/dev/null; " +
+                Backends.launchCommand(context, spec)
+        } else {
+            val backendHome = Backends.homeDir(spec)
+            val binDir = if (isAgy) PhoneCtlInstaller.ensureInstalled(context) else ""
+            val bridgeEnv = PhoneBridgeServer.bridgeEnvPath.ifEmpty { File(context.filesDir, "bridge.env").absolutePath }
+            val pathValue = Backends.pathFor(backendHome, binDir)
+            val argLine = spec.args.joinToString(" ") { shq(it) }
+            buildString {
+                append("mkdir -p ${shq(backendHome)} ${shq(tmpDir)}; ")
+                append("echo \$\$ > ${shq(cliPidFile.absolutePath)}; ")
+                append(proxyEnvPrefix())
+                append("HOME=${shq(backendHome)} ")
+                if (isAgy) {
+                    append("AGY_BRIDGE_ENV=${shq(bridgeEnv)} ")
+                    append("AGY_TMP_DIR=${shq(tmpDir)} ")
+                    append("AGY_LAUNCH_MODE=${if (splitMode) "SPLIT" else "FULL"} ")
+                } else {
+                    append("XDG_CONFIG_HOME=${shq("$backendHome/.config")} ")
+                }
+                append("PATH=${shq(pathValue)} ")
+                append("exec ${shq(spec.command)}")
+                if (argLine.isNotEmpty()) append(" ").append(argLine)
             }
-            append("PATH=${shq(pathValue)} ")
-            append("exec ${shq(spec.command)}")
-            if (argLine.isNotEmpty()) append(" ").append(argLine)
         }
         if (!c.start(cmd)) return false
         client = c

@@ -52,11 +52,14 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
     var newLabel by remember { mutableStateOf("") }
     var newCommand by remember { mutableStateOf("") }
     var newArgs by remember { mutableStateOf("") }
+    var newViaLinux by remember { mutableStateOf(false) }
+    var installing by remember { mutableStateOf<String?>(null) }
+    var installMsg by remember { mutableStateOf("") }
 
     LaunchedEffect(refresh, s.backendId) {
         specs = Backends.allSpecs(ctx)
         installed = withContext(Dispatchers.IO) {
-            Backends.allSpecs(ctx).associate { it.id to Backends.probe(it) }
+            Backends.allSpecs(ctx).associate { it.id to Backends.probe(ctx, it) }
         }
     }
 
@@ -70,10 +73,11 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                     if (i > 0) Divider()
                     val active = spec.id == s.backendId
                     val ok = installed[spec.id] ?: false
+                    val runner = if (spec.viaLinux) "Linux 环境 · " else ""
                     val status = when {
                         spec.id == Backends.DEFAULT_ID -> "内置运行时"
-                        ok -> "已找到命令"
-                        else -> "未找到命令：${spec.command}"
+                        ok -> runner + "已找到命令"
+                        else -> runner + "未找到命令：${spec.command}"
                     }
                     Item(
                         title = {
@@ -85,7 +89,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                         },
                         summary = {
                             Text(
-                                text = status,
+                                text = if (installing == spec.id) "正在 Linux 环境安装…" else status,
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.onSurfaceVariant,
                             )
@@ -124,7 +128,8 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                         title = { Text(text = spec.label, kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                         summary = {
                             Text(
-                                text = listOf(spec.command, spec.args.joinToString(" ")).filter { it.isNotBlank() }.joinToString(" "),
+                                text = (if (spec.viaLinux) "Linux 环境 · " else "") +
+                                    listOf(spec.command, spec.args.joinToString(" ")).filter { it.isNotBlank() }.joinToString(" "),
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.onSurfaceVariant,
                             )
@@ -187,6 +192,24 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                 }
             }
             item {
+                Group(title = "运行环境") {
+                    Item(
+                        title = { Text(text = "在 Linux 环境中运行", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                        summary = {
+                            Text(
+                                text = if (newViaLinux) "命令在 Eta 的 Debian(Linux) 环境里执行（node/npm 装的 ACP 适配器选这个）"
+                                else "命令直接在 Android 上执行",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                        },
+                        trailing = {
+                            com.itos.coui.switch.Switch(checked = newViaLinux, onCheckedChange = { newViaLinux = it })
+                        },
+                    )
+                }
+            }
+            item {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -204,7 +227,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                         modifier = Modifier.weight(1f),
                         onClick = {
                             val args = newArgs.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-                            val added = Backends.addCustomSpec(ctx, newLabel, newCommand, args)
+                            val added = Backends.addCustomSpec(ctx, newLabel, newCommand, args, viaLinux = newViaLinux)
                             if (added != null) {
                                 Toast.makeText(ctx, "已添加：${added.label}", Toast.LENGTH_SHORT).show()
                             }
@@ -222,7 +245,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                 Item(
                     title = {
                         Text(
-                            text = "Codex / Claude Code 等需要先装 Node 与对应的 ACP 适配器，并登录；后端使用独立 HOME（/data/local/tmp/agy/backends/<id>/home），登录态与 agy 互不影响。",
+                            text = "Codex / Claude Code / Gemini 等预设跑在 Eta 的 Linux（Debian chroot）环境里，用 node/npm 安装对应 ACP 适配器并登录；各后端 HOME 独立（Linux 内 /root/.agyapp-backends/<id>），登录态与 agy 互不影响。",
                             kind = CouiTextKind.ItemSummary,
                             color = cs.onSurfaceVariant,
                         )
