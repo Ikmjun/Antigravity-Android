@@ -30,6 +30,7 @@ data class BackendSpec(
     val builtin: Boolean = true,
     /** true = 在 Linux chroot（Debian）里运行 command；false = 直接在 Android 上运行。 */
     val viaLinux: Boolean = false,
+    val npmPackages: String? = null,
 ) {
     fun cap(name: String): Boolean = name in capabilities
 }
@@ -59,33 +60,33 @@ object Backends {
     private val ACP_PRESETS = listOf(
         BackendSpec(
             "codex", "Codex（codex-acp）", "codex-acp", emptyList(), setOf(CAP_MODELS),
-            "在 Linux 环境安装：npm i -g @agentclientprotocol/codex-acp，并先 codex login",
-            viaLinux = true,
+            "在 Linux 环境安装：npm i -g @agentclientprotocol/codex-acp",
+            viaLinux = true, npmPackages = "@agentclientprotocol/codex-acp",
         ),
         BackendSpec(
             "claude", "Claude Code（claude-code-acp）", "claude-code-acp", emptyList(), setOf(CAP_MODELS),
-            "在 Linux 环境安装：npm i -g @zed-industries/claude-code-acp，可配置 Anthropic API Key",
-            viaLinux = true,
+            "在 Linux 环境安装：npm i -g @zed-industries/claude-code-acp",
+            viaLinux = true, npmPackages = "@zed-industries/claude-code-acp",
         ),
         BackendSpec(
             "gemini", "Gemini CLI", "gemini", listOf("--experimental-acp"), setOf(CAP_MODELS),
-            "在 Linux 环境安装：npm i -g @google/gemini-cli，并先 gemini 登录",
-            viaLinux = true,
+            "在 Linux 环境安装：npm i -g @google/gemini-cli",
+            viaLinux = true, npmPackages = "@google/gemini-cli",
         ),
         BackendSpec(
             "opencode", "OpenCode", "opencode", listOf("acp"), setOf(CAP_MODELS),
             "在 Linux 环境安装：npm i -g opencode-ai",
-            viaLinux = true,
+            viaLinux = true, npmPackages = "opencode-ai",
         ),
         BackendSpec(
             "qwen", "Qwen Code", "qwen", listOf("--experimental-acp"), setOf(CAP_MODELS),
             "在 Linux 环境安装：npm i -g @qwen-code/qwen-code",
-            viaLinux = true,
+            viaLinux = true, npmPackages = "@qwen-code/qwen-code",
         ),
         BackendSpec(
             "pi", "Pi", "pi-acp", emptyList(), setOf(CAP_MODELS),
             "在 Linux 环境安装：npm i -g @earendil-works/pi-coding-agent pi-acp",
-            viaLinux = true,
+            viaLinux = true, npmPackages = "@earendil-works/pi-coding-agent pi-acp",
         ),
     )
 
@@ -288,19 +289,32 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
         append("/system/bin:/system/xbin:/vendor/bin")
     }
 
-    /** 在 Linux 环境里装一个全局 npm 包（candidates 按顺序取第一个能找到 npm 的路径）。 */
-    fun linuxNpmInstall(pkg: String, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+    /** 安装内置预设指定的全局 npm 包。 */
+    fun linuxNpmInstall(pkg: String, backendId: String = "installer", onDone: (Boolean, String) -> Unit = { _, _ -> }) {
         Thread {
             val r = runCatching {
                 val runner = runCatching {
-                    // 用固定 homeKey "installer" 复用 Linux runner 的挂载逻辑
+                    // 引导页使用 installer，后端页使用对应的独立 HOME。
                     val ctx = AppCtx.get()
                     if (ctx != null) ensureLinuxRunner(ctx) else ""
                 }.getOrDefault("")
-                val inner = "npm i -g --no-audit --no-fund " + pkg
+                val packages = pkg.split(" ").joinToString(" ") { shq(it) }
+                val inner = if (backendId == "qwen" || backendId == "pi") {
+                    // runner 已将 HOME/.local/bin 放在 PATH 首位，不影响全局 Node。
+                    """
+                        set -e
+                        export npm_config_prefix="${'$'}HOME/.local"
+                        if ! node -e 'const [m,n]=process.versions.node.split(".").map(Number); process.exit(m>22 || (m===22 && n>=19) ? 0 : 1)'; then
+                            npm i -g --no-audit --no-fund node@22
+                            hash -r
+                        fi
+                        npm i -g --no-audit --no-fund $packages
+                    """.trimIndent()
+                } else "npm i -g --no-audit --no-fund $packages"
                 val cmd = if (runner.isNotEmpty()) {
-                    "/system/bin/sh " + shq(runner) + " installer sh -c " + shq(inner)
+                    "/system/bin/sh " + shq(runner) + " " + shq(backendId) + " sh -c " + shq(inner)
                 } else {
+                    check(backendId == "installer") { "无法启动 Linux 环境" }
                     "/data/local/tmp/agy/agy-linux.sh /bin/sh -c " + shq(inner)
                 }
                 val p = RuntimeEnv.exec(cmd)

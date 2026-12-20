@@ -87,8 +87,16 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
         item {
             Group(
                 title = "当前后端",
-                footer = "所有后端都走 ACP 协议。切换后新对话用新后端；旧会话再用时会以新后端重新开上下文。",
+                footer = "Qwen 和 Pi 安装时会按需在各自 HOME 内安装 Node 22。所有后端都走 ACP 协议。切换后新对话用新后端；旧会话再用时会以新后端重新开上下文。",
             ) {
+                if (installMsg.isNotEmpty()) {
+                    Item(
+                        title = { Text(text = installMsg, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                        trailing = {},
+                        onClick = { installMsg = "" },
+                    )
+                    Divider()
+                }
                 specs.forEachIndexed { i, spec ->
                     if (i > 0) Divider()
                     val active = spec.id == s.backendId
@@ -96,6 +104,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                     val runner = if (spec.viaLinux) "Linux 环境 · " else ""
                     val status = when {
                         spec.id == Backends.DEFAULT_ID -> "内置运行时"
+                        spec.id !in installed -> "正在检测…"
                         ok -> runner + "已找到命令" + if (spec.id in loggedIn) " · 已配置凭据" else
                             if (Backends.supportsLogin(spec)) " · 未登录" else ""
                         else -> runner + "未找到命令：${spec.command}"
@@ -117,7 +126,26 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                         },
                         trailing = {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (Backends.supportsLogin(spec)) {
+                                val packages = spec.npmPackages
+                                if (packages != null && installed[spec.id] == false) {
+                                    Button(
+                                        text = if (installing == spec.id) "安装中" else "安装适配器",
+                                        enabled = installing == null,
+                                        style = CouiButtonStyle.Secondary,
+                                        onClick = {
+                                            installing = spec.id
+                                            installMsg = ""
+                                            Backends.linuxNpmInstall(packages, spec.id) { success, output ->
+                                                s.main.post {
+                                                    installing = null
+                                                    refresh++
+                                                    installMsg = if (success) "${spec.label} 安装命令已完成，请查看后端检测结果。"
+                                                        else "${spec.label} 安装失败，请检查 Linux 环境、npm 和网络。\n$output"
+                                                }
+                                            }
+                                        },
+                                    )
+                                } else if (ok && Backends.supportsLogin(spec)) {
                                     Button(
                                         text = if (spec.id in loggedIn) "重新登录" else "登录",
                                         style = CouiButtonStyle.Secondary,
@@ -128,7 +156,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                                 }
                                 if (active) {
                                     Text(text = "当前", kind = CouiTextKind.ItemValue, color = cs.accent)
-                                } else {
+                                } else if (ok || packages == null) {
                                     Button(
                                         text = "使用",
                                         style = CouiButtonStyle.Secondary,
@@ -141,7 +169,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                             }
                         },
                         onClick = {
-                            if (!active) {
+                            if (!active && (ok || spec.npmPackages == null)) {
                                 s.switchBackend(spec.id)
                                 Toast.makeText(ctx, "已切换后端：${spec.label}", Toast.LENGTH_SHORT).show()
                             }
