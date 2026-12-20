@@ -32,8 +32,16 @@ if [ "$MODE" = "clean" ]; then
 fi
 
 echo "==> 开始构建（$TASK）"
+# 低优先级跑：nice 15 + 空闲 IO（cgroup2 id）—— 你在用手机时 UI 线程永远先拿到 CPU/IO，
+# 构建只吃剩下的空闲，所以「编译时手机变卡」会轻很多（代价：构建会慢一些）。
+LOWPRI=""
+command -v nice >/dev/null 2>&1 && LOWPRI="nice -n 15"
+if command -v ionice >/dev/null 2>&1; then
+    # -c 3 = idle 调度类；容器/内核不支持时静默忽略
+    ionice -c 3 true 2>/dev/null && LOWPRI="$LOWPRI ionice -c 3"
+fi
 START=$(date +%s)
-sh build.sh --offline $TASK 2>&1 | grep -E "^e: |error:|BUILD|warning: " || true
+$LOWPRI sh build.sh --offline $TASK 2>&1 | grep -E "^e: |error:|BUILD|warning: " || true
 END=$(date +%s)
 echo "==> 耗时 $((END - START)) 秒"
 
