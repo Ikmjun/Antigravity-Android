@@ -476,9 +476,13 @@ fun AgyScreen(
                         ?.title
                         ?.ifBlank { "新对话" }
                         ?: "新对话"
-                    val modelLabel = remember(s.model) {
-                        val (family, tier) = splitModelFamilyAndTier(s.model)
-                        if (tier.isBlank()) family else "$family $tier"
+                    val modelLabel = remember(s.model, s.backendId, s.modelDisplayNames[s.model]) {
+                        // 非 agy 后端（Codex 等）优先用后端自己给的显示名，如「6.3 Astra (low)」
+                        val dn = if (s.backendId != Backends.DEFAULT_ID) s.modelDisplayNames[s.model] else null
+                        if (!dn.isNullOrBlank()) dn else {
+                            val (family, tier) = splitModelFamilyAndTier(s.model)
+                            if (tier.isBlank()) family else "$family $tier"
+                        }
                     }
                     ChatTopBarSection(
                         modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },

@@ -214,7 +214,8 @@ internal fun ChatOverlayHost(
             }
 
             androidx.compose.runtime.LaunchedEffect(modelPickerState.value) {
-                if (modelPickerState.value && s.models.size <= 1) {
+                // 模型表兜底（antigravity models）只对 agy 有效；其它后端的模型表来自 session/new
+                if (modelPickerState.value && s.models.size <= 1 && s.backendId == Backends.DEFAULT_ID) {
                     Thread { runCatching { s.loadModels() } }.start()
                 }
             }
@@ -226,7 +227,15 @@ internal fun ChatOverlayHost(
                 selectedModel = s.model,
                 orchestratorPlanner = s.orchestratorPlanner,
                 orchestratorExecutor = s.orchestratorExecutor,
-                onRefresh = { Thread { runCatching { s.loadModels(force = true) } }.start() },
+                agyExtras = s.backendId == Backends.DEFAULT_ID,
+                onRefresh = {
+                    if (s.backendId == Backends.DEFAULT_ID) {
+                        Thread { runCatching { s.loadModels(force = true) } }.start()
+                    } else {
+                        // 非 agy 后端：重连一次并刷新当前会话的模型表（session/new 会带回 availableModels）
+                        s.warmupAcp()
+                    }
+                },
                 onApplyOrchestrator = { plannerId, executorId ->
                     s.updateCliSettings(
                         orchestratorPlanner = plannerId,

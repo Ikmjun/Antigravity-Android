@@ -46,20 +46,33 @@ import com.itos.coui.theme.CouiTheme
 internal data class ModelTierOption(val id: String, val tierLabel: String, val order: Int)
 internal data class ModelFamilyGroup(val title: String, val sortKey: Int, val options: List<ModelTierOption>)
 
+/** 尾部的 `[low]` / `[high]`（Codex 的 modelId 形如 gpt-6.3-astra[high]）。 */
+private val MODEL_BRACKET_TIER = Regex("""^(.*?)\[([A-Za-z0-9_-]+)]$""")
+
+private val MODEL_TIER_LABELS = mapOf(
+    "minimal" to ("Minimal" to 0),
+    "low" to ("Low" to 1),
+    "medium" to ("Medium" to 2),
+    "high" to ("High" to 3),
+    "xhigh" to ("XHigh" to 4),
+    "max" to ("Max" to 5),
+    "ultra" to ("Ultra" to 6),
+    "persistent" to ("Persistent" to 7),
+)
+
 internal fun groupModelsForSheet(models: List<String>): List<ModelFamilyGroup> {
-    val tierNames = mapOf(
-        "low" to ("Low" to 1),
-        "medium" to ("Medium" to 2),
-        "high" to ("High" to 3),
-        "xhigh" to ("XHigh" to 4),
-    )
+    val tierNames = MODEL_TIER_LABELS
     val grouped = linkedMapOf<String, MutableList<ModelTierOption>>()
     for (id in models) {
         if (id.contains("orchestrator", ignoreCase = true)) continue
-        val parts = id.split("-")
-        val last = parts.lastOrNull()?.lowercase()
+        // 两种写法：agy 的 gemini-4-neon-high（-tier 结尾）；codex 的 gpt-6.3-astra[high]（[tier] 结尾）
+        val bracket = MODEL_BRACKET_TIER.find(id)?.groupValues
+        val base = bracket?.get(1) ?: id
+        val parts = base.split("-").filter { it.isNotBlank() }
+        val last = (bracket?.get(2) ?: parts.lastOrNull())?.lowercase()
+        val fromBracket = bracket != null
         val tierInfo = tierNames[last]
-        val familyTitle = if (parts.size >= 2 && tierInfo != null) {
+        val familyTitle = if (!fromBracket && parts.size >= 2 && tierInfo != null) {
             joinModelFamilyParts(parts.dropLast(1))
         } else {
             joinModelFamilyParts(parts)
@@ -103,6 +116,8 @@ internal fun ModelPickerSheet(
     selectedModel: String,
     orchestratorPlanner: String = "",
     orchestratorExecutor: String = "",
+    /** 是否是 agy 后端：只有 agy 才有「自动（Antigravity 推荐）」入口和 Orchestrator 双模型编排。 */
+    agyExtras: Boolean = true,
     onRefresh: () -> Unit = {},
     onApplyOrchestrator: (plannerId: String, executorId: String) -> Unit = { _, _ -> },
     onSelect: (String) -> Unit,
@@ -169,10 +184,10 @@ internal fun ModelPickerSheet(
                 )
             }
 
-            // 1. 自动默认（Antigravity 推荐）
+            // 1. 自动默认（Antigravity 推荐）——只有 agy 后端有
             val autoSelected = selectedModel.isBlank()
             val cardShape = CouiShape(16.dp, 3f)
-            Row(
+            if (agyExtras) Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(cardShape)
@@ -264,166 +279,168 @@ internal fun ModelPickerSheet(
                 }
             }
 
-            // 3. Orchestrator（规划 + 执行）专属配置卡片
-            val isOrchExpanded = expandedFamily == "Orchestrator"
-            val orchBg = if (isOrchSelected || isOrchExpanded) cs.accent.copy(alpha = 0.08f) else cs.onSurface.copy(alpha = 0.045f)
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(orchBg)
-                    .then(if (isOrchSelected) Modifier.border(1.4.dp, cs.accent, cardShape) else Modifier)
-                    .clickable {
-                        expandedFamily = if (expandedFamily == "Orchestrator") null else "Orchestrator"
-                    }
-                    .animateContentSize(CouiMotion.ContentSizeSpring)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+            // 3. Orchestrator（规划 + 执行）专属配置卡片——只有 agy 后端的双模型编排才有
+            if (agyExtras) {
+                val isOrchExpanded = expandedFamily == "Orchestrator"
+                val orchBg = if (isOrchSelected || isOrchExpanded) cs.accent.copy(alpha = 0.08f) else cs.onSurface.copy(alpha = 0.045f)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(cardShape)
+                        .background(orchBg)
+                        .then(if (isOrchSelected) Modifier.border(1.4.dp, cs.accent, cardShape) else Modifier)
+                        .clickable {
+                            expandedFamily = if (expandedFamily == "Orchestrator") null else "Orchestrator"
+                        }
+                        .animateContentSize(CouiMotion.ContentSizeSpring)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
-                    ModelBrandIcon(modelId = "orchestrator", size = 20.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Orchestrator",
-                        kind = CouiTextKind.ItemTitle,
-                        color = if (isOrchSelected) cs.accent else cs.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "规划+执行 " + if (isOrchExpanded) "⌃" else "⌄",
-                        kind = CouiTextKind.GroupFooter,
-                        color = if (isOrchSelected) cs.accent else cs.onSurfaceVariant,
-                    )
-                }
-                if (isOrchExpanded) {
-                    Spacer(Modifier.height(14.dp))
-                    Text(text = "规划模型", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
                     Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ORCH_PLANNERS.forEachIndexed { idx, (label, prefix) ->
-                            val active = plannerModelIdx == idx
-                            val pillShape = CouiShape(12.dp, 3f)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(pillShape)
-                                    .background(if (active) cs.accent else cs.card)
-                                    .then(if (!active) Modifier.border(0.7.dp, cs.outlineVariant.copy(alpha = 0.35f), pillShape) else Modifier)
-                                    .clickable { plannerModelIdx = idx }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                ModelBrandIcon(modelId = prefix, size = 14.dp)
-                                Spacer(Modifier.width(6.dp))
+                        ModelBrandIcon(modelId = "orchestrator", size = 20.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Orchestrator",
+                            kind = CouiTextKind.ItemTitle,
+                            color = if (isOrchSelected) cs.accent else cs.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "规划+执行 " + if (isOrchExpanded) "⌃" else "⌄",
+                            kind = CouiTextKind.GroupFooter,
+                            color = if (isOrchSelected) cs.accent else cs.onSurfaceVariant,
+                        )
+                    }
+                    if (isOrchExpanded) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(text = "规划模型", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ORCH_PLANNERS.forEachIndexed { idx, (label, prefix) ->
+                                val active = plannerModelIdx == idx
+                                val pillShape = CouiShape(12.dp, 3f)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(pillShape)
+                                        .background(if (active) cs.accent else cs.card)
+                                        .then(if (!active) Modifier.border(0.7.dp, cs.outlineVariant.copy(alpha = 0.35f), pillShape) else Modifier)
+                                        .clickable { plannerModelIdx = idx }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                ) {
+                                    ModelBrandIcon(modelId = prefix, size = 14.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = label,
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = if (active) Color.White else cs.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ORCH_TIERS.forEachIndexed { idx, (label, _) ->
+                                val active = plannerTierIdx == idx
+                                val pillShape = CouiShape(10.dp, 3f)
                                 Text(
                                     text = label,
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = if (active) Color.White else cs.onSurface,
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = if (active) cs.accent else cs.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(pillShape)
+                                        .background(if (active) cs.accent.copy(alpha = 0.14f) else cs.card)
+                                        .border(
+                                            width = if (active) 1.2.dp else 0.7.dp,
+                                            color = if (active) cs.accent else cs.outlineVariant.copy(alpha = 0.35f),
+                                            shape = pillShape,
+                                        )
+                                        .clickable { plannerTierIdx = idx }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                             }
                         }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ORCH_TIERS.forEachIndexed { idx, (label, _) ->
-                            val active = plannerTierIdx == idx
-                            val pillShape = CouiShape(10.dp, 3f)
-                            Text(
-                                text = label,
-                                kind = CouiTextKind.GroupFooter,
-                                color = if (active) cs.accent else cs.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clip(pillShape)
-                                    .background(if (active) cs.accent.copy(alpha = 0.14f) else cs.card)
-                                    .border(
-                                        width = if (active) 1.2.dp else 0.7.dp,
-                                        color = if (active) cs.accent else cs.outlineVariant.copy(alpha = 0.35f),
-                                        shape = pillShape,
+
+                        Spacer(Modifier.height(14.dp))
+                        Divider()
+                        Spacer(Modifier.height(14.dp))
+
+                        Text(text = "执行模型", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ORCH_EXECUTORS.forEachIndexed { idx, (label, prefix) ->
+                                val active = executorModelIdx == idx
+                                val pillShape = CouiShape(12.dp, 3f)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(pillShape)
+                                        .background(if (active) cs.accent else cs.card)
+                                        .then(if (!active) Modifier.border(0.7.dp, cs.outlineVariant.copy(alpha = 0.35f), pillShape) else Modifier)
+                                        .clickable { executorModelIdx = idx }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                ) {
+                                    ModelBrandIcon(modelId = prefix, size = 14.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = label,
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = if (active) Color.White else cs.onSurface,
                                     )
-                                    .clickable { plannerTierIdx = idx }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
+                                }
+                            }
                         }
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    Divider()
-                    Spacer(Modifier.height(14.dp))
-
-                    Text(text = "执行模型", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ORCH_EXECUTORS.forEachIndexed { idx, (label, prefix) ->
-                            val active = executorModelIdx == idx
-                            val pillShape = CouiShape(12.dp, 3f)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(pillShape)
-                                    .background(if (active) cs.accent else cs.card)
-                                    .then(if (!active) Modifier.border(0.7.dp, cs.outlineVariant.copy(alpha = 0.35f), pillShape) else Modifier)
-                                    .clickable { executorModelIdx = idx }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                ModelBrandIcon(modelId = prefix, size = 14.dp)
-                                Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ORCH_TIERS.forEachIndexed { idx, (label, _) ->
+                                val active = executorTierIdx == idx
+                                val pillShape = CouiShape(10.dp, 3f)
                                 Text(
                                     text = label,
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = if (active) Color.White else cs.onSurface,
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = if (active) cs.accent else cs.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(pillShape)
+                                        .background(if (active) cs.accent.copy(alpha = 0.14f) else cs.card)
+                                        .border(
+                                            width = if (active) 1.2.dp else 0.7.dp,
+                                            color = if (active) cs.accent else cs.outlineVariant.copy(alpha = 0.35f),
+                                            shape = pillShape,
+                                        )
+                                        .clickable { executorTierIdx = idx }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                             }
                         }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ORCH_TIERS.forEachIndexed { idx, (label, _) ->
-                            val active = executorTierIdx == idx
-                            val pillShape = CouiShape(10.dp, 3f)
-                            Text(
-                                text = label,
-                                kind = CouiTextKind.GroupFooter,
-                                color = if (active) cs.accent else cs.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clip(pillShape)
-                                    .background(if (active) cs.accent.copy(alpha = 0.14f) else cs.card)
-                                    .border(
-                                        width = if (active) 1.2.dp else 0.7.dp,
-                                        color = if (active) cs.accent else cs.outlineVariant.copy(alpha = 0.35f),
-                                        shape = pillShape,
-                                    )
-                                    .clickable { executorTierIdx = idx }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
 
-                    Spacer(Modifier.height(16.dp))
-                    val pName = ORCH_PLANNERS[plannerModelIdx].first
-                    val pTier = ORCH_TIERS[plannerTierIdx].first
-                    val eName = ORCH_EXECUTORS[executorModelIdx].first
-                    val eTier = ORCH_TIERS[executorTierIdx].first
-                    val pId = "${ORCH_PLANNERS[plannerModelIdx].second}-${ORCH_TIERS[plannerTierIdx].second}"
-                    val eId = "${ORCH_EXECUTORS[executorModelIdx].second}-${ORCH_TIERS[executorTierIdx].second}"
-                    Button(
-                        text = "应用 · $pName $pTier + $eName $eTier",
-                        style = CouiButtonStyle.Primary,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { onApplyOrchestrator(pId, eId) },
-                    )
+                        Spacer(Modifier.height(16.dp))
+                        val pName = ORCH_PLANNERS[plannerModelIdx].first
+                        val pTier = ORCH_TIERS[plannerTierIdx].first
+                        val eName = ORCH_EXECUTORS[executorModelIdx].first
+                        val eTier = ORCH_TIERS[executorTierIdx].first
+                        val pId = "${ORCH_PLANNERS[plannerModelIdx].second}-${ORCH_TIERS[plannerTierIdx].second}"
+                        val eId = "${ORCH_EXECUTORS[executorModelIdx].second}-${ORCH_TIERS[executorTierIdx].second}"
+                        Button(
+                            text = "应用 · $pName $pTier + $eName $eTier",
+                            style = CouiButtonStyle.Primary,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onApplyOrchestrator(pId, eId) },
+                        )
+                    }
                 }
             }
         }
@@ -449,7 +466,17 @@ internal fun splitModelFamilyAndTier(id: String): Pair<String, String> {
         "medium" to "Medium",
         "high" to "High",
         "xhigh" to "XHigh",
+        "max" to "Max",
+        "ultra" to "Ultra",
+        "persistent" to "Persistent",
     )
+    // codex 的 modelId 形如 gpt-6.3-astra[high]：方括号里是档位
+    val bracket = MODEL_BRACKET_TIER.find(id)?.groupValues
+    if (bracket != null) {
+        val base = bracket[1].split("-").filter { it.isNotBlank() }
+        val tier = tierMap[bracket[2].lowercase()] ?: bracket[2]
+        return joinModelFamilyParts(base) to tier
+    }
     val parts = id.split("-").filter { it.isNotBlank() }
     val last = parts.lastOrNull()?.lowercase()
     return if (parts.size >= 2 && last in tierMap) {

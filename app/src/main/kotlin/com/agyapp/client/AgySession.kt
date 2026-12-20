@@ -381,15 +381,18 @@ class AgySession(internal val context: Context) {
 
     init {
         val prefs = context.getSharedPreferences("agy", 0)
-        model = prefs.getString("model", "gemini-4-neon-medium")
-            ?: "gemini-4-neon-medium"
+        backendId = Backends.activeId(context)
+        // 模型按后端分开记：agy 用旧的 "model" 键；其它后端用 "model_<backendId>"，
+        // 没选过就留空，等 session/new 返回的 currentModelId 填上（不能把 agy 的模型名带给别的后端）。
+        model = savedModelFor(backendId).ifEmpty {
+            if (backendId == Backends.DEFAULT_ID) "gemini-4-neon-medium" else ""
+        }
         version = prefs.getString("cli_version", "") ?: ""
         splitMode = prefs.getBoolean("split_mode", true)
         superIslandEnabled = prefs.getBoolean("super_island_enabled", true)
         virtualDisplayMode = prefs.getBoolean("virtual_display_mode", false)
         themeMode = prefs.getInt("theme_mode", 0)
         fontScale = prefs.getFloat("font_scale", 1.0f)
-        backendId = Backends.activeId(context)
         loadCustomWorkspaces(prefs.getString("custom_workspaces", null))
         loadSavedFlows(prefs.getString("saved_flows", null))
         loadCliSettingsFromPrefs(prefs)
@@ -517,15 +520,22 @@ class AgySession(internal val context: Context) {
         workIndex = s.workspace
         contextUsed = s.contextUsed
         contextLimit = s.contextLimit.coerceAtLeast(1)
-        s.model?.let { model = it }
+        // 只接受「属于当前后端」的会话模型：别的后端的会话模型名不能盖到当前后端上
+        val sessBackend = s.backend.ifEmpty { Backends.DEFAULT_ID }
+        if (sessBackend == backendId) {
+            s.model?.takeIf { it.isNotEmpty() }?.let { model = it }
+        }
         // 一次性换掉整条消息列表：不加事务的话 clear 和 addAll 会各触发一轮重组，
         // 大会话切进来时会白掉两帧
         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
             turns.clear()
             turns.addAll(s.turns)
         }
-        if (model.isNotEmpty()) acpSessions[id]?.let { sid ->
-            client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", model))
+        if (model.isNotEmpty() && sessBackend == backendId && (models.isEmpty() || model in models)) {
+            acpSessions[id]?.let { sid ->
+                client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", model))
+                acpModelSynced[sid] = model
+            }
         }
         save()
     }
@@ -926,11 +936,34 @@ class AgySession(internal val context: Context) {
 
     fun pickModel(id: String) {
         model = id
-        context.getSharedPreferences("agy", 0).edit().putString("model", id).apply()
+        rememberModelFor(backendId, id)
         current()?.let { it.model = id; save() }
         if (!Backends.active(context).cap(Backends.CAP_MODELS)) return
+        // 模型不在当前后端可用列表里就不下发（避免把 agy 的模型名发给 codex/claude）
+        if (models.isNotEmpty() && id !in models) return
         val sid = acpSessions[currentId] ?: return
         client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", id))
+        acpModelSynced[sid] = id
+    }
+
+    /** 记住某后端的模型选择：agy 沿用旧键 "model"（兼容老逻辑），其它后端各用 "model_<id>"。 */
+    internal fun rememberModelFor(backend: String, id: String) {
+        if (id.isEmpty()) return
+        val ed = context.getSharedPreferences("agy", 0).edit()
+        ed.putString(if (backend == Backends.DEFAULT_ID) "model" else "model_$backend", id)
+        ed.apply()
+    }
+
+    internal fun savedModelFor(backend: String): String =
+        context.getSharedPreferences("agy", 0)
+            .getString(if (backend == Backends.DEFAULT_ID) "model" else "model_$backend", null)
+            .orEmpty()
+
+    /** 由 ensureSession 在拿到后端模型表后调用：当前后端 = 该后端时更新内存模型并记住。 */
+    internal fun adoptModelForBackend(backend: String, id: String) {
+        if (backend != backendId || id.isEmpty()) return
+        if (model != id) model = id
+        rememberModelFor(backend, id)
     }
 
     fun resolveDarkTheme(systemDark: Boolean): Boolean = when (themeMode) {
@@ -1091,10 +1124,12 @@ class AgySession(internal val context: Context) {
         acpState = "未连接"
     }
 
-    /** 切换 AI 后端：停掉旧 ACP 进程、清会话映射，后台预热新后端。 */
+    /** 切换 AI 后端：停掉旧 ACP 进程、清会话映射与模型表，后台预热新后端（连上 + 取模型表）。 */
     fun switchBackend(id: String) {
         if (id == backendId) return
         val spec = Backends.allSpecs(context).firstOrNull { it.id == id } ?: return
+        // 先把当前后端的模型选择记下来，再换到新后端自己的模型
+        if (model.isNotEmpty()) rememberModelFor(backendId, model)
         backendId = spec.id
         Backends.setActive(context, spec.id)
         acpSessions.clear()
@@ -1103,6 +1138,7 @@ class AgySession(internal val context: Context) {
         acpState = "未连接"
         models.clear()
         modelDisplayNames.clear()
+        model = savedModelFor(spec.id)
         save()
         warmupAcp()
     }

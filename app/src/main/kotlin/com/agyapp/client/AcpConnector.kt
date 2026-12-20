@@ -391,10 +391,22 @@ fun AgySession.loadRecentLogs(onResult: (String) -> Unit) {
 
     // ---------- ACP ----------
 
-    /** App 启动后后台静默预热常驻 ACP 进程，消除首条消息冷启动等待。 */
+    /** App 启动后后台静默预热常驻 ACP 进程，消除首条消息冷启动等待。
+     *  agy：只 initialize；其它后端（codex/claude…）顺带把当前会话 session/new 一次，
+     *  这样模型表（availableModels/currentModelId）不用等到第一条消息才有。 */
 fun AgySession.warmupAcp() {
         Thread {
-            runCatching { ensureClient() }
+            runCatching {
+                if (ensureClient() && Backends.activeId(context) != Backends.DEFAULT_ID) {
+                    // 等会话表加载完再建会话，避免冷启动时 sessions 还是空的
+                    var waited = 0
+                    while (!sessionsLoaded && waited < 40) {
+                        Thread.sleep(150)
+                        waited++
+                    }
+                    current()?.let { ensureSession(it) }
+                }
+            }
         }.start()
     }
 
@@ -473,6 +485,7 @@ internal fun AgySession.ensureClient(): Boolean {
         return true
     }
 
+@Synchronized
 internal fun AgySession.ensureSession(session: Session, promptHint: String = ""): String? {
         acpSessions[session.id]?.let { return it }
         val spec = Backends.active(context)
@@ -516,7 +529,7 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         if (resp == null) {
             lastSessionFailure = "会话请求超时：$method 在 20 秒内没有返回"
             main.post { acpState = "会话请求超时（$method）" }
-            if (models.isEmpty() && spec.cap(Backends.CAP_MODELS)) ioPool.execute { runCatching { loadModels() } }
+            if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
             return null
         }
         val res = resp.optJSONObject("result") ?: run {
@@ -529,7 +542,7 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
                 else -> "服务端没有返回会话数据（响应缺少 result 字段）"
             }
             main.post { acpState = if (msg.isNotEmpty()) "会话建立失败：$msg" else "会话建立失败" }
-            if (models.isEmpty() && spec.cap(Backends.CAP_MODELS)) ioPool.execute { runCatching { loadModels() } }
+            if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
             return null
         }
         val sid = res.optString("sessionId").ifEmpty {
@@ -539,34 +552,62 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         acpSessions[session.id] = sid
         session.agyId = sid
         session.backend = spec.id
-        res.optJSONObject("models")?.optJSONArray("availableModels")?.let { arr ->
-            val list = mutableListOf<String>()
-            val names = mutableMapOf<String, String>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                val mid = obj.optString("modelId")
-                val dname = obj.optString("name")
-                if (mid.isNotEmpty()) {
-                    list.add(mid)
-                    if (dname.isNotEmpty()) names[mid] = dname
-                }
-            }
-            main.post {
-                if (names.isNotEmpty()) modelDisplayNames.putAll(names)
-                if (list.isNotEmpty()) {
-                    models.clear()
-                    models.addAll(list)
+        // 后端返回的模型表：agy 和 codex 都是 {models:{availableModels:[{modelId,name}], currentModelId}}
+        val availList = mutableListOf<String>()
+        val availNames = mutableMapOf<String, String>()
+        var currentFromServer = ""
+        res.optJSONObject("models")?.let { m ->
+            currentFromServer = m.optString("currentModelId")
+            m.optJSONArray("availableModels")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val mid = obj.optString("modelId")
+                    val dname = obj.optString("name")
+                    if (mid.isNotEmpty()) {
+                        availList.add(mid)
+                        if (dname.isNotEmpty()) availNames[mid] = dname
+                    }
                 }
             }
         }
-        if (models.isEmpty() && spec.cap(Backends.CAP_MODELS)) ioPool.execute { runCatching { loadModels() } }
-        val wanted = session.model ?: model
-        if (wanted.isNotEmpty() && spec.cap(Backends.CAP_MODELS)) {
-            if (acpModelSynced[sid] != wanted) {
-                client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))
-                acpModelSynced[sid] = wanted
+        if (availList.isNotEmpty()) {
+            main.post {
+                modelDisplayNames.putAll(availNames)
+                models.clear()
+                models.addAll(availList)
             }
-            session.model = wanted
+        }
+        // antigravity models 兜底只对 agy 有效；其它后端的模型只来自上面的 session 模型表
+        if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
+        if (spec.id == Backends.DEFAULT_ID) {
+            val wanted = session.model?.takeIf { it.isNotEmpty() } ?: model
+            if (wanted.isNotEmpty()) {
+                if (acpModelSynced[sid] != wanted) {
+                    client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))
+                    acpModelSynced[sid] = wanted
+                }
+                session.model = wanted
+            }
+        } else {
+            // 其它后端：只能用它自己给出的模型 id（如 gpt-6.3-astra[low]）；
+            // 会话里旧模型（agy 的）或空值一律回落到后端默认的 currentModelId。
+            var wanted = session.model?.takeIf { it.isNotEmpty() } ?: model
+            if (availList.isNotEmpty() && wanted !in availList) {
+                val fallback = currentFromServer.takeIf { it.isNotEmpty() && it in availList } ?: availList.first()
+                android.util.Log.i("agy", "[ACP.model] '$wanted' 不在 ${spec.id} 的模型表，改用 $fallback")
+                wanted = fallback
+            }
+            if (wanted.isNotEmpty()) {
+                if (wanted != currentFromServer && acpModelSynced[sid] != wanted) {
+                    client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))
+                    acpModelSynced[sid] = wanted
+                } else if (wanted == currentFromServer) {
+                    acpModelSynced[sid] = wanted
+                }
+                session.model = wanted
+                val picked = wanted
+                main.post { adoptModelForBackend(spec.id, picked) }
+            }
         }
         return sid
     }
