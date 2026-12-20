@@ -96,7 +96,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                     val runner = if (spec.viaLinux) "Linux 环境 · " else ""
                     val status = when {
                         spec.id == Backends.DEFAULT_ID -> "内置运行时"
-                        ok -> runner + "已找到命令" + if (spec.id in loggedIn) " · 已登录" else
+                        ok -> runner + "已找到命令" + if (spec.id in loggedIn) " · 已配置凭据" else
                             if (Backends.supportsLogin(spec)) " · 未登录" else ""
                         else -> runner + "未找到命令：${spec.command}"
                     }
@@ -318,13 +318,14 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
         ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
                 Text(
-                    text = if (failed) "保存失败，请检查密钥和 Linux 内的 Codex CLI。"
-                        else "OpenAI API Key 将保存在该后端独立 HOME。API 单独计费，保存时不验证额度。",
+                    text = if (failed) "保存失败，请检查密钥、Linux 环境和后端命令。"
+                        else if (spec.id == "claude") "Anthropic API Key 将保存在 Claude 独立 HOME，优先于原有登录。API 单独计费，保存时不验证密钥。"
+                        else "OpenAI API Key 将保存在 Codex 独立 HOME。API 单独计费，保存时不验证密钥。",
                     kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant,
                 )
                 if (!saving) {
                     FieldBox(key, "API Key", cs, secret = true) { key = it; failed = false }
-                    Button(text = "使用浏览器登录", style = CouiButtonStyle.Secondary, onClick = {
+                    if (spec.id == "codex") Button(text = "使用浏览器登录", style = CouiButtonStyle.Secondary, onClick = {
                         keySpec = null
                         loginSpec = spec
                         loginLines = emptyList()

@@ -64,7 +64,7 @@ object Backends {
         ),
         BackendSpec(
             "claude", "Claude Code（claude-code-acp）", "claude-code-acp", emptyList(), setOf(CAP_MODELS),
-            "在 Linux 环境安装：npm i -g @zed-industries/claude-code-acp，并先 claude 登录",
+            "在 Linux 环境安装：npm i -g @zed-industries/claude-code-acp，可配置 Anthropic API Key",
             viaLinux = true,
         ),
         BackendSpec(
@@ -241,7 +241,17 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
             return "exec ${shq(spec.command)}" + (if (args.isNotEmpty()) " $args" else "")
         }
         val runner = ensureLinuxRunner(ctx)
-        val parts = (listOf("/system/bin/sh", runner, spec.id, spec.command) + spec.args)
+        val command = if (spec.id == "claude" && spec.builtin) {
+            listOf("sh", "-c", """
+                key="${'$'}HOME/.agyapp-api-key"
+                if [ -s "${'$'}key" ]; then
+                    ANTHROPIC_API_KEY=$(cat "${'$'}key") || exit 1
+                    export ANTHROPIC_API_KEY
+                fi
+                exec claude-code-acp
+            """.trimIndent())
+        } else listOf(spec.command) + spec.args
+        val parts = (listOf("/system/bin/sh", runner, spec.id) + command)
             .joinToString(" ") { shq(it) }
         return "exec $parts"
     }
@@ -304,20 +314,34 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
     // ---------- 登录（Codex OAuth：codex login 启动本地 1455 回调服务器并打印登录链接） ----------
 
     /** 该后端是否支持在应用内一键登录。 */
-    fun supportsLogin(spec: BackendSpec): Boolean = spec.id == "codex" && spec.viaLinux
+    fun supportsLogin(spec: BackendSpec): Boolean = spec.builtin && spec.viaLinux && spec.id in setOf("codex", "claude")
 
     // 由 runner 在独立 HOME 内检查，应用 UID 无法直接读取 root 目录。
     fun isLoggedIn(ctx: Context, spec: BackendSpec): Boolean {
         if (!supportsLogin(spec)) return false
+        val check = if (spec.id == "claude") {
+            "sh -c " + shq("""test -s "${'$'}HOME/.agyapp-api-key" || test -s "${'$'}HOME/.claude/.credentials.json" """)
+        } else "codex login status"
         return runCatching {
-            val p = RuntimeEnv.exec("/system/bin/sh ${shq(ensureLinuxRunner(ctx))} codex codex login status >/dev/null 2>&1")
+            val p = RuntimeEnv.exec("/system/bin/sh ${shq(ensureLinuxRunner(ctx))} ${shq(spec.id)} $check >/dev/null 2>&1")
             p.waitFor() == 0
         }.getOrDefault(false)
     }
 
     fun saveKey(ctx: Context, spec: BackendSpec, key: String): Boolean {
         require(supportsLogin(spec) && key.isNotBlank() && key.none { it.isWhitespace() })
-        val cmd = "codex login --with-api-key"
+        val cmd = if (spec.id == "claude") {
+            "sh -c " + shq("""
+                set -eu
+                umask 077
+                cd "${'$'}HOME"
+                tmp=$(mktemp .agyapp-key.XXXXXX)
+                trap 'rm -f "${'$'}tmp"' EXIT
+                cat > "${'$'}tmp"
+                test -s "${'$'}tmp"
+                mv -fT "${'$'}tmp" .agyapp-api-key
+            """.trimIndent())
+        } else "codex login --with-api-key"
         val p = RuntimeEnv.exec("/system/bin/sh ${shq(ensureLinuxRunner(ctx))} ${shq(spec.id)} $cmd >/dev/null 2>&1")
         return try {
             p.outputStream.bufferedWriter().use { it.write(key) }
