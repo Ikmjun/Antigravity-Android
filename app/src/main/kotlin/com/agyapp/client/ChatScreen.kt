@@ -917,6 +917,9 @@ fun AgyScreen(
                                             onRegenerate = { s.regenerate() },
                                             onOpenModelPicker = { modelPicker = true },
                                             onOpenSettings = onOpenSettings,
+                                            onOpenBackendLogin = if (s.backendId != Backends.DEFAULT_ID) {
+                                                { s.requestBackendLogin = s.backendId }
+                                            } else null,
                                         )
                                     }
                                 }

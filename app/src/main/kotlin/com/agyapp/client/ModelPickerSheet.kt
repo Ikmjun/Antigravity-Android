@@ -68,7 +68,7 @@ internal fun groupModelsForSheet(models: List<String>): List<ModelFamilyGroup> {
         // 两种写法：agy 的 gemini-4-neon-high（-tier 结尾）；codex 的 gpt-6.3-astra[high]（[tier] 结尾）
         val bracket = MODEL_BRACKET_TIER.find(id)?.groupValues
         val base = bracket?.get(1) ?: id
-        val parts = base.split("-").filter { it.isNotBlank() }
+        val parts = base.replace('/', '-').split("-").filter { it.isNotBlank() }
         val last = (bracket?.get(2) ?: parts.lastOrNull())?.lowercase()
         val fromBracket = bracket != null
         val tierInfo = tierNames[last]
@@ -473,11 +473,11 @@ internal fun splitModelFamilyAndTier(id: String): Pair<String, String> {
     // codex 的 modelId 形如 gpt-6.3-astra[high]：方括号里是档位
     val bracket = MODEL_BRACKET_TIER.find(id)?.groupValues
     if (bracket != null) {
-        val base = bracket[1].split("-").filter { it.isNotBlank() }
+        val base = bracket[1].replace('/', '-').split("-").filter { it.isNotBlank() }
         val tier = tierMap[bracket[2].lowercase()] ?: bracket[2]
         return joinModelFamilyParts(base) to tier
     }
-    val parts = id.split("-").filter { it.isNotBlank() }
+    val parts = id.replace('/', '-').split("-").filter { it.isNotBlank() }
     val last = parts.lastOrNull()?.lowercase()
     return if (parts.size >= 2 && last in tierMap) {
         joinModelFamilyParts(parts.dropLast(1)) to (tierMap[last] ?: "")

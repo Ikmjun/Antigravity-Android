@@ -102,6 +102,8 @@ internal fun TurnRow(
     onRegenerate: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    /** 非 agy 后端：错误卡快捷条显示「去登录」，直接打开当前后端的登录弹窗。 */
+    onOpenBackendLogin: (() -> Unit)? = null,
 ) {
     if (turn.role != Role.User && turn.tools.isEmpty() && turn.imagePaths.isEmpty() && turn.imagePath == null) {
         val trimmed = turn.text.trim()
@@ -654,7 +656,12 @@ internal fun TurnRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MessageActionChip(icon = CouiIcons.Outlined.WandSpark, label = "切换模型", tint = cs.accent, onClick = onOpenModelPicker)
-                MessageActionChip(icon = CouiIcons.Filled.UserCircle, label = "切换账号", tint = cs.accent, onClick = onOpenSettings)
+                val loginCb = onOpenBackendLogin
+                if (loginCb != null) {
+                    MessageActionChip(icon = CouiIcons.Filled.UserCircle, label = "去登录", tint = cs.accent, onClick = loginCb)
+                } else {
+                    MessageActionChip(icon = CouiIcons.Filled.UserCircle, label = "切换账号", tint = cs.accent, onClick = onOpenSettings)
+                }
             }
         }
 

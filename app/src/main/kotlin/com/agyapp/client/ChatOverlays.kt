@@ -391,6 +391,15 @@ internal fun ChatOverlayHost(
                 }
             }
 
+            // 非 agy 后端的「去登录」：直接从聊天页弹出该后端的登录/凭据弹窗
+            val loginReqId = s.requestBackendLogin
+            val loginReqSpec = remember(loginReqId) {
+                loginReqId?.let { id -> Backends.allSpecs(ctx).firstOrNull { it.id == id } }
+            }
+            if (loginReqId != null && loginReqSpec != null) {
+                BackendLoginDialog(s, loginReqSpec) { s.requestBackendLogin = null }
+            }
+
             state.previewImage?.let { path ->
                 ImagePreviewOverlay(path) { state.previewImage = null }
             }

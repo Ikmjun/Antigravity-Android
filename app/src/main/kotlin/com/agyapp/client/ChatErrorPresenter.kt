@@ -139,8 +139,8 @@ internal object ChatErrorPresenter {
                 kind = kind,
                 title = "会话建立失败",
                 detail = buildString {
-                    append("无法与 Antigravity 建立会话，常见原因：\n")
-                    append("· 账号未登录或登录已失效 —— 到设置里确认账号状态\n")
+                    append("无法与当前 AI 后端建立会话，常见原因：\n")
+                    append("· 未登录或凭据已失效 —— 点「去登录」重新登录当前后端\n")
                     append("· CLI 进程异常退出 —— 重新发一次消息会自动重启\n")
                     append("· 网络中断或代理不可用 —— 检查网络后重试")
                     // 把服务端给的原始原因带在详情里，方便对照排查

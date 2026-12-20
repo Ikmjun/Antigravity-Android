@@ -67,11 +67,8 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
     var installing by remember { mutableStateOf<String?>(null) }
     var installMsg by remember { mutableStateOf("") }
     var loggedIn by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var keySpec by remember { mutableStateOf<BackendSpec?>(null) }
-    var loginSpec by remember { mutableStateOf<BackendSpec?>(null) }
-    var loginLines by remember { mutableStateOf<List<String>>(emptyList()) }
-    var loginUrl by remember { mutableStateOf<String?>(null) }
-    var loginDone by remember { mutableStateOf<String?>(null) }
+    /** 正在打开登录弹窗的后端（null = 无）。 */
+    var loginTarget by remember { mutableStateOf<BackendSpec?>(null) }
 
     LaunchedEffect(refresh, s.backendId) {
         specs = Backends.allSpecs(ctx)
@@ -105,8 +102,12 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                     val status = when {
                         spec.id == Backends.DEFAULT_ID -> "内置运行时"
                         spec.id !in installed -> "正在检测…"
-                        ok -> runner + "已找到命令" + if (spec.id in loggedIn) " · 已配置凭据" else
-                            if (Backends.supportsLogin(spec)) " · 未登录" else ""
+                        ok -> runner + "已找到命令" + when {
+                            spec.id in loggedIn -> " · 已配置凭据"
+                            spec.id == "opencode" -> " · 免登录可用（自带免费模型）"
+                            Backends.supportsLogin(spec) -> " · 未登录"
+                            else -> ""
+                        }
                         else -> runner + "未找到命令：${spec.command}"
                     }
                     Item(
@@ -147,11 +148,13 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                                     )
                                 } else if (ok && Backends.supportsLogin(spec)) {
                                     Button(
-                                        text = if (spec.id in loggedIn) "重新登录" else "登录",
-                                        style = CouiButtonStyle.Secondary,
-                                        onClick = {
-                                            keySpec = spec
+                                        text = when {
+                                            spec.id == "opencode" -> if (spec.id in loggedIn) "修改凭据" else "配置凭据"
+                                            spec.id in loggedIn -> "重新登录"
+                                            else -> "登录"
                                         },
+                                        style = CouiButtonStyle.Secondary,
+                                        onClick = { loginTarget = spec },
                                     )
                                 }
                                 if (active) {
@@ -305,7 +308,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                 Item(
                     title = {
                         Text(
-                            text = "Codex / Claude Code / Gemini 等预设跑在 agy 自己的独立 Linux 环境（设置 → Linux 独立环境，Ubuntu 24.04 ARM64）里，按需下载不内置进安装包；需要用 node/npm 在 Linux 环境里装对应 ACP 适配器（codex-acp / claude-code-acp）并登录。各后端 HOME 独立（Linux 内 /root/.agyapp-backends/<id>），登录态互不影响。",
+                            text = "Codex / Claude Code / Gemini CLI / OpenCode / Qwen / Pi 六个预设跑在 agy 自己的独立 Linux 环境（设置 → Linux 独立环境，Ubuntu 24.04 ARM64）里，按需下载不内置进安装包：点「安装适配器」用 npm 装对应的 ACP 包，再点「登录」填对应提供方的凭据。各后端 HOME 独立（Linux 内 /root/.agyapp-backends/<id>），登录态互不影响。",
                             kind = CouiTextKind.ItemSummary,
                             color = cs.onSurfaceVariant,
                         )
@@ -316,176 +319,10 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
         }
     }
 
-    keySpec?.let { spec ->
-        var key by remember { mutableStateOf("") }
-        var saving by remember { mutableStateOf(false) }
-        var failed by remember { mutableStateOf(false) }
-        val getOpenAiKey = spec.id == "codex" && key.isBlank()
-        LaunchedEffect(saving) {
-            if (!saving) return@LaunchedEffect
-            val input = key.trim()
-            key = ""
-            val saved = withContext(Dispatchers.IO) {
-                runCatching { Backends.saveKey(ctx, spec, input) }.getOrDefault(false)
-            }
-            saving = false
-            failed = !saved
-            if (saved) {
-                keySpec = null
-                refresh++
-                Toast.makeText(ctx, "密钥已保存，重启后端后生效", Toast.LENGTH_LONG).show()
-            }
+    loginTarget?.let { spec ->
+        BackendLoginDialog(s, spec) {
+            loginTarget = null
+            refresh += 1
         }
-        Dialog(
-            title = "登录 ${spec.label}",
-            onDismissRequest = { if (!saving) keySpec = null },
-            confirmAction = CouiDialogAction(
-                text = when {
-                    saving -> "保存中…"
-                    getOpenAiKey -> "获取 API Key"
-                    else -> "用 API Key 登录"
-                },
-                style = CouiButtonStyle.Primary,
-                onClick = {
-                    if (!saving) {
-                        if (getOpenAiKey) {
-                            val url = "https://platform.openai.com/api-keys"
-                            runCatching {
-                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            }.onFailure {
-                                Toast.makeText(ctx, "无法打开浏览器，请手动访问 $url", Toast.LENGTH_LONG).show()
-                            }
-                        } else {
-                            saving = true
-                        }
-                    }
-                },
-            ),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                Text(
-                    text = if (failed) "保存失败，请检查密钥、Linux 环境和后端命令。"
-                        else if (spec.id == "claude") "Anthropic API Key 将保存在 Claude 独立 HOME，优先于原有登录。API 单独计费，保存时不验证密钥。"
-                        else "已有 OpenAI API Key 可直接粘贴。也可以点「获取 API Key」，在网页创建后返回这里粘贴。密钥保存在 Codex 独立 HOME，API 单独计费，保存时不验证密钥。",
-                    kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant,
-                )
-                if (!saving) {
-                    FieldBox(key, "API Key", cs, secret = true) { key = it; failed = false }
-                    if (spec.id == "codex") Button(text = "使用浏览器登录", style = CouiButtonStyle.Secondary, onClick = {
-                        keySpec = null
-                        loginSpec = spec
-                        loginLines = emptyList()
-                        loginUrl = null
-                        loginDone = null
-                        val p = Backends.startLogin(
-                            ctx, spec,
-                            onLine = { line ->
-                                s.main.post {
-                                    loginLines = (loginLines + line).takeLast(30)
-                                    Regex("https://\\S+").find(line)?.value?.let { loginUrl = it }
-                                }
-                            },
-                            onExit = { code ->
-                                s.main.post {
-                                    loginDone = if (code == 0) "登录成功" else "登录未完成（退出码 $code）"
-                                    refresh += 1
-                                }
-                            },
-                        )
-                        if (p == null) loginDone = "无法启动登录进程"
-                    })
-                }
-            }
-        }
-    }
-
-    loginSpec?.let { spec ->
-        Dialog(
-            onDismissRequest = {
-                loginSpec = null
-                // 关掉弹窗时结束还在等回调的 codex login 进程（1455 端口随之释放）
-                Backends.stopLogin()
-            },
-            title = "登录 ${spec.label}",
-            confirmAction = CouiDialogAction(
-                text = if (loginUrl != null) "打开登录页" else "关闭",
-                style = CouiButtonStyle.Primary,
-                onClick = {
-                    val u = loginUrl
-                    if (u != null) {
-                        runCatching {
-                            ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(u))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    } else {
-                        loginSpec = null
-                        Backends.stopLogin()
-                    }
-                },
-            ),
-        ) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = loginDone ?: "在 agy 独立 Linux 环境里运行 codex login，完成后会自动写入登录态。",
-                    kind = CouiTextKind.ItemSummary,
-                    color = if (loginDone == "登录成功") cs.accent else cs.onSurfaceVariant,
-                )
-                if (loginUrl != null) {
-                    Text(
-                        text = "点下方「打开登录页」在浏览器完成授权，完成后回到这里即可。",
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-                if (loginLines.isNotEmpty()) {
-                    Text(
-                        text = loginLines.joinToString("\n"),
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FieldBox(
-    value: String,
-    placeholder: String,
-    cs: com.itos.coui.theme.CouiColorScheme,
-    singleLine: Boolean = true,
-    mono: Boolean = false,
-    secret: Boolean = false,
-    onValueChange: (String) -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-    ) {
-        if (value.isEmpty()) {
-            Text(text = placeholder, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = singleLine,
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
-            textStyle = TextStyle(
-                color = cs.onSurface,
-                fontSize = if (mono) 14.sp else 15.sp,
-                fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-            ),
-            cursorBrush = SolidColor(cs.accent),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
-        )
     }
 }

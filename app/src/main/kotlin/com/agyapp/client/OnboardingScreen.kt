@@ -317,7 +317,7 @@ fun OnboardingScreen(
                             },
                             summary = {
                                 Text(
-                                    text = "① Linux 独立环境（Ubuntu 24.04 ARM64）；② Node.js 20；③ npm 全局包：@agentclientprotocol/codex-acp（含 codex 本体）与 @zed-industries/claude-code-acp；④ 各后端自己的账号登录（如 codex login）。",
+                                    text = "① Linux 独立环境（Ubuntu 24.04 ARM64）；② Node.js 20；③ npm 全局包：@agentclientprotocol/codex-acp（含 codex 本体）与 @zed-industries/claude-code-acp；④ 各后端自己的账号登录（如 codex login / API Key）。其余预设（Gemini CLI、OpenCode、Qwen、Pi）可在「设置 → AI 后端」里逐个按需安装。",
                                     kind = CouiTextKind.ItemSummary,
                                     color = cs.onSurfaceVariant,
                                 )
@@ -338,8 +338,8 @@ fun OnboardingScreen(
                                     text = when {
                                         binsInstalling -> "正在 Linux 环境中 npm install…"
                                         binsMsg.isNotEmpty() -> binsMsg
-                                        binsReady == true -> "已安装：codex-acp、claude-code-acp"
-                                        else -> "在 Linux 环境里执行 npm i -g codex-acp claude-code-acp（需约 500 MB 空间）"
+                                        binsReady == true -> "已安装：codex-acp、claude-code-acp（Gemini / OpenCode / Qwen / Pi 在「设置 → AI 后端」按需安装）"
+                                        else -> "一键安装 codex-acp、claude-code-acp（需约 500 MB 空间）；其它适配器在「设置 → AI 后端」按需安装"
                                     },
                                     kind = CouiTextKind.ItemSummary,
                                     color = cs.onSurfaceVariant,

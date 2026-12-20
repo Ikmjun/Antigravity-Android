@@ -35,6 +35,19 @@ data class BackendSpec(
     fun cap(name: String): Boolean = name in capabilities
 }
 
+/**
+ * 一个「凭据输入框」= 后端 HOME 里 `.agyapp-env` 的一行 KEY=VALUE。
+ * 启动 ACP 前 runner 会 `set -a; . .agyapp-env; set +a`，所以环境变量型的 CLI（Gemini / Qwen / Pi / OpenCode）
+ * 不用逐个实现登录协议，填上对应变量的值即可。
+ */
+data class KeyField(
+    val env: String,
+    val label: String,
+    val placeholder: String = "",
+    val optional: Boolean = false,
+    val linkUrl: String = "",
+)
+
 object Backends {
     const val CAP_SYSTEM_PROMPT = "systemPrompt"
     const val CAP_MODELS = "models"
@@ -79,7 +92,7 @@ object Backends {
             viaLinux = true, npmPackages = "opencode-ai",
         ),
         BackendSpec(
-            "qwen", "Qwen Code", "qwen", listOf("--experimental-acp"), setOf(CAP_MODELS),
+            "qwen", "Qwen Code", "qwen", listOf("--acp"), setOf(CAP_MODELS),
             "在 Linux 环境安装：npm i -g @qwen-code/qwen-code",
             viaLinux = true, npmPackages = "@qwen-code/qwen-code",
         ),
@@ -242,15 +255,21 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
             return "exec ${shq(spec.command)}" + (if (args.isNotEmpty()) " $args" else "")
         }
         val runner = ensureLinuxRunner(ctx)
-        val command = if (spec.id == "claude" && spec.builtin) {
-            listOf("sh", "-c", """
-                key="${'$'}HOME/.agyapp-api-key"
-                if [ -s "${'$'}key" ]; then
-                    ANTHROPIC_API_KEY=$(cat "${'$'}key") || exit 1
-                    export ANTHROPIC_API_KEY
-                fi
-                exec claude-code-acp
-            """.trimIndent())
+        val command = if (spec.builtin) {
+            // 通用凭据注入：.agyapp-env 里的 KEY=VALUE 全部导出（Gemini/OpenAI/Qwen/Pi/OpenCode 各自读取自己的变量）；
+            // Claude 另外认 App 保存的 setup-token 长效 OAuth token，其次才是 API Key。
+            val tail = (listOf(spec.command) + spec.args).joinToString(" ") { shq(it) }
+            val script = buildString {
+                append("if [ -s \"${'$'}HOME/.agyapp-env\" ]; then set -a; . \"${'$'}HOME/.agyapp-env\"; set +a; fi; ")
+                if (spec.id == "claude") {
+                    append("if [ -s \"${'$'}HOME/.agyapp-oauth-token\" ]; then ")
+                    append("CLAUDE_CODE_OAUTH_TOKEN=\"${'$'}(cat \"${'$'}HOME/.agyapp-oauth-token\")\"; export CLAUDE_CODE_OAUTH_TOKEN; ")
+                    append("elif [ -s \"${'$'}HOME/.agyapp-api-key\" ]; then ")
+                    append("ANTHROPIC_API_KEY=\"${'$'}(cat \"${'$'}HOME/.agyapp-api-key\")\"; export ANTHROPIC_API_KEY; fi; ")
+                }
+                append("exec $tail")
+            }
+            listOf("sh", "-c", script)
         } else listOf(spec.command) + spec.args
         val parts = (listOf("/system/bin/sh", runner, spec.id) + command)
             .joinToString(" ") { shq(it) }
@@ -325,44 +344,225 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
         }.start()
     }
 
-    // ---------- 登录（Codex OAuth：codex login 启动本地 1455 回调服务器并打印登录链接） ----------
+    // ---------- 登录 / 凭据 ----------
 
-    /** 该后端是否支持在应用内一键登录。 */
-    fun supportsLogin(spec: BackendSpec): Boolean = spec.builtin && spec.viaLinux && spec.id in setOf("codex", "claude")
+    /** 哪些内置 Linux 后端在应用内有「登录 / 凭据」入口。 */
+    fun supportsLogin(spec: BackendSpec): Boolean =
+        spec.builtin && spec.viaLinux && spec.id in setOf("codex", "claude", "gemini", "opencode", "qwen", "pi")
+
+    /** 支持浏览器 / 交互式 OAuth 登录（打印登录链接）的后端。 */
+    fun supportsBrowserLogin(spec: BackendSpec): Boolean =
+        spec.builtin && spec.viaLinux && spec.id in setOf("codex", "claude")
+
+    /** 后端「登录」弹窗里要填的环境变量字段；null 表示该后端没有 API Key 输入框。 */
+    fun keyFields(spec: BackendSpec): List<KeyField>? = when {
+        !spec.builtin || !spec.viaLinux -> null
+        spec.id == "codex" -> listOf(
+            KeyField("OPENAI_API_KEY", "OpenAI API Key", "sk-...", linkUrl = "https://platform.openai.com/api-keys"),
+        )
+        spec.id == "claude" -> listOf(
+            KeyField("ANTHROPIC_API_KEY", "Anthropic API Key", "sk-ant-...", linkUrl = "https://console.anthropic.com/settings/keys"),
+        )
+        spec.id == "gemini" -> listOf(
+            KeyField("GEMINI_API_KEY", "Gemini API Key", "AIza...", linkUrl = "https://aistudio.google.com/apikey"),
+        )
+        spec.id == "qwen" -> listOf(
+            KeyField("OPENAI_API_KEY", "API Key", "sk-...", linkUrl = "https://bailian.console.aliyun.com/?apiKey=1"),
+            KeyField("OPENAI_BASE_URL", "Base URL（可选）", "https://dashscope.aliyuncs.com/compatible-mode/v1", optional = true),
+            KeyField("OPENAI_MODEL", "模型（可选）", "qwen3-coder-plus", optional = true),
+        )
+        spec.id == "opencode" -> listOf(
+            KeyField("OPENAI_API_KEY", "OpenAI API Key（可选）", "sk-...", optional = true),
+            KeyField("ANTHROPIC_API_KEY", "Anthropic API Key（可选）", "sk-ant-...", optional = true),
+            KeyField("GEMINI_API_KEY", "Gemini API Key（可选）", "AIza...", optional = true),
+        )
+        spec.id == "pi" -> listOf(
+            KeyField("ANTHROPIC_API_KEY", "Anthropic API Key（可选）", "sk-ant-...", optional = true),
+            KeyField("OPENAI_API_KEY", "OpenAI API Key（可选）", "sk-...", optional = true),
+            KeyField("GEMINI_API_KEY", "Gemini API Key（可选）", "AIza...", optional = true),
+            KeyField("OPENROUTER_API_KEY", "OpenRouter API Key（可选）", "sk-or-...", optional = true),
+        )
+        else -> null
+    }
+
+    /**
+     * 把 Android 侧路径翻译成 Linux 环境（chroot）里可见的等价路径。
+     *
+     * runner 只把共享存储挂到 chroot 的 /sdcard（以及 /workspace），没有 /storage/emulated/0；
+     * App 默认工作区是 /storage/emulated/0/Android/data/<pkg>/files 或 /sdcard/...，
+     * 直接把 Android 路径当 cwd 传给 Linux 后端（opencode 会 realPath(cwd)）会 ENOENT → 「OpenCode service failure」。
+     * 其它无法映射的路径（如 /data/local/tmp/... 自定义工作区）落到 /workspace（runner 已挂）。
+     */
+    fun linuxPathFor(hostPath: String): String {
+        val p = hostPath.trim().trimEnd('/').ifEmpty { "/" }
+        val rel = when {
+            p == "/storage/emulated/0" || p == "/storage/self/primary" -> ""
+            p.startsWith("/storage/emulated/0/") -> p.removePrefix("/storage/emulated/0")
+            p.startsWith("/storage/self/primary/") -> p.removePrefix("/storage/self/primary")
+            p == "/sdcard" || p.startsWith("/sdcard/") -> return p
+            p == "/workspace" || p.startsWith("/workspace/") -> return p
+            else -> return "/workspace"
+        }
+        return if (rel.isEmpty()) "/sdcard" else "/sdcard$rel"
+    }
+
+    /** 给登录弹窗的一句说明。 */
+    fun loginSummary(spec: BackendSpec): String = when (spec.id) {
+        "codex" -> "用 OpenAI API Key 登录，或走浏览器登录（codex login）；凭据存在 Codex 独立 HOME。API 单独计费。"
+        "claude" -> "用 Anthropic API Key，或「使用浏览器登录」走 Claude 订阅登录（setup-token 长效 OAuth token，保存在本机 Claude 独立 HOME）。"
+        "gemini" -> "粘贴 Google AI Studio 的 Gemini API Key；保存后重启后端生效。"
+        "qwen" -> "粘贴 API Key（OpenAI 兼容，如阿里云百炼 / QwenCloud）；可另填 Base URL 与模型，留空用默认。"
+        "opencode" -> "OpenCode 免登录即可用自带的免费模型；要接更多提供方可在下面填对应 API Key（全留空则只用免费模型）。"
+        "pi" -> "Pi 需要至少配置一个提供方的 API Key；填哪个就启用哪个提供方。"
+        else -> "在 agy 独立 Linux 环境里配置该后端的登录凭据。"
+    }
 
     // 由 runner 在独立 HOME 内检查，应用 UID 无法直接读取 root 目录。
     fun isLoggedIn(ctx: Context, spec: BackendSpec): Boolean {
         if (!supportsLogin(spec)) return false
-        val check = if (spec.id == "claude") {
-            "sh -c " + shq("""test -s "${'$'}HOME/.agyapp-api-key" || test -s "${'$'}HOME/.claude/.credentials.json" """)
-        } else "codex login status"
+        val check = when (spec.id) {
+            "claude" -> "sh -c " + shq("""test -s "${'$'}HOME/.agyapp-api-key" || test -s "${'$'}HOME/.agyapp-oauth-token" || test -s "${'$'}HOME/.claude/.credentials.json" """)
+            "codex" -> "codex login status"
+            else -> "sh -c " + shq("""grep -qE '^(GEMINI_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|OPENROUTER_API_KEY)=' "${'$'}HOME/.agyapp-env" 2>/dev/null""")
+        }
         return runCatching {
             val p = RuntimeEnv.exec("/system/bin/sh ${shq(ensureLinuxRunner(ctx))} ${shq(spec.id)} $check >/dev/null 2>&1")
             p.waitFor() == 0
         }.getOrDefault(false)
     }
 
-    fun saveKey(ctx: Context, spec: BackendSpec, key: String): Boolean {
-        require(supportsLogin(spec) && key.isNotBlank() && key.none { it.isWhitespace() })
-        val cmd = if (spec.id == "claude") {
-            "sh -c " + shq("""
-                set -eu
-                umask 077
-                cd "${'$'}HOME"
-                tmp=$(mktemp .agyapp-key.XXXXXX)
-                trap 'rm -f "${'$'}tmp"' EXIT
-                cat > "${'$'}tmp"
-                test -s "${'$'}tmp"
-                mv -fT "${'$'}tmp" .agyapp-api-key
-            """.trimIndent())
-        } else "codex login --with-api-key"
-        val p = RuntimeEnv.exec("/system/bin/sh ${shq(ensureLinuxRunner(ctx))} ${shq(spec.id)} $cmd >/dev/null 2>&1")
+    private fun cleanValue(v: String): String {
+        val t = v.trim()
+        return if (t.any { it == '\n' || it == '\r' }) "" else t
+    }
+
+    /**
+     * 保存登录凭据（values 的 key 是 [KeyField.env]）：
+     *  - codex：`codex login --with-api-key` 写进 Codex 凭据；
+     *  - claude：API Key 写 Claude 独立 HOME 的 .agyapp-api-key（启动时导出 ANTHROPIC_API_KEY）；
+     *  - gemini / qwen / pi / opencode：写进独立 HOME 的 .agyapp-env（启动前 source 导出）。
+     */
+    fun saveKey(ctx: Context, spec: BackendSpec, values: Map<String, String>): Boolean {
+        val fields = keyFields(spec) ?: return false
+        val cleaned = fields.associate { f -> f.env to cleanValue(values[f.env].orEmpty()) }
+        val required = fields.filter { !it.optional }
+        if (required.any { cleaned[it.env].orEmpty().isEmpty() }) return false
+        val anyFilled = cleaned.values.any { it.isNotEmpty() }
+        if (!anyFilled) {
+            // opencode 允许把可选 Key 全清空（回到免登录免费模型）
+            if (spec.id == "opencode") return writeEnvFile(ctx, spec, cleaned)
+            return false
+        }
+        return when (spec.id) {
+            "codex" -> saveCodexKey(ctx, spec, cleaned["OPENAI_API_KEY"].orEmpty())
+            "claude" -> saveClaudeApiKey(ctx, spec, cleaned["ANTHROPIC_API_KEY"].orEmpty())
+            else -> writeEnvFile(ctx, spec, cleaned)
+        }
+    }
+
+    private fun saveCodexKey(ctx: Context, spec: BackendSpec, key: String): Boolean {
+        if (key.isEmpty() || key.any { it.isWhitespace() }) return false
+        val p = RuntimeEnv.exec("/system/bin/sh ${shq(ensureLinuxRunner(ctx))} ${shq(spec.id)} codex login --with-api-key >/dev/null 2>&1")
         return try {
             p.outputStream.bufferedWriter().use { it.write(key) }
             p.waitFor() == 0
         } finally {
             p.destroy()
         }
+    }
+
+    private fun saveClaudeApiKey(ctx: Context, spec: BackendSpec, key: String): Boolean {
+        if (key.isEmpty() || key.any { it.isWhitespace() }) return false
+        val script = """
+            set -eu
+            umask 077
+            cd "${'$'}HOME"
+            tmp=$(mktemp .agyapp-key.XXXXXX)
+            trap 'rm -f "${'$'}tmp"' EXIT
+            cat > "${'$'}tmp"
+            test -s "${'$'}tmp"
+            mv -fT "${'$'}tmp" .agyapp-api-key
+        """.trimIndent()
+        val p = RuntimeEnv.exec("/system/bin/sh ${shq(ensureLinuxRunner(ctx))} ${shq(spec.id)} sh -c ${shq(script)} >/dev/null 2>&1")
+        return try {
+            p.outputStream.bufferedWriter().use { it.write(key) }
+            p.waitFor() == 0
+        } finally {
+            p.destroy()
+        }
+    }
+
+    /** 把各 KeyField 的值写进后端独立 HOME 的 .agyapp-env（单引号包裹，启动时 source 导出）。 */
+    private fun writeEnvFile(ctx: Context, spec: BackendSpec, values: Map<String, String>): Boolean {
+        val fields = keyFields(spec) ?: return false
+        val lines = fields.mapNotNull { f ->
+            val v = values[f.env].orEmpty().trim()
+            if (v.isEmpty()) null else f.env + "='" + v.replace("'", "'\\''") + "'"
+        }
+        val script = if (lines.isEmpty()) {
+            "rm -f \"${'$'}HOME/.agyapp-env\""
+        } else {
+            val printfArgs = lines.joinToString(" ") { shq(it) }
+            "umask 077; printf '%s\\n' $printfArgs > \"${'$'}HOME/.agyapp-env\"; chmod 600 \"${'$'}HOME/.agyapp-env\""
+        }
+        return runRunnerSilent(ctx, spec, script)
+    }
+
+    private fun runRunnerSilent(ctx: Context, spec: BackendSpec, script: String): Boolean {
+        val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return false
+        val cmd = "/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " sh -c " + shq(script) + " >/dev/null 2>&1"
+        return runCatching { RuntimeEnv.exec(cmd).waitFor() == 0 }.getOrDefault(false)
+    }
+
+    /** 读回当前保存的凭据字段（给登录弹窗回填）。 */
+    fun loadEnvValues(ctx: Context, spec: BackendSpec): Map<String, String> {
+        val fields = keyFields(spec) ?: return emptyMap()
+        val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return emptyMap()
+        if (spec.id == "codex") return emptyMap()
+        if (spec.id == "claude") {
+            val p = runCatching {
+                RuntimeEnv.exec("/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " sh -c " + shq("cat \"${'$'}HOME/.agyapp-api-key\" 2>/dev/null"))
+            }.getOrNull() ?: return emptyMap()
+            val key = runCatching { p.inputStream.bufferedReader().readText().trim() }.getOrDefault("")
+            runCatching { p.waitFor() }
+            return if (key.isEmpty()) emptyMap() else mapOf("ANTHROPIC_API_KEY" to key)
+        }
+        val probe = buildString {
+            append(". \"${'$'}HOME/.agyapp-env\" 2>/dev/null; ")
+            fields.forEach { f ->
+                append("v=\"\${").append(f.env).append("}\"; ")
+                append("[ -n \"\$v\" ] && printf '%s=%s\\n' ").append(shq(f.env)).append(" \"\$v\"; ")
+            }
+            append("true")
+        }
+        val p = runCatching {
+            RuntimeEnv.exec("/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " sh -c " + shq(probe))
+        }.getOrNull() ?: return emptyMap()
+        val out = runCatching { p.inputStream.bufferedReader().readText() }.getOrDefault("")
+        runCatching { p.waitFor() }
+        val map = linkedMapOf<String, String>()
+        out.lines().forEach { line ->
+            val i = line.indexOf('=')
+            if (i > 0) map[line.substring(0, i).trim()] = line.substring(i + 1)
+        }
+        return map
+    }
+
+    /** Claude 是否已有 setup-token 长效 OAuth token 落盘。 */
+    fun claudeOAuthReady(ctx: Context, spec: BackendSpec): Boolean {
+        val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return false
+        return runCatching {
+            RuntimeEnv.exec("/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " sh -c " + shq("test -s \"${'$'}HOME/.agyapp-oauth-token\"")).waitFor() == 0
+        }.getOrDefault(false)
+    }
+
+    private fun saveClaudeOAuthToken(ctx: Context, spec: BackendSpec, token: String): Boolean {
+        val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return false
+        val script = "umask 077; printf '%s' " + shq(token) + " > \"${'$'}HOME/.agyapp-oauth-token\"; chmod 600 \"${'$'}HOME/.agyapp-oauth-token\""
+        return runCatching {
+            val p = RuntimeEnv.exec("/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " sh -c " + shq(script))
+            p.waitFor() == 0
+        }.getOrDefault(false)
     }
 
     @Volatile private var loginProc: Process? = null
@@ -372,31 +572,117 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
         runCatching { loginProc?.destroy() }
         loginProc = null
         // 用 [c]odex 写法避免 pkill 自身的 sh 命令行被同一模式匹配到
-        runCatching { RuntimeEnv.exec("pkill -9 -f '[c]odex login' 2>/dev/null").waitFor() }
+        runCatching {
+            RuntimeEnv.exec("pkill -9 -f '[c]odex login' 2>/dev/null; pkill -9 -f '[s]etup-token' 2>/dev/null").waitFor()
+        }
     }
 
-    /** 启动后端登录进程（在 agy 独立 Linux 环境里跑 `<cmd> login`），输出行回调给 UI。 */
+    /** 把弹窗里粘贴的授权码写回登录进程（Claude setup-token 用）；成功返回 true。 */
+    fun submitLoginCode(code: String): Boolean {
+        val p = loginProc ?: return false
+        val c = code.trim()
+        if (c.isEmpty()) return false
+        return runCatching {
+            p.outputStream.write((c + "\r").toByteArray())
+            p.outputStream.flush()
+            true
+        }.getOrDefault(false)
+    }
+
+    private val ANSI_CSI = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
+    private val CLAUDE_OAUTH_TOKEN = Regex("""sk-ant-oat[A-Za-z0-9_\-]+""")
+    private val CLAUDE_OAUTH_URL = Regex("""https://claude\.ai/oauth/authorize\?[A-Za-z0-9%&_=.\-]+""")
+    private val LOGIN_URL = Regex("""https://[^\s"'<>]+""")
+
+    /**
+     * 启动后端登录进程（在 agy 独立 Linux 环境里跑浏览器/OAuth 登录），输出行回调给 UI。
+     *  - codex：`codex login`（普通管道），打印本地 1455 回调登录链接；
+     *  - claude：走 PTY 跑内置 claude-agent-sdk 的 `cli.js setup-token`，打印 claude.ai 登录链接；
+     *    用户粘贴授权码后输出长效 OAuth token，这里捕获并写进 Claude 独立 HOME 的 .agyapp-oauth-token。
+     */
     fun startLogin(
         ctx: Context,
         spec: BackendSpec,
         onLine: (String) -> Unit,
         onExit: (Int) -> Unit,
+        onUrl: (String) -> Unit = {},
     ): Process? {
         val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return null
-        val inner = when (spec.id) {
-            "codex" -> listOf("codex", "login")
-            else -> return null
+        if (spec.id == "codex") {
+            val cmd = "/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " codex login"
+            return runCatching {
+                val p = RuntimeEnv.exec(cmd)
+                loginProc = p
+                Thread {
+                    var urlSent = false
+                    runCatching {
+                        p.inputStream.bufferedReader().forEachLine { line ->
+                            onLine(line)
+                            if (!urlSent) {
+                                LOGIN_URL.find(line)?.value?.let { u ->
+                                    urlSent = true
+                                    onUrl(u.trimEnd('.', ',', ')', ']', '\''))
+                                }
+                            }
+                        }
+                    }
+                    val code = runCatching { p.waitFor() }.getOrDefault(-1)
+                    if (loginProc === p) loginProc = null
+                    onExit(code)
+                }.start()
+                p
+            }.getOrNull()
         }
-        val cmd = "/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " " + inner.joinToString(" ") { shq(it) }
+        if (spec.id != "claude") return null
+        val pty = File(ctx.applicationInfo.nativeLibraryDir, "libagypty.so")
+        if (!pty.isFile) return null
+        val script = "pkg=\$(dirname \"\$(dirname \"\$(readlink -f \"\$(command -v claude-code-acp)\")\")\"); " +
+            "cli=\"\$pkg/node_modules/@anthropic-ai/claude-agent-sdk/cli.js\"; " +
+            "[ -f \"\$cli\" ] || { echo \"找不到 Claude setup-token 组件：\$cli\"; exit 127; }; " +
+            "exec node \"\$cli\" setup-token"
+        val cmd = "exec " + listOf(pty.absolutePath, "/system/bin/sh", runner, spec.id, "sh", "-c", script)
+            .joinToString(" ") { shq(it) }
         return runCatching {
             val p = RuntimeEnv.exec(cmd)
             loginProc = p
             Thread {
+                val compact = StringBuilder()
+                var saved = false
+                var urlSent = false
                 runCatching {
-                    p.inputStream.bufferedReader().forEachLine { onLine(it) }
+                    val buf = ByteArray(1024)
+                    val inp = p.inputStream
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        val chunk = ANSI_CSI.replace(String(buf, 0, n), "")
+                        chunk.split('\n').forEach { ln -> if (ln.isNotBlank()) onLine(ln.trimEnd('\r')) }
+                        compact.append(chunk)
+                        if (compact.length > 24000) compact.delete(0, compact.length - 12000)
+                        // 终端会在 80 列处折行：去掉换行再匹配 URL / token
+                        val flat = compact.toString().replace("\r", "").replace("\n", "")
+                        if (!urlSent) {
+                            CLAUDE_OAUTH_URL.find(flat)?.let { m ->
+                                urlSent = true
+                                onUrl(m.value)
+                            }
+                        }
+                        if (saved) continue
+                        CLAUDE_OAUTH_TOKEN.find(flat)?.let { m ->
+                            saved = saveClaudeOAuthToken(ctx, spec, m.value)
+                            runCatching { p.destroy() }
+                        }
+                    }
                 }
                 val code = runCatching { p.waitFor() }.getOrDefault(-1)
-                onExit(code)
+                if (!saved) {
+                    val flat = compact.toString().replace("\r", "").replace("\n", "")
+                    CLAUDE_OAUTH_TOKEN.find(flat)?.let { m ->
+                        saved = saveClaudeOAuthToken(ctx, spec, m.value)
+                    }
+                }
+                if (loginProc === p) loginProc = null
+                onExit(if (saved) 0 else code)
             }.start()
             p
         }.getOrNull()

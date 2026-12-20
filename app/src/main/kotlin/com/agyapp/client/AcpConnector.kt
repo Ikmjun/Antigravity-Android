@@ -413,8 +413,9 @@ fun AgySession.warmupAcp() {
     @Synchronized
 internal fun AgySession.ensureClient(): Boolean {
         if (client?.alive() == true) return true
-        // 启动 ACP 前修正 token 属主/权限，防止非 root 进程读不到 root 属主的 unified token 导致 Authentication required
+        // 启动 ACP 前修正 token 属主/权限，并补齐 unified 凭证配套的会话标记（缺标记 CLI 会当作未登录）
         runCatching { AccountVault.fixTokenPerms() }
+        runCatching { AccountVault.ensureUnifiedSession() }
         val c = AcpClient(
             onServer = { onServerMessage(it) },
             onExit = { msg ->
@@ -489,9 +490,13 @@ internal fun AgySession.ensureClient(): Boolean {
 internal fun AgySession.ensureSession(session: Session, promptHint: String = ""): String? {
         acpSessions[session.id]?.let { return it }
         val spec = Backends.active(context)
-        val cwdPath = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
+        val hostCwd = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
+        // Linux 环境（chroot）里没有 /storage/emulated/0、/data 等 Android 路径：cwd 与附加目录要翻译成
+        // chroot 可见的 /sdcard/... 或 /workspace，否则 opencode 这类会 realPath(cwd) 的 CLI 直接报错。
+        val cwdPath = if (spec.viaLinux) Backends.linuxPathFor(hostCwd) else hostCwd
         val extra = JSONArray()
-        workspaces.map { it.host }.distinct().filter { it != cwdPath }.forEach { extra.put(it) }
+        workspaces.map { it.host }.distinct().map { h -> if (spec.viaLinux) Backends.linuxPathFor(h) else h }
+            .filter { it != cwdPath }.distinct().forEach { extra.put(it) }
         // 后端切换后旧的 sessionId 不属于新后端：清掉重建（上下文从头开始）
         if (session.backend != spec.id && session.agyId != null) {
             session.agyId = null
@@ -522,13 +527,18 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             resp = rpc("session/new", base, 20000)
         }
         val firstErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
-        if (firstErr.contains("Authentication required", ignoreCase = true) ||
-            firstErr.contains("please sign in", ignoreCase = true) ||
-            firstErr.contains("not signed in", ignoreCase = true) ||
-            firstErr.contains("not logged in", ignoreCase = true)
+        // 「修正凭据后重建 ACP 重试」只对 agy 有意义（修 token 权限 + 补 unified 会话标记）；
+        // 其它后端报 Authentication required 是没填 API Key，重建 ACP 也没用，直接按未登录提示用户去登录。
+        if (spec.id == Backends.DEFAULT_ID && (
+                firstErr.contains("Authentication required", ignoreCase = true) ||
+                    firstErr.contains("please sign in", ignoreCase = true) ||
+                    firstErr.contains("not signed in", ignoreCase = true) ||
+                    firstErr.contains("not logged in", ignoreCase = true)
+                )
         ) {
             android.util.Log.w("agy", "[ACP.auth] 检测到未登录/认证失败（$firstErr），修正凭据权限与会话标记并重建 ACP 重试")
             runCatching { AccountVault.fixTokenPerms() }
+            runCatching { AccountVault.ensureUnifiedSession() }
             runCatching { client?.stop() }
             client = null
             if (ensureClient()) {
@@ -546,7 +556,7 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             android.util.Log.w("agy", "[ACP.session.err] $resp")
             lastSessionFailure = when {
                 msg.contains("Authentication required", ignoreCase = true) ->
-                    "ACP 认证失败：服务端返回 $msg（请检查登录凭据权限或重新登录）"
+                    "ACP 认证失败：服务端返回 $msg（请检查当前后端的登录凭据或重新登录）"
                 msg.isNotEmpty() -> "服务端返回错误：$msg"
                 else -> "服务端没有返回会话数据（响应缺少 result 字段）"
             }
@@ -561,10 +571,13 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         acpSessions[session.id] = sid
         session.agyId = sid
         session.backend = spec.id
-        // 后端返回的模型表：agy 和 codex 都是 {models:{availableModels:[{modelId,name}], currentModelId}}
+        // 后端返回的模型表有两种形态：
+        //  1) 旧版 ACP：{models:{availableModels:[{modelId,name}], currentModelId}}（agy / codex / gemini / qwen）
+        //  2) 新版 ACP：{configOptions:[{id:"model", category:"model", currentValue, options:[{value,name}]}]}（opencode / pi）
         val availList = mutableListOf<String>()
         val availNames = mutableMapOf<String, String>()
         var currentFromServer = ""
+        var modelViaConfig = false
         res.optJSONObject("models")?.let { m ->
             currentFromServer = m.optString("currentModelId")
             m.optJSONArray("availableModels")?.let { arr ->
@@ -577,6 +590,33 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
                         if (dname.isNotEmpty()) availNames[mid] = dname
                     }
                 }
+            }
+        }
+        if (availList.isEmpty()) {
+            res.optJSONArray("configOptions")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val opt = arr.optJSONObject(i) ?: continue
+                    val isModel = opt.optString("id") == "model" || opt.optString("category") == "model"
+                    if (!isModel) continue
+                    val cur = opt.optString("currentValue")
+                    if (cur.isNotEmpty()) currentFromServer = cur
+                    val opts = opt.optJSONArray("options") ?: continue
+                    for (j in 0 until opts.length()) {
+                        val o = opts.optJSONObject(j) ?: continue
+                        val mid = o.optString("value")
+                        val dname = o.optString("name")
+                        if (mid.isNotEmpty()) {
+                            availList.add(mid)
+                            if (dname.isNotEmpty()) availNames[mid] = dname
+                        }
+                    }
+                    if (availList.isNotEmpty()) modelViaConfig = true
+                }
+            }
+            if (modelViaConfig) {
+                acpModelConfig.add(sid)
+            } else {
+                acpModelConfig.remove(sid)
             }
         }
         if (availList.isNotEmpty()) {
@@ -592,15 +632,21 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             val wanted = session.model?.takeIf { it.isNotEmpty() } ?: model
             if (wanted.isNotEmpty()) {
                 if (acpModelSynced[sid] != wanted) {
-                    client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))
+                    applyModelToSession(sid, wanted)
                     acpModelSynced[sid] = wanted
                 }
                 session.model = wanted
             }
         } else {
-            // 其它后端：只能用它自己给出的模型 id（如 gpt-6.3-astra[low]）；
-            // 会话里旧模型（agy 的）或空值一律回落到后端默认的 currentModelId。
-            var wanted = session.model?.takeIf { it.isNotEmpty() } ?: model
+            // 其它后端：只能用它自己给出的模型 id（如 gpt-6.3-astra[low]）。
+            // 优先级：会话属于本后端 → 会话里记的模型；会话是别的后端建的（刚切过来）→ 当前后端的全局模型
+            // （switchBackend 已从 model_<id> 恢复，不能再被旧后端的 session.model 顶掉）；
+            // 都不在模型表里才回落到后端默认的 currentModelId。
+            var wanted = if (session.backend == spec.id) {
+                session.model?.takeIf { it.isNotEmpty() } ?: model
+            } else {
+                model.ifEmpty { session.model.orEmpty() }
+            }
             if (availList.isNotEmpty() && wanted !in availList) {
                 val fallback = currentFromServer.takeIf { it.isNotEmpty() && it in availList } ?: availList.first()
                 android.util.Log.i("agy", "[ACP.model] '$wanted' 不在 ${spec.id} 的模型表，改用 $fallback")
@@ -608,7 +654,7 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             }
             if (wanted.isNotEmpty()) {
                 if (wanted != currentFromServer && acpModelSynced[sid] != wanted) {
-                    client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", wanted))
+                    applyModelToSession(sid, wanted)
                     acpModelSynced[sid] = wanted
                 } else if (wanted == currentFromServer) {
                     acpModelSynced[sid] = wanted

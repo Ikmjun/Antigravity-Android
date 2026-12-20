@@ -295,6 +295,10 @@ class AgySession(internal val context: Context) {
     internal val sessionCapabilities = java.util.concurrent.ConcurrentHashMap<String, com.agyapp.client.scheduler.ScheduledTaskCapabilities>()
     /** 已下发给 ACP 的模型：同一个 acp session 不重复 notify set_model */
     internal val acpModelSynced = HashMap<String, String>()
+    /** 该 ACP 会话的模型走 configOptions（新版 ACP：opencode / pi）而不是 session/set_model */
+    internal val acpModelConfig = HashSet<String>()
+    /** 聊天页错误卡「去登录」请求：要打开的登录弹窗对应的后端 id（null 表示无请求，由 ChatOverlayHost 消费） */
+    var requestBackendLogin by mutableStateOf<String?>(null)
     internal val runs = HashMap<String, RunCtx>()          // 我们的会话 id -> 进行中的 run
     internal val waiting = HashMap<String, MutableList<Pair<String, List<Uri>>>>() // 同会话排队
     /** 被「工具软开关」拦下的次数（工具名 → 次数），仅用于展示 */
@@ -364,6 +368,7 @@ class AgySession(internal val context: Context) {
         client = null
         acpSessions.clear()
         acpModelSynced.clear()
+        acpModelConfig.clear()
         main.post { acpState = "已休眠" }
         ioPool.execute {
             runCatching {
@@ -533,7 +538,7 @@ class AgySession(internal val context: Context) {
         }
         if (model.isNotEmpty() && sessBackend == backendId && (models.isEmpty() || model in models)) {
             acpSessions[id]?.let { sid ->
-                client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", model))
+                applyModelToSession(sid, model)
                 acpModelSynced[sid] = model
             }
         }
@@ -794,6 +799,7 @@ class AgySession(internal val context: Context) {
             runCatching { client?.stop() }
             client = null
             acpSessions.clear()
+            acpModelConfig.clear()
             acpModelSynced.clear()
             main.post { acpState = "未连接" }
             val msg = runCatching {
@@ -942,8 +948,24 @@ class AgySession(internal val context: Context) {
         // 模型不在当前后端可用列表里就不下发（避免把 agy 的模型名发给 codex/claude）
         if (models.isNotEmpty() && id !in models) return
         val sid = acpSessions[currentId] ?: return
-        client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", id))
+        applyModelToSession(sid, id)
         acpModelSynced[sid] = id
+    }
+
+    /**
+     * 给 ACP 会话下发模型：
+     *  - 新式 ACP 后端（opencode / pi，session/new 返回 configOptions）用请求 `session/set_config_option`；
+     *  - 旧式后端（agy / codex / gemini / qwen）用 `session/set_model` 通知。
+     */
+    internal fun applyModelToSession(sid: String, modelId: String) {
+        if (sid in acpModelConfig) {
+            client?.request(
+                "session/set_config_option",
+                JSONObject().put("sessionId", sid).put("configId", "model").put("value", modelId),
+            ) {}
+        } else {
+            client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", modelId))
+        }
     }
 
     /** 记住某后端的模型选择：agy 沿用旧键 "model"（兼容老逻辑），其它后端各用 "model_<id>"。 */
@@ -1111,6 +1133,7 @@ class AgySession(internal val context: Context) {
         workIndex = idx
         current()?.workspace = workIndex
         acpSessions.clear()
+        acpModelConfig.clear()
         client?.stop(); client = null
         acpState = "未连接"
         save()
@@ -1120,6 +1143,7 @@ class AgySession(internal val context: Context) {
         splitMode = !splitMode
         context.getSharedPreferences("agy", 0).edit().putBoolean("split_mode", splitMode).apply()
         acpSessions.clear()
+        acpModelConfig.clear()
         client?.stop(); client = null
         acpState = "未连接"
     }
@@ -1134,12 +1158,23 @@ class AgySession(internal val context: Context) {
         Backends.setActive(context, spec.id)
         acpSessions.clear()
         acpModelSynced.clear()
+        acpModelConfig.clear()
         client?.stop(); client = null
         acpState = "未连接"
         models.clear()
         modelDisplayNames.clear()
         model = savedModelFor(spec.id)
         save()
+        warmupAcp()
+    }
+
+    /** 重启当前后端的 ACP 进程：保存登录凭据 / 换 Key 后调用，下次 startup 读新的环境变量。 */
+    fun restartBackendAcp() {
+        acpSessions.clear()
+        acpModelSynced.clear()
+        acpModelConfig.clear()
+        client?.stop(); client = null
+        acpState = "未连接"
         warmupAcp()
     }
 
