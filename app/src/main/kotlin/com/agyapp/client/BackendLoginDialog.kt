@@ -3,16 +3,14 @@ package com.agyapp.client
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -23,23 +21,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
-import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.TextField
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -170,9 +163,9 @@ internal fun BackendLoginDialog(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 6.dp)
-                .heightIn(max = 420.dp)
+                .heightIn(max = 440.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 text = Backends.loginSummary(spec),
@@ -184,42 +177,36 @@ internal fun BackendLoginDialog(
                 fields.forEach { f ->
                     val v = values[f.env] ?: ""
                     val secret = f.env.contains("KEY") || f.env.contains("TOKEN")
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(text = f.label, kind = CouiTextKind.ItemValue, color = cs.onSurface)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .clip(CouiShape(12.dp, 3f))
-                                    .background(cs.onSurface.copy(alpha = 0.05f)),
-                            ) {
-                                FieldBox(
-                                    value = v,
-                                    placeholder = f.placeholder.ifEmpty { f.label },
-                                    cs = cs,
-                                    singleLine = true,
-                                    mono = !secret,
-                                    secret = secret,
-                                ) {
-                                    values = values + (f.env to it)
-                                    message = null
-                                }
-                            }
-                            if (f.linkUrl.isNotEmpty()) {
-                                Button(
+                    TextField(
+                        value = v,
+                        onValueChange = {
+                            values = values + (f.env to it)
+                            message = null
+                        },
+                        title = f.label,
+                        placeholder = f.placeholder.ifEmpty { f.label },
+                        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                        keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
+                        modifier = Modifier.fillMaxWidth(),
+                        trailing = if (f.linkUrl.isNotEmpty()) {
+                            {
+                                Text(
                                     text = "获取",
-                                    style = CouiButtonStyle.Secondary,
-                                    onClick = { openUrl(f.linkUrl) },
+                                    kind = CouiTextKind.ItemValue,
+                                    color = cs.accent,
+                                    modifier = Modifier
+                                        .clickable { openUrl(f.linkUrl) }
+                                        .padding(horizontal = 4.dp, vertical = 6.dp),
                                 )
                             }
-                        }
-                    }
+                        } else null,
+                    )
                 }
             }
 
             if (spec.id == "claude" && claudeOauthReady) {
                 Text(
-                    text = "已通过浏览器登录（长效 OAuth token 已保存，优先于 API Key）",
+                    text = "已通过浏览器登录（长效 OAuth token 优先于 API Key）",
                     kind = CouiTextKind.ItemSummary,
                     color = cs.accent,
                 )
@@ -228,7 +215,7 @@ internal fun BackendLoginDialog(
             if (Backends.supportsBrowserLogin(spec)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(
-                        text = if (oauthRunning) "重新获取登录链接" else "使用浏览器登录",
+                        text = if (oauthRunning) "重新获取链接" else "使用浏览器登录",
                         style = CouiButtonStyle.Secondary,
                         onClick = { startOAuth() },
                     )
@@ -242,37 +229,31 @@ internal fun BackendLoginDialog(
                 }
                 if (oauthUrl != null && oauthDone == null) {
                     Text(
-                        text = if (spec.id == "claude") "在浏览器打开登录页完成授权后，把页面给出的授权码粘贴到下面提交。"
-                        else "在浏览器打开登录页完成授权，完成后回到这里即可。",
+                        text = if (spec.id == "claude") "在浏览器完成授权后，把页面给出的授权码粘贴到下面提交。"
+                        else "在浏览器完成授权后回到这里即可。",
                         kind = CouiTextKind.GroupFooter,
                         color = cs.onSurfaceVariant,
                     )
                 }
                 if (spec.id == "claude" && oauthUrl != null && oauthDone == null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .clip(CouiShape(12.dp, 3f))
-                                .background(cs.onSurface.copy(alpha = 0.05f)),
-                        ) {
-                            FieldBox(
-                                value = codeInput,
-                                placeholder = "粘贴授权码",
-                                cs = cs,
-                                singleLine = true,
-                                mono = true,
-                            ) { codeInput = it }
-                        }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextField(
+                            value = codeInput,
+                            onValueChange = { codeInput = it },
+                            placeholder = "粘贴授权码",
+                            modifier = Modifier.weight(1f),
+                        )
                         Button(
-                            text = "提交授权码",
+                            text = "提交",
                             style = CouiButtonStyle.Secondary,
                             enabled = codeInput.isNotBlank(),
                             onClick = {
                                 val ok = Backends.submitLoginCode(codeInput)
                                 if (ok) {
                                     codeInput = ""
-                                    oauthDone = null
                                     message = "已提交授权码，等待返回长效 token…"
                                     messageIsError = false
                                 } else {
@@ -311,40 +292,5 @@ internal fun BackendLoginDialog(
                 Text(text = "正在读取当前凭据…", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
             }
         }
-    }
-}
-
-@Composable
-internal fun FieldBox(
-    value: String,
-    placeholder: String,
-    cs: com.itos.coui.theme.CouiColorScheme,
-    singleLine: Boolean = true,
-    mono: Boolean = false,
-    secret: Boolean = false,
-    onValueChange: (String) -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-    ) {
-        if (value.isEmpty()) {
-            Text(text = placeholder, kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = singleLine,
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
-            textStyle = TextStyle(
-                color = cs.onSurface,
-                fontSize = if (mono) 14.sp else 15.sp,
-                fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-            ),
-            cursorBrush = SolidColor(cs.accent),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
-        )
     }
 }

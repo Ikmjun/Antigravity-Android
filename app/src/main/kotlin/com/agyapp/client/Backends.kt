@@ -72,12 +72,12 @@ object Backends {
     /** ACP 预设（对齐 dsh-go 的 ACP_PRESETS：agy / opencode / gemini / qwen / pi，另加 codex / claude 适配器）。 */
     private val ACP_PRESETS = listOf(
         BackendSpec(
-            "codex", "Codex（codex-acp）", "codex-acp", emptyList(), setOf(CAP_MODELS),
+            "codex", "Codex", "codex-acp", emptyList(), setOf(CAP_MODELS),
             "在 Linux 环境安装：npm i -g @agentclientprotocol/codex-acp",
             viaLinux = true, npmPackages = "@agentclientprotocol/codex-acp",
         ),
         BackendSpec(
-            "claude", "Claude Code（claude-code-acp）", "claude-code-acp", emptyList(), setOf(CAP_MODELS),
+            "claude", "Claude Code", "claude-code-acp", emptyList(), setOf(CAP_MODELS),
             "在 Linux 环境安装：npm i -g @zed-industries/claude-code-acp",
             viaLinux = true, npmPackages = "@zed-industries/claude-code-acp",
         ),
@@ -193,17 +193,20 @@ object Backends {
 
     // ---------- Linux 环境执行器 ----------
 
-    private const val LINUX_RUNNER_MARK = "# agyapp linux-acp-run v5"
+    private const val LINUX_RUNNER_MARK = "# agyapp linux-acp-run v6"
 
     /**
      * Linux 环境执行器：只在 agy 自己的独立 Linux 环境（Ubuntu 24.04 ARM64，
      * /data/local/tmp/agy/linux/rootfs，设置 → Linux 独立环境）里运行，不依赖任何外部 App 的环境。
      * 用法: linux-acp-run <homeKey> <command> [args...]
      *  - homeKey：每个后端独立的 HOME=/root/.agyapp-backends/<homeKey>（登录态互相隔离）；
-     *  - 挂载 dev/devpts/proc/sys/workspace/sdcard（与 agy-linux-inner.sh 一致）；
+     *  - 挂载 dev/devpts/proc/sys/workspace/sdcard；另外把宿主 /system、/apex、/linkerconfig、/vendor
+     *    挂进 chroot：chroot 里也能跑 am / input / dumpsys / wm / getprop / screencap（phone-ctl 依赖它们）；
+     *  - 把 App 私有目录挂到 /usr/local/lib/agyapp/host，并在 /usr/local/bin 生成 phone-ctl 包装脚本，
+     *    这样所有 Linux 后端（Codex / Claude / Gemini …）都能像 agy 一样调用 phone-ctl 控屏、开虚拟屏；
      *  - 若 rootfs 不存在则直接报错退出（127）。
-     */
-    private fun runnerScript(): String = """#!/system/bin/sh
+    */
+    private fun runnerScript(filesDir: String): String = """#!/system/bin/sh
 $LINUX_RUNNER_MARK
 # su 起的外层 shell 环境极简（PATH 可能为空），这里显式给 PATH 并使用绝对路径。
 PATH=/system/bin:/system/xbin:/vendor/bin
@@ -219,8 +222,10 @@ if [ ! -x "${'$'}R/usr/bin/env" ]; then
   exit 127
 fi
 isMounted() { grep -q " ${'$'}1 " /proc/mounts; }
-mkdir -p "${'$'}R/dev" "${'$'}R/dev/pts" "${'$'}R/proc" "${'$'}R/sys" "${'$'}R/workspace" "${'$'}R/sdcard" "${'$'}R/root/.agyapp-backends/${'$'}H"
+mkdir -p "${'$'}R/dev" "${'$'}R/dev/pts" "${'$'}R/proc" "${'$'}R/sys" "${'$'}R/workspace" "${'$'}R/sdcard" "${'$'}R/system" "${'$'}R/apex" "${'$'}R/linkerconfig" "${'$'}R/vendor" "${'$'}R/system_ext" "${'$'}R/product" "${'$'}R/usr/local/lib/agyapp" "${'$'}R/usr/local/lib/agyapp/host" "${'$'}R/usr/local/bin" "${'$'}R/root/.agyapp-backends/${'$'}H" "${'$'}R/tmp/agyapp"
 isMounted "${'$'}R/dev"     || mount --bind /dev "${'$'}R/dev" 2>/dev/null
+# 旧版只用 --bind /dev，带不进 /dev/binderfs，chroot 里的 am/input/dumpsys 连不上系统服务；缺 binderfs 就换 --rbind 重挂。
+[ -e "${'$'}R/dev/binderfs/binder" ] || mount --rbind /dev "${'$'}R/dev" 2>/dev/null
 isMounted "${'$'}R/dev/pts" || mount -t devpts devpts "${'$'}R/dev/pts" 2>/dev/null
 isMounted "${'$'}R/proc"    || mount -t proc proc "${'$'}R/proc" 2>/dev/null
 # 旧会话留下的 proc 挂载可能属于别的 pid 命名空间（目录空、/proc/self/exe 不可用），
@@ -229,14 +234,34 @@ isMounted "${'$'}R/proc"    || mount -t proc proc "${'$'}R/proc" 2>/dev/null
 isMounted "${'$'}R/sys"     || mount -t sysfs sysfs "${'$'}R/sys" 2>/dev/null
 isMounted "${'$'}R/workspace" || mount --bind /data/local/tmp/agy/linux/workspace "${'$'}R/workspace" 2>/dev/null
 isMounted "${'$'}R/sdcard"  || mount --bind /storage/emulated/0 "${'$'}R/sdcard" 2>/dev/null
-exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM=xterm-256color LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive PATH="/root/.agyapp-backends/${'$'}H/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "${'$'}@"
+# 手机本体能力：chroot 里也能执行 Android 的 am / input / dumpsys / wm / getprop / screencap（phone-ctl 依赖它们）
+isMounted "${'$'}R/system" || mount --rbind /system "${'$'}R/system" 2>/dev/null
+[ -e "${'$'}R/system/bin/app_process64" ] || mount --rbind /system "${'$'}R/system" 2>/dev/null
+isMounted "${'$'}R/apex" || mount --rbind /apex "${'$'}R/apex" 2>/dev/null
+[ -d "${'$'}R/apex/com.android.runtime" ] || mount --rbind /apex "${'$'}R/apex" 2>/dev/null
+isMounted "${'$'}R/linkerconfig" || mount --bind /linkerconfig "${'$'}R/linkerconfig" 2>/dev/null
+isMounted "${'$'}R/vendor" || mount --rbind /vendor "${'$'}R/vendor" 2>/dev/null
+[ -d /system_ext ] && { isMounted "${'$'}R/system_ext" || mount --rbind /system_ext "${'$'}R/system_ext" 2>/dev/null; }
+[ -d /product ] && { isMounted "${'$'}R/product" || mount --rbind /product "${'$'}R/product" 2>/dev/null; }
+# App 私有目录挂进 chroot：phone-ctl（含它写完的 bridge.env）与宿主实时共享
+isMounted "${'$'}R/usr/local/lib/agyapp/host" || mount --bind ${shq(filesDir)} "${'$'}R/usr/local/lib/agyapp/host" 2>/dev/null
+cat > "${'$'}R/usr/local/bin/phone-ctl" <<'EOS'
+#!/system/bin/sh
+export AGY_BRIDGE_ENV="${'$'}{AGY_BRIDGE_ENV:-/usr/local/lib/agyapp/host/bridge.env}"
+export AGY_TMP_DIR="${'$'}{AGY_TMP_DIR:-/tmp/agyapp}"
+export AGY_LAUNCH_MODE="${'$'}{AGY_LAUNCH_MODE:-SPLIT}"
+mkdir -p "${'$'}AGY_TMP_DIR" 2>/dev/null
+exec /system/bin/sh /usr/local/lib/agyapp/host/bin/phone-ctl "${'$'}@"
+EOS
+chmod 755 "${'$'}R/usr/local/bin/phone-ctl" 2>/dev/null
+exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM=xterm-256color LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive AGY_BRIDGE_ENV=/usr/local/lib/agyapp/host/bridge.env AGY_TMP_DIR=/tmp/agyapp AGY_LAUNCH_MODE=SPLIT PATH="/root/.agyapp-backends/${'$'}H/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin" "${'$'}@"
 """
 
     /** 写/更新 linux-acp-run 脚本到 app 私有目录，返回脚本路径。 */
     fun ensureLinuxRunner(ctx: Context): String {
         val dir = File(ctx.filesDir, "backends").apply { mkdirs() }
         val f = File(dir, "linux-acp-run")
-        val text = runnerScript()
+        val text = runnerScript(ctx.filesDir.absolutePath)
         if (!f.isFile || runCatching { f.readText() }.getOrNull() != text) {
             f.writeText(text)
         }

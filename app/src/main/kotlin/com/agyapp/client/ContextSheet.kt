@@ -125,43 +125,22 @@ internal fun QuotaBottomSheet(
                 }
                 "codex" -> {
                     val hasCodex = detail.codex5hPct != null || detail.codexWeeklyPct != null
+                    val planName = if (detail.codexPlan.isNotBlank()) "ChatGPT ${codexPlanLabel(detail.codexPlan)}" else "ChatGPT 套餐"
                     if (hasCodex) {
-                        val title = if (detail.codexPlan.isNotBlank()) {
-                            "Codex（ChatGPT ${codexPlanLabel(detail.codexPlan)} 套餐）"
-                        } else "Codex（ChatGPT 套餐）"
                         QuotaGroup(
-                            title = title,
+                            title = "Codex · $planName",
                             fiveHourPct = detail.codex5hPct,
                             fiveHourReset = detail.codex5hReset,
                             weeklyPct = detail.codexWeeklyPct,
                             weeklyReset = detail.codexWeeklyReset,
                             isDark = isDark,
+                            footer = "来自 codex app-server 的账号限额；5 小时窗口滚动刷新，每周窗口按自然周重置。",
                         )
                     } else {
-                        Group(title = "Codex（ChatGPT 套餐）") {
-                            Item(
-                                title = {
-                                    Text(
-                                        text = "暂无额度数据，点右上角「刷新」重新获取（需已用 ChatGPT 账号登录 Codex）",
-                                        kind = CouiTextKind.ItemSummary,
-                                        color = cs.onSurfaceVariant,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                    Group(
-                        title = "说明",
-                        footer = "数据来自 codex app-server 的账号限额（account/rateLimits/read）；左侧百分比为「剩余」额度，5 小时窗口滚动刷新、每周窗口按自然周重置。",
-                    ) {
-                        Item(
-                            title = {
-                                Text(
-                                    text = "当前后端：$backendLabel",
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = cs.onSurfaceVariant,
-                                )
-                            },
+                        QuotaEmpty(
+                            title = "Codex · $planName",
+                            headline = note.ifBlank { "暂无额度数据" },
+                            detail = "点右上角「刷新」重新获取。需用 ChatGPT 账号登录 Codex，API Key 模式没有订阅额度。",
                         )
                     }
                 }
@@ -169,66 +148,38 @@ internal fun QuotaBottomSheet(
                     val hasCc = detail.cc5hPct != null || detail.ccWeeklyPct != null
                     if (hasCc) {
                         QuotaGroup(
-                            title = "Claude（订阅）",
+                            title = "Claude 订阅",
                             fiveHourPct = detail.cc5hPct,
                             fiveHourReset = detail.cc5hReset,
                             weeklyPct = detail.ccWeeklyPct,
                             weeklyReset = detail.ccWeeklyReset,
                             isDark = isDark,
+                            footer = "来自 Claude 订阅用量（与 claude CLI 的 /usage 同源）；API Key 按量计费，无订阅额度。",
                         )
                         if (detail.ccSonnetWeeklyPct != null) {
-                            Group(title = "Claude Sonnet 每周") {
-                                QuotaItem(
-                                    label = "Sonnet 每周额度",
-                                    resetHint = detail.ccWeeklyReset,
-                                    pct = detail.ccSonnetWeeklyPct,
-                                    isDark = isDark,
-                                )
-                            }
-                        }
-                    } else {
-                        Group(title = "Claude（订阅）") {
-                            Item(
-                                title = {
-                                    Text(
-                                        text = note.ifBlank { "暂无额度数据，点右上角「刷新」重新获取" },
-                                        kind = CouiTextKind.ItemSummary,
-                                        color = cs.onSurfaceVariant,
-                                    )
-                                },
+                            QuotaGroup(
+                                title = "Claude Sonnet",
+                                fiveHourPct = null,
+                                fiveHourReset = "",
+                                weeklyPct = detail.ccSonnetWeeklyPct,
+                                weeklyReset = detail.ccWeeklyReset,
+                                isDark = isDark,
                             )
                         }
-                    }
-                    Group(
-                        title = "说明",
-                        footer = "数据来自 Claude 订阅用量接口（api.anthropic.com/api/oauth/usage，与 claude CLI 的 /usage 同源）；左侧百分比为「剩余」额度，5 小时窗口为会话限额、每周窗口为周全局限额。只有用 Claude 订阅登录（浏览器登录）才有这份数据，API Key 按量计费没有订阅额度。",
-                    ) {
-                        Item(
-                            title = {
-                                Text(
-                                    text = "当前后端：$backendLabel",
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = cs.onSurfaceVariant,
-                                )
-                            },
+                    } else {
+                        QuotaEmpty(
+                            title = "Claude 订阅",
+                            headline = note.ifBlank { "暂无额度数据" },
+                            detail = "点右上角「刷新」重新获取。只有用 Claude 订阅账号登录（浏览器登录）才有额度，API Key 按量计费没有订阅额度。",
                         )
                     }
                 }
                 else -> {
-                    Group(
-                        title = "$backendLabel 不提供额度查询",
-                        footer = "目前 Antigravity（agy）、Codex、Claude Code 三个后端提供额度查询；其余后端按 API Key / 订阅方式计费，可到对应提供方控制台查看用量。",
-                    ) {
-                        Item(
-                            title = {
-                                Text(
-                                    text = "当前后端：$backendLabel，暂无额度信息",
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = cs.onSurfaceVariant,
-                                )
-                            },
-                        )
-                    }
+                    QuotaEmpty(
+                        title = backendLabel,
+                        headline = "不提供额度查询",
+                        detail = "目前只有 Antigravity、Codex、Claude Code 三个后端有额度接口，其余后端按 API Key 计费。",
+                    )
                 }
             }
         }
@@ -245,6 +196,7 @@ private fun QuotaGroup(
     weeklyReset: String,
     isDark: Boolean,
     unavailable: Boolean = false,
+    footer: String = "",
 ) {
     if (unavailable) {
         // 当前套餐不含该模型组：只显示一句说明，不再画两个无意义的 100%
@@ -261,19 +213,46 @@ private fun QuotaGroup(
         }
         return
     }
-    Group(title = title) {
-        QuotaItem(
-            label = "5 小时刷新额度",
-            resetHint = fiveHourReset,
-            pct = fiveHourPct,
-            isDark = isDark,
-        )
-        Divider()
+    Group(title = title, footer = footer.ifEmpty { null }) {
+        val has5h = fiveHourPct != null || fiveHourReset.isNotBlank()
+        if (has5h) {
+            QuotaItem(
+                label = "5 小时刷新额度",
+                resetHint = fiveHourReset,
+                pct = fiveHourPct,
+                isDark = isDark,
+            )
+            Divider()
+        }
         QuotaItem(
             label = "每周总额度",
             resetHint = weeklyReset,
             pct = weeklyPct,
             isDark = isDark,
+        )
+    }
+}
+
+/** 没有额度数据时的空态：一句主因 + 一句怎么办，收在一张卡片里。 */
+@Composable
+private fun QuotaEmpty(title: String, headline: String, detail: String) {
+    val cs = CouiTheme.colorScheme
+    Group(title = title) {
+        Item(
+            title = {
+                Text(
+                    text = headline,
+                    kind = CouiTextKind.ItemTitle,
+                    color = cs.onSurface,
+                )
+            },
+            summary = {
+                Text(
+                    text = detail,
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurfaceVariant,
+                )
+            },
         )
     }
 }

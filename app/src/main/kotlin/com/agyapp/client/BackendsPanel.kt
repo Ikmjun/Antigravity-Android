@@ -1,46 +1,41 @@
 package com.agyapp.client
 
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
-import com.itos.coui.dialog.CouiDialogAction
-import com.itos.coui.dialog.Dialog
-import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import com.itos.coui.shape.CouiShape
+import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.TextField
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,25 +44,27 @@ import kotlinx.coroutines.withContext
  * 「AI 后端」页：选择当前使用的 ACP 后端（agy 内置，另有 Codex / Claude Code / Gemini CLI /
  * OpenCode / Qwen / Pi 预设），并支持添加自定义 ACP 命令。
  *
- * 参考 dsh-go：后端 = 命令 + 参数 + 独立 HOME；切换后旧 ACP 进程停掉，新对话用新后端。
+ * 每行：品牌色 2 字母徽标 · 名称（+「使用中」徽章）· 一句状态；
+ * 右侧只放一两个短动作（登录/凭据、使用、安装）。文案都压到一行内，不换行挤行。
  */
 @Composable
 internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
+    val isDark = CouiTheme.isDark
     var refresh by remember { mutableStateOf(0) }
     var specs by remember { mutableStateOf(Backends.allSpecs(ctx)) }
     var installed by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
-
     var showForm by remember { mutableStateOf(false) }
     var newLabel by remember { mutableStateOf("") }
     var newCommand by remember { mutableStateOf("") }
     var newArgs by remember { mutableStateOf("") }
-    var newViaLinux by remember { mutableStateOf(false) }
+    var newViaLinux by remember { mutableStateOf(true) }
     var installing by remember { mutableStateOf<String?>(null) }
     var installMsg by remember { mutableStateOf("") }
-    var loggedIn by remember { mutableStateOf<Set<String>>(emptySet()) }
-    /** 正在打开登录弹窗的后端（null = 无）。 */
+    /** null = 还在检测登录态（避免一进页面先把「已登录」闪成「未登录」）。 */
+    var loggedIn by remember { mutableStateOf<Set<String>?>(null) }
+    /** 正在打开登录/凭据弹窗的后端（null = 无）。 */
     var loginTarget by remember { mutableStateOf<BackendSpec?>(null) }
 
     LaunchedEffect(refresh, s.backendId) {
@@ -75,6 +72,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
         installed = withContext(Dispatchers.IO) {
             Backends.allSpecs(ctx).associate { it.id to Backends.probe(ctx, it) }
         }
+        loggedIn = null
         loggedIn = withContext(Dispatchers.IO) {
             Backends.allSpecs(ctx).filter { Backends.isLoggedIn(ctx, it) }.map { it.id }.toSet()
         }
@@ -83,8 +81,8 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
     SettingsLazyList(pad) {
         item {
             Group(
-                title = "当前后端",
-                footer = "Qwen 和 Pi 安装时会按需在各自 HOME 内安装 Node 22。所有后端都走 ACP 协议。切换后新对话用新后端；旧会话再用时会以新后端重新开上下文。",
+                title = "预设后端",
+                footer = "预设后端运行在 agy 的独立 Linux 环境里，按需安装、不内置进安装包；每个后端有各自独立的 HOME，登录态互不影响。切换后新对话用新后端，旧会话会以新后端重新开上下文。",
             ) {
                 if (installMsg.isNotEmpty()) {
                     Item(
@@ -94,88 +92,32 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                     )
                     Divider()
                 }
-                specs.forEachIndexed { i, spec ->
+                specs.filter { it.builtin }.forEachIndexed { i, spec ->
                     if (i > 0) Divider()
-                    val active = spec.id == s.backendId
-                    val ok = installed[spec.id] ?: false
-                    val runner = if (spec.viaLinux) "Linux 环境 · " else ""
-                    val status = when {
-                        spec.id == Backends.DEFAULT_ID -> "内置运行时"
-                        spec.id !in installed -> "正在检测…"
-                        ok -> runner + "已找到命令" + when {
-                            spec.id in loggedIn -> " · 已配置凭据"
-                            spec.id == "opencode" -> " · 免登录可用（自带免费模型）"
-                            Backends.supportsLogin(spec) -> " · 未登录"
-                            else -> ""
-                        }
-                        else -> runner + "未找到命令：${spec.command}"
-                    }
-                    Item(
-                        title = {
-                            Text(
-                                text = spec.label,
-                                kind = CouiTextKind.ItemTitle,
-                                color = if (active) cs.accent else cs.onSurface,
-                            )
-                        },
-                        summary = {
-                            Text(
-                                text = if (installing == spec.id) "正在 Linux 环境安装…" else status,
-                                kind = CouiTextKind.ItemSummary,
-                                color = cs.onSurfaceVariant,
-                            )
-                        },
-                        trailing = {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val packages = spec.npmPackages
-                                if (packages != null && installed[spec.id] == false) {
-                                    Button(
-                                        text = if (installing == spec.id) "安装中" else "安装适配器",
-                                        enabled = installing == null,
-                                        style = CouiButtonStyle.Secondary,
-                                        onClick = {
-                                            installing = spec.id
-                                            installMsg = ""
-                                            Backends.linuxNpmInstall(packages, spec.id) { success, output ->
-                                                s.main.post {
-                                                    installing = null
-                                                    refresh++
-                                                    installMsg = if (success) "${spec.label} 安装命令已完成，请查看后端检测结果。"
-                                                        else "${spec.label} 安装失败，请检查 Linux 环境、npm 和网络。\n$output"
-                                                }
-                                            }
-                                        },
-                                    )
-                                } else if (ok && Backends.supportsLogin(spec)) {
-                                    Button(
-                                        text = when {
-                                            spec.id == "opencode" -> if (spec.id in loggedIn) "修改凭据" else "配置凭据"
-                                            spec.id in loggedIn -> "重新登录"
-                                            else -> "登录"
-                                        },
-                                        style = CouiButtonStyle.Secondary,
-                                        onClick = { loginTarget = spec },
-                                    )
-                                }
-                                if (active) {
-                                    Text(text = "当前", kind = CouiTextKind.ItemValue, color = cs.accent)
-                                } else if (ok || packages == null) {
-                                    Button(
-                                        text = "使用",
-                                        style = CouiButtonStyle.Secondary,
-                                        onClick = {
-                                            s.switchBackend(spec.id)
-                                            Toast.makeText(ctx, "已切换后端：${spec.label}", Toast.LENGTH_SHORT).show()
-                                        },
-                                    )
+                    BackendRow(
+                        spec = spec,
+                        active = spec.id == s.backendId,
+                        ok = installed[spec.id],
+                        loggedIn = loggedIn?.contains(spec.id) == true,
+                        loginChecking = loggedIn == null,
+                        installing = installing == spec.id,
+                        isDark = isDark,
+                        onInstall = {
+                            val packages = spec.npmPackages ?: return@BackendRow
+                            installing = spec.id
+                            installMsg = ""
+                            Backends.linuxNpmInstall(packages, spec.id) { success, output ->
+                                s.main.post {
+                                    installing = null
+                                    refresh++
+                                    installMsg = if (success) "${spec.label} 安装完成" else "${spec.label} 安装失败：${output.takeLast(160)}"
                                 }
                             }
                         },
-                        onClick = {
-                            if (!active && (ok || spec.npmPackages == null)) {
-                                s.switchBackend(spec.id)
-                                Toast.makeText(ctx, "已切换后端：${spec.label}", Toast.LENGTH_SHORT).show()
-                            }
+                        onLogin = { loginTarget = spec },
+                        onUse = {
+                            s.switchBackend(spec.id)
+                            Toast.makeText(ctx, "已切换到 ${spec.label}", Toast.LENGTH_SHORT).show()
                         },
                     )
                 }
@@ -183,34 +125,45 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
         }
 
         item {
-            Group(title = "自定义 ACP 后端", footer = "命令需要是 ACP 兼容的 CLI（stdio JSON-RPC），例如 codex-acp、claude-code-acp。") {
+            Group(title = "自定义 ACP 后端", footer = "命令需兼容 ACP（stdio JSON-RPC），例如 codex-acp、claude-code-acp。") {
                 val custom = specs.filter { !it.builtin }
                 custom.forEachIndexed { i, spec ->
                     if (i > 0) Divider()
                     Item(
-                        title = { Text(text = spec.label, kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                        icon = { BackendBadge(spec.id, spec.label, active = spec.id == s.backendId) },
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = spec.label,
+                                    kind = CouiTextKind.ItemTitle,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (spec.id == s.backendId) {
+                                    Box(Modifier.padding(start = 8.dp)) { ActiveBadge(cs.accent) }
+                                }
+                            }
+                        },
                         summary = {
                             Text(
                                 text = (if (spec.viaLinux) "Linux 环境 · " else "") +
                                     listOf(spec.command, spec.args.joinToString(" ")).filter { it.isNotBlank() }.joinToString(" "),
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                         trailing = {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (spec.id == s.backendId) {
-                                    Text(text = "当前", kind = CouiTextKind.ItemValue, color = cs.accent)
-                                } else {
-                                    Button(
-                                        text = "使用",
-                                        style = CouiButtonStyle.Secondary,
-                                        onClick = { s.switchBackend(spec.id) },
-                                    )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (spec.id != s.backendId) {
+                                    Button(text = "使用", style = CouiButtonStyle.Secondary, onClick = { s.switchBackend(spec.id) })
                                 }
                                 Button(
                                     text = "删除",
-                                    style = CouiButtonStyle.Secondary,
+                                    style = CouiButtonStyle.Transparent,
                                     onClick = {
                                         Backends.removeCustomSpec(ctx, spec.id)
                                         if (s.backendId == spec.id) s.switchBackend(Backends.DEFAULT_ID)
@@ -221,15 +174,15 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                         },
                     )
                 }
-                if (custom.isEmpty()) {
-                    Item(
-                        title = { Text(text = "还没有自定义后端", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
-                        trailing = {},
-                    )
-                }
-                Divider()
+                if (custom.isNotEmpty()) Divider()
                 Item(
-                    title = { Text(text = if (showForm) "收起表单" else "添加自定义后端", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+                    title = {
+                        Text(
+                            text = if (showForm) "收起表单" else "添加自定义后端",
+                            kind = CouiTextKind.ItemTitle,
+                            color = cs.accent,
+                        )
+                    },
                     trailing = {},
                     onClick = { showForm = !showForm },
                 )
@@ -238,83 +191,73 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
 
         if (showForm) {
             item {
-                Group(title = "名称") {
-                    FieldBox(newLabel, "例如：codex-acp", cs, singleLine = true) { newLabel = it }
-                }
-            }
-            item {
-                Group(title = "启动命令", footer = "命令名或绝对路径；PATH 里找不到时会报未找到。") {
-                    FieldBox(newCommand, "例如：codex-acp 或 /data/local/tmp/agy/bin/codex-acp", cs, singleLine = true, mono = true) {
-                        newCommand = it
+                Group(title = "添加自定义 ACP 后端") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TextField(
+                            value = newLabel,
+                            onValueChange = { newLabel = it },
+                            title = "名称",
+                            placeholder = "例如 codex-acp",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TextField(
+                            value = newCommand,
+                            onValueChange = { newCommand = it },
+                            title = "启动命令",
+                            placeholder = "codex-acp 或 /data/local/tmp/agy/bin/xxx",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TextField(
+                            value = newArgs,
+                            onValueChange = { newArgs = it },
+                            title = "参数（空格分隔）",
+                            placeholder = "例如 --acp",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(text = "在 Linux 环境中运行", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                                Text(
+                                    text = if (newViaLinux) "在 agy 独立 Linux 环境里执行（node/npm 装的 ACP 适配器选这个）"
+                                    else "直接在 Android 上执行",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = newViaLinux, onCheckedChange = { newViaLinux = it })
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Button(
+                                text = "取消",
+                                style = CouiButtonStyle.Secondary,
+                                modifier = Modifier.weight(1f),
+                                onClick = { showForm = false },
+                            )
+                            Button(
+                                text = "添加",
+                                style = CouiButtonStyle.Primary,
+                                enabled = newLabel.trim().isNotEmpty() && newCommand.trim().isNotEmpty(),
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    val args = newArgs.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+                                    val added = Backends.addCustomSpec(ctx, newLabel, newCommand, args, viaLinux = newViaLinux)
+                                    if (added != null) {
+                                        Toast.makeText(ctx, "已添加：${added.label}", Toast.LENGTH_SHORT).show()
+                                    }
+                                    newLabel = ""; newCommand = ""; newArgs = ""
+                                    showForm = false
+                                    refresh += 1
+                                },
+                            )
+                        }
                     }
                 }
-            }
-            item {
-                Group(title = "参数（空格分隔）") {
-                    FieldBox(newArgs, "例如：--experimental-acp", cs, singleLine = true, mono = true) { newArgs = it }
-                }
-            }
-            item {
-                Group(title = "运行环境") {
-                    Item(
-                        title = { Text(text = "在 Linux 环境中运行", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                        summary = {
-                            Text(
-                                text = if (newViaLinux) "命令在 agy 独立 Linux 环境（Ubuntu 24.04）里执行（node/npm 装的 ACP 适配器选这个）"
-                                else "命令直接在 Android 上执行",
-                                kind = CouiTextKind.ItemSummary,
-                                color = cs.onSurfaceVariant,
-                            )
-                        },
-                        trailing = {
-                            com.itos.coui.switch.Switch(checked = newViaLinux, onCheckedChange = { newViaLinux = it })
-                        },
-                    )
-                }
-            }
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Button(
-                        text = "取消",
-                        style = CouiButtonStyle.Secondary,
-                        modifier = Modifier.weight(1f),
-                        onClick = { showForm = false },
-                    )
-                    Button(
-                        text = "添加",
-                        style = CouiButtonStyle.Primary,
-                        enabled = newLabel.trim().isNotEmpty() && newCommand.trim().isNotEmpty(),
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            val args = newArgs.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-                            val added = Backends.addCustomSpec(ctx, newLabel, newCommand, args, viaLinux = newViaLinux)
-                            if (added != null) {
-                                Toast.makeText(ctx, "已添加：${added.label}", Toast.LENGTH_SHORT).show()
-                            }
-                            newLabel = ""; newCommand = ""; newArgs = ""
-                            showForm = false
-                            refresh += 1
-                        },
-                    )
-                }
-            }
-        }
-
-        item {
-            Group(title = "提示") {
-                Item(
-                    title = {
-                        Text(
-                            text = "Codex / Claude Code / Gemini CLI / OpenCode / Qwen / Pi 六个预设跑在 agy 自己的独立 Linux 环境（设置 → Linux 独立环境，Ubuntu 24.04 ARM64）里，按需下载不内置进安装包：点「安装适配器」用 npm 装对应的 ACP 包，再点「登录」填对应提供方的凭据。各后端 HOME 独立（Linux 内 /root/.agyapp-backends/<id>），登录态互不影响。",
-                            kind = CouiTextKind.ItemSummary,
-                            color = cs.onSurfaceVariant,
-                        )
-                    },
-                    trailing = {},
-                )
             }
         }
     }
@@ -325,4 +268,154 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
             refresh += 1
         }
     }
+}
+
+/** 一行预设后端：徽标 + 名称（+使用中）+ 状态圆点说明 + 右侧短动作。 */
+@Composable
+private fun BackendRow(
+    spec: BackendSpec,
+    active: Boolean,
+    ok: Boolean?,
+    loggedIn: Boolean,
+    loginChecking: Boolean,
+    installing: Boolean,
+    isDark: Boolean,
+    onInstall: () -> Unit,
+    onLogin: () -> Unit,
+    onUse: () -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val isAgy = spec.id == Backends.DEFAULT_ID
+    val needsLogin = !loggedIn && Backends.supportsLogin(spec) && spec.id != "opencode"
+    val status = when {
+        installing -> "正在安装…"
+        isAgy -> "内置运行时"
+        ok == null || (ok && loginChecking) -> "检测中…"
+        ok == false -> "未安装"
+        loggedIn -> "已登录"
+        spec.id == "opencode" -> "免登录可用"
+        needsLogin -> "未登录"
+        else -> "已就绪"
+    }
+    val dotColor = when {
+        installing || ok == null || (ok && loginChecking) -> cs.onSurfaceVariant.copy(alpha = 0.4f)
+        ok == false -> cs.outlineVariant
+        needsLogin -> ThemeTokens.warning(isDark)
+        else -> ThemeTokens.success(isDark)
+    }
+    Item(
+        icon = { BackendBadge(spec.id, spec.label, active = active) },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = spec.label,
+                    kind = CouiTextKind.ItemTitle,
+                    color = if (active) cs.accent else cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (active) {
+                    Box(Modifier.padding(start = 8.dp)) { ActiveBadge(cs.accent) }
+                }
+            }
+        },
+        summary = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                Text(
+                    text = status,
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val packages = spec.npmPackages
+                if (packages != null && ok == false) {
+                    Button(
+                        text = if (installing) "安装中" else "安装",
+                        enabled = !installing,
+                        style = CouiButtonStyle.Secondary,
+                        onClick = onInstall,
+                    )
+                } else {
+                    if (ok != null && Backends.supportsLogin(spec)) {
+                        Text(
+                            text = when {
+                                spec.id == "opencode" -> if (loggedIn) "凭据" else "配置"
+                                loggedIn -> "凭据"
+                                else -> "登录"
+                            },
+                            kind = CouiTextKind.ItemValue,
+                            color = cs.accent,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(CouiShape(10.dp, 3f))
+                                .clickable { onLogin() }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                    if (!active) {
+                        Button(text = "使用", style = CouiButtonStyle.Secondary, onClick = onUse)
+                    }
+                }
+            }
+        },
+        onClick = {
+            if (!active && (ok == true || spec.npmPackages == null)) onUse()
+        },
+    )
+}
+
+/** 品牌色 2 字母徽标：替代通用图标，不同后端一眼分得清。 */
+@Composable
+private fun BackendBadge(id: String, label: String, active: Boolean) {
+    val (brand, monogram) = backendBrand(id, label)
+    val alpha = if (active) 0.20f else 0.12f
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CouiShape(11.dp, 3f))
+            .background(brand.copy(alpha = alpha)),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Text(
+            text = monogram,
+            color = brand,
+            fontSize = 12.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            letterSpacing = 0.sp,
+        )
+    }
+}
+
+/** 「使用中」小徽章（accent 半透明胶囊）。 */
+@Composable
+private fun ActiveBadge(accent: Color) {
+    Box(
+        modifier = Modifier
+            .clip(CouiShape(6.dp, 3f))
+            .background(accent.copy(alpha = 0.14f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(text = "使用中", kind = CouiTextKind.GroupFooter, color = accent, maxLines = 1)
+    }
+}
+
+/** 后端 → (品牌色, 2 字母缩写)。 */
+private fun backendBrand(id: String, label: String): Pair<Color, String> = when (id) {
+    "agy" -> 0xFF4F8CFF.toInt().let { Color(it) } to "AG"
+    "codex" -> Color(0xFF10A37F) to "CX"
+    "claude" -> Color(0xFFD97757) to "CL"
+    "gemini" -> Color(0xFF4C8DF6) to "GE"
+    "opencode" -> Color(0xFF8B93A1) to "OC"
+    "qwen" -> Color(0xFF8B5CF6) to "QW"
+    "pi" -> Color(0xFF2FA36B) to "PI"
+    else -> Color(0xFF64748B) to label.take(2).uppercase()
 }

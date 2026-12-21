@@ -432,6 +432,8 @@ internal fun AgySession.ensureClient(): Boolean {
         val isAgy = spec.id == Backends.DEFAULT_ID
         val tmpDir = PhoneCtlInstaller.tmpDir(context)
         val cmd = if (spec.viaLinux) {
+            // 先把 phone-ctl（控屏/虚拟屏脚本）释放到 app 私有 bin，runner 会把它挂进 chroot 供各 Linux 后端调用
+            runCatching { PhoneCtlInstaller.ensureInstalled(context) }
             "echo \$\$ > ${shq(cliPidFile.absolutePath)}; " +
                 "mkdir -p ${shq("${RuntimeEnv.agyRoot()}/backends")} 2>/dev/null; " +
                 Backends.launchCommand(context, spec)

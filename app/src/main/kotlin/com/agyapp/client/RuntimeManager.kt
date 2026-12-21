@@ -704,7 +704,14 @@ fun AgySession.ensureWorkspaceDocs(host: String) {
     runCatching {
         // #3 存在就直接返回（本地文件判断，毫秒级）；以前每轮发送前都同步 su 跑一条 test/cp。
         val target = File(host, "AGENTS.md")
-        if (target.isFile) return
+        if (target.isFile) {
+            // 老版模板没有「后台虚拟屏」一节：内容还是我们写的模板时原地升级，用户自己改过的不动
+            val cur = runCatching { target.readText() }.getOrNull()
+            if (cur != null && cur.contains("phone-ctl open") && !cur.contains("phone-ctl vdisplay")) {
+                runCatching { target.writeText(AGENTS_MD) }
+            }
+            return
+        }
         // 优先直接写（App 有 root 权限可直接落盘）；不可写再回落 su cp
         if (runCatching { target.writeText(AGENTS_MD) }.isSuccess) return
         val doc = File(context.cacheDir, "AGENTS.md")
@@ -725,9 +732,9 @@ internal fun shq(s: String) = "'" + s.replace("'", "'\\''") + "'"
 /** 通过 ACP 追加的系统提示：安全红线 + 手机操作规范。 */
 internal val SYSTEM_APPEND = """
 你运行在一台 Android 手机上，可以执行 shell 命令。
-- 操作手机界面：先 `uiautomator dump /sdcard/ui.xml` 看结构，再 `input tap X Y` / `input swipe` / `input text`。
-- 看屏幕：`screencap -p /sdcard/s.png` 再用 view_file 查看图片。
-- 启动应用：`am start -n 包名/Activity`；枚举：`pm list packages`。
+- 操作手机界面优先用 `phone-ctl`（见工作区 AGENTS.md）：`phone-ctl open/screen/click/tap/swipe/send/key` 等；没有 phone-ctl 时才用 `uiautomator dump /sdcard/ui.xml` + `input tap X Y`。
+- 后台虚拟屏（不打断前台，系统设置允许时可用）：`phone-ctl vdisplay on` 后 `phone-ctl open/screen/tap/swipe` 自动作用于虚拟屏；`phone-ctl vdisplay status|off`。
+- 看屏幕：`phone-ctl screen`（或 `screencap -p /sdcard/s.png` 再用 read_file 看图）。
 - 删改文件前先说明影响；只做被要求的事。
 """.trimIndent()
 
@@ -748,6 +755,7 @@ internal val AGENTS_MD = """
 - 系统直达：`phone-ctl goto url <网址>` / `phone-ctl goto alarm <时> <分> [标签]` / `phone-ctl goto settings <wifi|bt|display|sound|battery|apps|accessibility>`
 - 纯图标/图片看不清时：`phone-ctl look "<要找的目标>"`（或用 read_file 查看 `PATH=...` 标号截图）
 - 敏感操作确认：`phone-ctl ask "<说明>"`（收到 `APPROVED` 再执行）
+- 后台虚拟屏（不打断前台）：先 `phone-ctl vdisplay on` 打开（需要设置里「后台虚拟屏执行」已允许），之后 `phone-ctl open / screen / tap / swipe / click / send / type` 全部自动作用在虚拟屏上；`phone-ctl vdisplay status` 查看、`phone-ctl vdisplay off` 关闭。
 
 """.trimIndent()
 
