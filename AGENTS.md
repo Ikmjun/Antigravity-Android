@@ -19,6 +19,10 @@ sh build.sh assembleFast      # 性能包（debuggable=false）
 ```
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`、`app/build/outputs/apk/fast/app-fast.apk`。
+
+**资源限流**：`build_mem.sh` 用 nice 19 + ionice idle + `taskset -c 4-7`（只用后 4 核），
+`gradle.properties` 里 `-XX:ActiveProcessorCount=2`、`org.gradle.workers.max=1`、`org.gradle.priority=low`，
+构建时手机不会卡；代价是全量构建 3–5 分钟。
 增量 15 秒级，第一次构建会慢一些。改动后先保证编译通过。
 
 ### 自改版（selfdev，包名 `com.agyapp.client.selfdev`）
@@ -37,11 +41,14 @@ pm install -r -d app/build/outputs/apk/selfdev/app-selfdev.apk   # 安装不会�
 
 ### 在 FoldAgy 或其它没有工具链的环境里
 
-必须走 Eta 的 Debian chroot：
+必须走 Eta 的 Debian chroot。**优先用 `/data/local/tmp/agyapp-build.sh`**（每次先探活挂载，失效就清掉旧层重挂，不会叠挂）：
 
 ```sh
-/data/local/tmp/chroot-eta.sh sh -lc 'cd /workspace/agyapp && sh scripts/build_mem.sh'
+/data/local/tmp/agyapp-build.sh sh -lc 'cd /workspace/agyapp && sh scripts/build_mem.sh selfdev'
 ```
+
+不要用 `/data/local/tmp/chroot-eta.sh`：它只看 /proc/mounts 里路径在不在，Eta 把挂载清空后它会误判
+「还挂着」，结果进 chroot 看不到 /workspace/agyapp；反复重挂还会把 mountinfo 叠到几万条把手机拖卡。
 
 注意：chroot 的参数是「命令 + 参数」，**不能把整串 shell 塞进第一个参数**，要写成 `sh -lc '...'`；
 chroot 里的工程路径是 `/workspace/agyapp`；这个路径依赖 Eta 的 Debian rootfs

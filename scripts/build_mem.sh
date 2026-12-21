@@ -44,16 +44,26 @@ KEEP=0
 case "$MODE" in *keep) KEEP=1 ;; esac
 
 echo "==> 开始构建（$TASK）"
-# 低优先级跑：nice 15 + 空闲 IO（cgroup2 id）—— 你在用手机时 UI 线程永远先拿到 CPU/IO，
-# 构建只吃剩下的空闲，所以「编译时手机变卡」会轻很多（代价：构建会慢一些）。
+# 硬限制（防止构建把手机吃满）：
+#  - taskset 只用后 4 个核（0-3 留给前台 UI/系统）；CPU 不够 6 个时退化为后 2 核
+#  - nice 19 + ionice idle：所有子进程（Gradle daemon、Kotlin daemon、aapt2）继承
+#  - JVM 侧 ActiveProcessorCount=2 / workers.max=1（见 gradle.properties），Kotlin 只开 2 条编译线程
 LOWPRI=""
-command -v nice >/dev/null 2>&1 && LOWPRI="nice -n 15"
+command -v nice >/dev/null 2>&1 && LOWPRI="nice -n 19"
 if command -v ionice >/dev/null 2>&1; then
-    # -c 3 = idle 调度类；容器/内核不支持时静默忽略
     ionice -c 3 true 2>/dev/null && LOWPRI="$LOWPRI ionice -c 3"
 fi
+if command -v taskset >/dev/null 2>&1; then
+    NC=$(nproc 2>/dev/null || echo 8)
+    if [ "$NC" -ge 6 ]; then
+        LOWPRI="$LOWPRI taskset -c 4-$((NC - 1))"
+    elif [ "$NC" -ge 4 ]; then
+        LOWPRI="$LOWPRI taskset -c 2-$((NC - 1))"
+    fi
+fi
+echo "    限制：$LOWPRI --max-workers=1"
 START=$(date +%s)
-$LOWPRI sh build.sh --offline $TASK 2>&1 | grep -E "^e: |error:|BUILD|warning: " || true
+$LOWPRI sh build.sh --offline --max-workers=1 $TASK 2>&1 | grep -E "^e: |error:|BUILD|warning: " || true
 END=$(date +%s)
 echo "==> 耗时 $((END - START)) 秒"
 
