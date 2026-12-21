@@ -61,6 +61,10 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
     var newArgs by remember { mutableStateOf("") }
     var newViaLinux by remember { mutableStateOf(true) }
     var installing by remember { mutableStateOf<String?>(null) }
+    /** 安装过程中 npm 的最新一行输出（显示在「正在安装…」后面）。 */
+    var installProgress by remember { mutableStateOf("") }
+    /** 点「未安装」的后端行时：装完自动切过去（点安装按钮则不切）。 */
+    var useAfterInstall by remember { mutableStateOf<String?>(null) }
     var installMsg by remember { mutableStateOf("") }
     /** null = 还在检测登录态（避免一进页面先把「已登录」闪成「未登录」）。 */
     var loggedIn by remember { mutableStateOf<Set<String>?>(null) }
@@ -101,16 +105,37 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                         loggedIn = loggedIn?.contains(spec.id) == true,
                         loginChecking = loggedIn == null,
                         installing = installing == spec.id,
+                        installProgress = if (installing == spec.id) installProgress else "",
                         isDark = isDark,
-                        onInstall = {
-                            val packages = spec.npmPackages ?: return@BackendRow
-                            installing = spec.id
-                            installMsg = ""
-                            Backends.linuxNpmInstall(packages, spec.id) { success, output ->
-                                s.main.post {
-                                    installing = null
-                                    refresh++
-                                    installMsg = if (success) "${spec.label} 安装完成" else "${spec.label} 安装失败：${output.takeLast(160)}"
+                        onInstall = { useAfter ->
+                            if (installing == null) {
+                                val packages = spec.npmPackages
+                                if (packages != null) {
+                                    useAfterInstall = if (useAfter) spec.id else null
+                                    installing = spec.id
+                                    installProgress = ""
+                                    installMsg = ""
+                                    Backends.linuxNpmInstall(
+                                        packages, spec.id,
+                                        onProgress = { line -> s.main.post { if (installing == spec.id) installProgress = line } },
+                                    ) { success, output ->
+                                        s.main.post {
+                                            installing = null
+                                            refresh++
+                                            val shouldUse = useAfterInstall == spec.id
+                                            useAfterInstall = null
+                                            if (success) {
+                                                if (shouldUse) {
+                                                    s.switchBackend(spec.id)
+                                                    Toast.makeText(ctx, "已安装并切换到 ${spec.label}", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    installMsg = "${spec.label} 安装完成"
+                                                }
+                                            } else {
+                                                installMsg = "${spec.label} 安装失败：${output.takeLast(160)}"
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -279,8 +304,9 @@ private fun BackendRow(
     loggedIn: Boolean,
     loginChecking: Boolean,
     installing: Boolean,
+    installProgress: String,
     isDark: Boolean,
-    onInstall: () -> Unit,
+    onInstall: (useAfter: Boolean) -> Unit,
     onLogin: () -> Unit,
     onUse: () -> Unit,
 ) {
@@ -288,7 +314,7 @@ private fun BackendRow(
     val isAgy = spec.id == Backends.DEFAULT_ID
     val needsLogin = !loggedIn && Backends.supportsLogin(spec) && spec.id != "opencode"
     val status = when {
-        installing -> "正在安装…"
+        installing -> if (installProgress.isBlank()) "正在安装…" else "正在安装… $installProgress"
         isAgy -> "内置运行时"
         ok == null || (ok && loginChecking) -> "检测中…"
         ok == false -> "未安装"
@@ -340,7 +366,7 @@ private fun BackendRow(
                         text = if (installing) "安装中" else "安装",
                         enabled = !installing,
                         style = CouiButtonStyle.Secondary,
-                        onClick = onInstall,
+                        onClick = { onInstall(false) },
                     )
                 } else {
                     if (ok != null && Backends.supportsLogin(spec)) {
@@ -366,7 +392,12 @@ private fun BackendRow(
             }
         },
         onClick = {
-            if (!active && (ok == true || spec.npmPackages == null)) onUse()
+            when {
+                active || installing -> Unit
+                ok == true || spec.npmPackages == null -> onUse()
+                // 点未安装的后端 = 直接安装，装完自动切过去（少一步「先点安装再点使用」）
+                ok == false -> onInstall(true)
+            }
         },
     )
 }

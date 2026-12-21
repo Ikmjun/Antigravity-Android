@@ -94,7 +94,32 @@ fun OnboardingScreen(
         var binsInstalling by remember { mutableStateOf(false) }
         var binsReady by remember { mutableStateOf<Boolean?>(null) }
         var binsMsg by remember { mutableStateOf("") }
+        var binsProgress by remember { mutableStateOf("") }
+        var binsAutoTried by remember { mutableStateOf(false) }
         val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+        /** 一键安装 Codex / Claude Code 的 npm 适配器（安装过程持续回报 npm 最新输出行）。 */
+        val startBinsInstall: () -> Unit = {
+            if (!binsInstalling) {
+                if (!isAgyLinuxInstalled()) {
+                    binsMsg = "请先安装 Linux 独立环境（设置 → Linux 独立环境）"
+                } else {
+                    binsInstalling = true
+                    binsMsg = ""
+                    binsProgress = ""
+                    Backends.linuxNpmInstall(
+                        "@agentclientprotocol/codex-acp @zed-industries/claude-code-acp",
+                        onProgress = { line -> mainHandler.post { if (binsInstalling) binsProgress = line } },
+                    ) { ok, out ->
+                        mainHandler.post {
+                            binsInstalling = false
+                            binsMsg = if (ok) "安装完成，可在「设置 → AI 后端」切换到 Codex / Claude Code"
+                                else "安装失败：${out.takeLast(120)}"
+                            binsReady = ok
+                        }
+                    }
+                }
+            }
+        }
         LaunchedEffect(linuxOk) {
             if (linuxOk) {
                 val (c, cl) = withContext(Dispatchers.IO) {
@@ -103,6 +128,11 @@ fun OnboardingScreen(
                     (codex?.let { Backends.probe(ctx, it) } ?: false) to (claude?.let { Backends.probe(ctx, it) } ?: false)
                 }
                 binsReady = c && cl
+                // Linux 环境已就绪但适配器还没装：自动开始安装（不用用户再点），装完即可切后端
+                if (!binsReady!! && !binsAutoTried) {
+                    binsAutoTried = true
+                    startBinsInstall()
+                }
             }
         }
         val overscroll = rememberCouiOverscrollEffect()
@@ -286,8 +316,8 @@ fun OnboardingScreen(
                 item {
                     // 可选 · 多 AI 后端：Linux 独立环境 + npm 适配器不内置进安装包（太占空间），按需下载
                     Group(
-                        title = "可选 · 多 AI 后端支持（Codex / Claude Code 等）",
-                        footer = "安装包不内置 Linux 环境与适配器（合计 1–2 GB，内置会让 APK 暴涨），需要时再按需下载到 /data/local/tmp/agy。",
+                        title = "多 AI 后端支持（Codex / Claude Code 等）",
+                        footer = "安装包不内置 Linux 环境与适配器（合计 1–2 GB，内置会让 APK 暴涨），都按需下载到 /data/local/tmp/agy；装好 Linux 后本页会自动安装 codex-acp 与 claude-code-acp，不用手动点。",
                     ) {
                         Item(
                             title = {
@@ -336,10 +366,11 @@ fun OnboardingScreen(
                             summary = {
                                 Text(
                                     text = when {
-                                        binsInstalling -> "正在 Linux 环境中 npm install…"
+                                        binsInstalling -> "正在自动安装 npm 适配器…" + if (binsProgress.isNotBlank()) "  $binsProgress" else "（约 1–3 分钟，可先用 Antigravity 聊天）"
                                         binsMsg.isNotEmpty() -> binsMsg
                                         binsReady == true -> "已安装：codex-acp、claude-code-acp（Gemini / OpenCode / Qwen / Pi 在「设置 → AI 后端」按需安装）"
-                                        else -> "一键安装 codex-acp、claude-code-acp（需约 500 MB 空间）；其它适配器在「设置 → AI 后端」按需安装"
+                                        !linuxOk -> "Linux 独立环境未就绪：装好后这里会自动安装 codex-acp、claude-code-acp（约 500 MB）"
+                                        else -> "点此安装 codex-acp、claude-code-acp（约 500 MB）；其它适配器在「设置 → AI 后端」按需安装"
                                     },
                                     kind = CouiTextKind.ItemSummary,
                                     color = cs.onSurfaceVariant,
@@ -355,23 +386,7 @@ fun OnboardingScreen(
                                     )
                                 }
                             },
-                            onClick = {
-                                if (!binsInstalling) {
-                                    if (!isAgyLinuxInstalled()) {
-                                        binsMsg = "请先安装 Linux 独立环境"
-                                    } else {
-                                        binsInstalling = true
-                                        binsMsg = ""
-                                        Backends.linuxNpmInstall("@agentclientprotocol/codex-acp @zed-industries/claude-code-acp") { ok, out ->
-                                            mainHandler.post {
-                                                binsInstalling = false
-                                                binsMsg = if (ok) "安装完成" else "安装失败：${out.takeLast(120)}"
-                                                binsReady = ok
-                                            }
-                                        }
-                                    }
-                                }
-                            },
+                            onClick = { startBinsInstall() },
                         )
                     }
                     Spacer(Modifier.height(14.dp))

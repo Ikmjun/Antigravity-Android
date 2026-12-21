@@ -566,7 +566,9 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
             return null
         }
-        val sid = res.optString("sessionId").ifEmpty {
+        // codex-acp 的 session/load 结果里不带 sessionId（只有 models/configOptions/modes），
+        // 用我们传给它的那个 id 补上；session/new 才会返回新的 sessionId。
+        val sid = res.optString("sessionId").ifEmpty { session.agyId.orEmpty() }.ifEmpty {
             lastSessionFailure = "服务端返回的会话缺少 sessionId"
             return null
         }

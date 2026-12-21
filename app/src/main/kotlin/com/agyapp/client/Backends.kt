@@ -333,8 +333,16 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
         append("/system/bin:/system/xbin:/vendor/bin")
     }
 
-    /** 安装内置预设指定的全局 npm 包。 */
-    fun linuxNpmInstall(pkg: String, backendId: String = "installer", onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+    /**
+     * 安装内置预设指定的全局 npm 包。
+     * [onProgress] 在安装过程中持续回调 npm 的最新一行输出（给界面显示进度）；[onDone] 结束时回调 (是否成功, 输出尾部)。
+     */
+    fun linuxNpmInstall(
+        pkg: String,
+        backendId: String = "installer",
+        onProgress: (String) -> Unit = {},
+        onDone: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
         Thread {
             val r = runCatching {
                 val runner = runCatching {
@@ -362,8 +370,22 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
                     "/data/local/tmp/agy/agy-linux.sh /bin/sh -c " + shq(inner)
                 }
                 val p = RuntimeEnv.exec(cmd)
-                val out = p.inputStream.bufferedReader().readText().also { p.waitFor() }
-                (p.exitValue() == 0) to out.takeLast(600)
+                val tail = ArrayDeque<String>()
+                var lastEmit = 0L
+                p.inputStream.bufferedReader().forEachLine { raw ->
+                    val t = raw.trim().replace(Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]"), "")
+                    if (t.isNotEmpty()) {
+                        tail.addLast(t)
+                        if (tail.size > 40) tail.removeFirst()
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit > 300L) {
+                            lastEmit = now
+                            runCatching { onProgress(t.takeLast(80)) }
+                        }
+                    }
+                }
+                p.waitFor()
+                (p.exitValue() == 0) to tail.joinToString("\n").takeLast(600)
             }.getOrElse { false to (it.message ?: "安装失败") }
             onDone(r.first, r.second)
         }.start()
