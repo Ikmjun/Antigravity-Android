@@ -21,6 +21,20 @@ sh build.sh assembleFast      # 性能包（debuggable=false）
 产物：`app/build/outputs/apk/debug/app-debug.apk`、`app/build/outputs/apk/fast/app-fast.apk`。
 增量 15 秒级，第一次构建会慢一些。改动后先保证编译通过。
 
+### 自改版（selfdev，包名 `com.agyapp.client.selfdev`）
+
+主版里跑着的 Codex 要改 AGY 自己时，**装主版会把正在跑的它杀掉**，所以另有一个同签名、独立包名的自改版：
+
+```sh
+sh scripts/build_mem.sh selfdev     # 产物 app/build/outputs/apk/selfdev/app-selfdev.apk
+pm install -r -d app/build/outputs/apk/selfdev/app-selfdev.apk   # 安装不会影响主版与 Codex 会话
+```
+
+- 自改版桌面名「AGY 自改」；/data/local/tmp/agy（运行时、账号、Linux 环境、后端登录态）与主版共用；
+- 首次启动时 `DevSeed` 会把主版的 `files/`（会话、账号、记忆、persona）和 `shared_prefs/*.xml` 拷一份过来，不用重新走引导；
+- 自改版自己的 `files/bin/phone-ctl` 按真实包名生成；无障碍、悬浮窗这类系统授权是按包名记的，自改版要单独开；
+- 不要同时让主版和自改版跑同一个后端会话（共用 /data/local/tmp/agy，ACP 进程/会话会互相抢）。
+
 ### 在 FoldAgy 或其它没有工具链的环境里
 
 必须走 Eta 的 Debian chroot：

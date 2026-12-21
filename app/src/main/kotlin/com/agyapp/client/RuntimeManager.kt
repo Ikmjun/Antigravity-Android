@@ -680,6 +680,12 @@ internal fun AgySession.sha512Of(f: File): String = runCatching {
 fun AgySession.initRuntime() = downloadRuntime()
 
 fun AgySession.refreshRuntime() {
+        // 自改版：用户刚在 KernelSU 里授完 Root 回来时，补拷主版的会话/设置（成功则需重开一次界面才生效）
+        runCatching {
+            if (DevSeed.maybeSeed(context)) {
+                main.post { initLog = "已从主版同步会话与设置，重新打开 AGY 自改后生效" }
+            }
+        }
         repairTokenIfNeeded()
         runtimeReady = File(NATIVE).exists()
         // 免 root 环境不需要 su；这里反映「当前环境是否具备执行原生二进制的权限」

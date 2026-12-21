@@ -21,7 +21,7 @@ object PhoneCtlInstaller {
         val tmpPath = tmpDir(context)
 
         val phoneCtl = File(bin, "phone-ctl")
-        phoneCtl.writeText(buildPhoneCtlScript(bridgeEnv, tmpPath))
+        phoneCtl.writeText(buildPhoneCtlScript(bridgeEnv, tmpPath, context.packageName))
         phoneCtl.setReadable(true, false)
         phoneCtl.setExecutable(true, false)
 
@@ -46,12 +46,13 @@ done
 exec /system/bin/sh "${'$'}@"
 """.trimIndent() + "\n"
 
-    private fun buildPhoneCtlScript(defaultBridgeEnv: String, defaultTmp: String): String = """
+    private fun buildPhoneCtlScript(defaultBridgeEnv: String, defaultTmp: String, packageName: String): String = """
 #!/system/bin/sh
 # agyapp phone-ctl - 通用极速无障碍/SoM 控屏引擎
 
-SELF_PKG="com.agyapp.client"
-SELF_ACT="com.agyapp.client/.MainActivity"
+# 包名用运行时真实包名（selfdev 自改版是 com.agyapp.client.selfdev），Activity 类名不随包名后缀变
+SELF_PKG="$packageName"
+SELF_ACT="$packageName/com.agyapp.client.MainActivity"
 NATIVE_AGY="/data/local/tmp/agy/bin/antigravity"
 AGY_HOME="/data/local/tmp/agy/home"
 ENV_FILE="${'$'}{AGY_BRIDGE_ENV:-$defaultBridgeEnv}"

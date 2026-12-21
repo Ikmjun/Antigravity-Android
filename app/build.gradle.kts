@@ -19,6 +19,8 @@ android {
         ndk {
             abiFilters += "arm64-v8a"
         }
+        // 主版标签用字符串资源；selfdev 版在下面 buildTypes 里覆盖成「AGY 自改」
+        manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 
     signingConfigs {
@@ -73,6 +75,18 @@ android {
             signingConfig = releaseSigning
             versionNameSuffix = "-fast"
         }
+        // 「自改版」：独立包名 com.agyapp.client.selfdev，可与主版共存——
+        // 主版里跑着的 Codex 修改源码后构建并安装这个包，不会把正在跑的自己杀掉；
+        // 运行时数据（/data/local/tmp/agy 下的 agy 运行时、账号、Linux 环境、Codex 登录态）与主版共用，
+        // 首次启动时会把主版的会话与设置拷一份过来（见 DevSeed）。
+        create("selfdev") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".selfdev"
+            versionNameSuffix = "-selfdev"
+            matchingFallbacks += listOf("debug")
+            signingConfig = releaseSigning
+            manifestPlaceholders["appLabel"] = "AGY 自改"
+        }
     }
 
     compileOptions {
@@ -80,7 +94,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     packaging {
         jniLibs {

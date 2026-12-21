@@ -32,6 +32,9 @@ class AgyApp : Application() {
         // 崩溃兜底：尽早安装（幂等），失败的异常仍会交给系统原 handler
         CrashLogger.install(this)
         AppCtx.init(this)
+        // 自改版首次启动：先把主版的会话/设置拷一份过来（必须在任何 SharedPreferences 读取之前）
+        runCatching { DevSeed.maybeSeed(this) }
+
         RuntimeEnv.load(this)
         runCatching { ShizukuShell.init(this) }
         AppPrefs.init(this)

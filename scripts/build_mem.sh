@@ -4,6 +4,9 @@
 #   sh scripts/build_mem.sh            构建 debug 包（默认增量），构建完自动停 daemon
 #   sh scripts/build_mem.sh clean      先清缓存再构建
 #   sh scripts/build_mem.sh keep       构建完保留 daemon（连续多次构建时用，省一分钟冷启动）
+#   sh scripts/build_mem.sh selfdev    构建「自改版」：包名 com.agyapp.client.selfdev，可与主版共存（Codex 自改测试用）
+#   sh scripts/build_mem.sh fast       构建性能包（debuggable=false）
+#   sh scripts/build_mem.sh selfdev-keep / fast-keep 同上但保留 daemon
 #
 # 为什么需要它：
 #   1. 这台机器 15 GB 内存，系统 Swap 常年在 6 GB，构建峰值再加 3 GB 就会触发
@@ -27,9 +30,18 @@ FREE_BEFORE=$(free -m | awk '/^Mem:/{print $7}')
 echo "    可用内存：${FREE_BEFORE} MB"
 
 TASK="assembleDebug"
-if [ "$MODE" = "clean" ]; then
-    TASK="clean assembleDebug"
-fi
+APK="app/build/outputs/apk/debug/app-debug.apk"
+case "$MODE" in
+    clean) TASK="clean assembleDebug" ;;
+    selfdev*)
+        # 「自改版」：包名 com.agyapp.client.selfdev，给正在跑的 Codex 自改测试用（装它不会杀掉主版）
+        TASK="assembleSelfdev"
+        APK="app/build/outputs/apk/selfdev/app-selfdev.apk"
+        ;;
+    fast*) TASK="assembleFast"; APK="app/build/outputs/apk/fast/app-fast.apk" ;;
+esac
+KEEP=0
+case "$MODE" in *keep) KEEP=1 ;; esac
 
 echo "==> 开始构建（$TASK）"
 # 低优先级跑：nice 15 + 空闲 IO（cgroup2 id）—— 你在用手机时 UI 线程永远先拿到 CPU/IO，
@@ -45,13 +57,12 @@ $LOWPRI sh build.sh --offline $TASK 2>&1 | grep -E "^e: |error:|BUILD|warning: "
 END=$(date +%s)
 echo "==> 耗时 $((END - START)) 秒"
 
-APK="app/build/outputs/apk/debug/app-debug.apk"
 if [ -f "$APK" ]; then
     echo "    产物：$APK ($(du -h "$APK" | cut -f1))"
 fi
 
 # --- 构建结束：默认停掉 daemon 回收内存 ---
-if [ "$MODE" != "keep" ]; then
+if [ "$KEEP" = "0" ]; then
     echo "==> 停止 Gradle / Kotlin daemon，回收常驻内存"
     ( sh build.sh --offline --stop >/dev/null 2>&1 || true )
     # --stop 只管 Gradle daemon；Kotlin 编译 daemon 是它带起来的独立 JVM，要单独收
