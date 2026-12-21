@@ -551,8 +551,17 @@ object VirtualDisplayOverlayHost {
         runOnMain {
             VirtualDisplayController.setStageExpanded(false)
             hide()
-            VirtualDisplayManager.stop()
             (appCtx as? AgyApp)?.session?.let { sess ->
+                // 点 × 关掉虚拟屏 = 同时停掉仍在跑的会话：否则 agent 还会在后台继续跑、继续操作刚被关掉的虚拟屏。
+                // waiting 里排队的消息也清掉，避免取消回执触发 pumpWaiting 又把会话拉起来。
+                val running = sess.runningSessions.toList()
+                running.forEach { sid ->
+                    runCatching { sess.waiting.remove(sid) }
+                    runCatching { sess.cancel(sid) }
+                }
+                // 手动接管（已暂停）的标记一并复位，下次再开虚拟屏恢复正常自动执行
+                VirtualDisplayController.setUserControlling(false)
+                VirtualDisplayManager.setPaused(false)
                 sess.virtualDisplayMode = false
                 sess.virtualDisplayId = -1
                 sess.virtualDisplayPaused = false
@@ -560,6 +569,7 @@ object VirtualDisplayOverlayHost {
                     .putBoolean("virtual_display_mode", false)
                     .apply()
             }
+            VirtualDisplayManager.stop()
             closingState = false
         }
     }
