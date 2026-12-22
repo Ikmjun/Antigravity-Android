@@ -52,6 +52,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
 import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -470,8 +472,8 @@ internal fun TurnRow(
         if (turn.text.isNotEmpty()) {
             if (turn.role == Role.Agent) {
                 val cleanText = remember(turn.text) { stripNextTag(turn.text) }
-                val errorInfo = remember(cleanText) {
-                    if (ChatErrorPresenter.looksLikeError(cleanText)) ChatErrorPresenter.present(cleanText) else null
+                val errorInfo = remember(cleanText, turn.running) {
+                    if (!turn.running && ChatErrorPresenter.looksLikeError(cleanText)) ChatErrorPresenter.present(cleanText) else null
                 }
                 if (errorInfo != null) {
                     // 失败轮次不当正文渲染：收成附注级错误卡片，带重试 / 换模型入口
@@ -512,8 +514,9 @@ internal fun TurnRow(
             StreamingPulseCursor(accent = cs.accent)
         }
 
-        val mdImages = remember(turn.text) {
-            extractLocalImagePaths(turn.text)
+        val mdText = rememberSampledText(turn.text, if (turn.running) 500L else 0L)
+        val mdImages = remember(mdText) {
+            extractLocalImagePaths(mdText)
         }
         val toolImages = remember(turn.tools) {
             turn.tools.mapNotNull { it.imagePath }.filter { it.isNotBlank() }
@@ -741,4 +744,24 @@ private fun tailNonBlankLines(text: String, count: Int = 2): String {
 private fun isAttachmentPlaceholder(text: String): Boolean {
     val t = text.trim()
     return t == "（图片）" || t == "(图片)" || t == "（文件）" || t == "(文件)"
+}
+
+/** 流式期间把高频变化的文本按 [intervalMs] 采样；intervalMs<=0 时直接返回原值。 */
+@Composable
+internal fun rememberSampledText(text: String, intervalMs: Long): String {
+    if (intervalMs <= 0L) return text
+    var sampled by remember { mutableStateOf(text) }
+    val latest = rememberUpdatedState(text)
+    LaunchedEffect(intervalMs) {
+        while (true) {
+            delay(intervalMs)
+            val t = latest.value
+            if (t != sampled) sampled = t
+        }
+    }
+    // 非追加式变化（切会话 / 重试 / 编辑）立即跟进，避免显示旧内容
+    LaunchedEffect(text) {
+        if (!text.startsWith(sampled)) sampled = text
+    }
+    return sampled
 }

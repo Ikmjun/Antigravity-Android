@@ -275,8 +275,9 @@ private fun codeBlockBg(failed: Boolean = false): Color {
 }
 
 /** 过滤 CLI 自己贴的「Showing lines a-b of n」提示行：只影响展示，复制输出仍是原文。 */
+private val SHOWING_LINES_RE = Regex("Showing lines \\d+-\\d+ of \\d+")
 private fun displayOutputLines(output: String): List<String> =
-    output.trim().lines().filterNot { it.trim().matches(Regex("Showing lines \\d+-\\d+ of \\d+")) }
+    output.trim().lines().filterNot { it.trim().matches(SHOWING_LINES_RE) }
 
 /** 小号文字胶囊（展开全部 / 收起 / 全屏查看）。 */
 @Composable
@@ -365,7 +366,12 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
     val icon = toolIcon(call.name)
     val displayName = remember(call.name) { toolDisplayName(call.name) }
     val compactDetail = remember(call.name, call.detail) { toolCompactDetail(call.name, call.detail) }
-    val outLines = remember(call.output) { displayOutputLines(call.output) }
+    // 展示层最多保留前 400 行 / 2 万字符：终端输出动辄几万行，展示层没必要全量保存；
+    // 复制与「全屏查看」仍拿 call.output 原文
+    val outLines = remember(call.output) {
+        val capped = if (call.output.length > 20_000) call.output.take(20_000) else call.output
+        displayOutputLines(capped)
+    }
     var outExpanded by remember(call.expanded, call.output) { mutableStateOf(false) }
     var outFullScreen by remember(call.output) { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(

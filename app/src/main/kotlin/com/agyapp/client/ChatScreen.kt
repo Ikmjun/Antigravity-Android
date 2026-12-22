@@ -400,34 +400,39 @@ fun AgyScreen(
         }
 
         // 内容变化（新消息 / 流式文本 / 工具调用 / 报错卡片出现）时，只要处于贴底状态就滚到底部。
-        // 用「最后一条的文本长度、工具数、状态」当触发条件；失败轮次的报错卡片也是走这条路。
-        val lastTurnForScroll = s.turns.lastOrNull()
-        LaunchedEffect(
-            s.turns.size,
-            lastTurnForScroll?.text?.length ?: 0,
-            lastTurnForScroll?.thoughtText?.length ?: 0,
-            lastTurnForScroll?.tools?.size ?: 0,
-            lastTurnForScroll?.status,
-            bottomBarHeightPx,
-            imeVisible,
-        ) {
-            if (s.turns.isEmpty()) return@LaunchedEffect
-            if (!stickToBottom) return@LaunchedEffect
-            // 用户正在手动拖拽/惯性滚动时不抢他的位置
-            if (listState.isScrollInProgress && !autoScrolling.get()) return@LaunchedEffect
-            // 等新内容完成一次测量后再滚，否则报错卡片/新气泡高度还没成型，滚不到真正的底部
-            delay(60)
-            if (!stickToBottom) return@LaunchedEffect
-            autoScrolling.set(true)
-            try {
-                listState.scrollToItem(s.turns.lastIndex)
-                // scrollToItem 只把最后一条顶部对齐视口顶，长条目（流式正文 + 工具卡）还差一截
-                listState.scrollBy(200_000f)
-                // 卡片/气泡高度可能晚一帧才稳定，再补一次到真底部
-                delay(140)
-                if (stickToBottom) listState.scrollBy(200_000f)
-            } finally {
-                autoScrolling.set(false)
+        // 关键：这些长度读取必须放在 snapshotFlow 里——写在 LaunchedEffect 的 key 里会让整张 AgyScreen
+        // 在每个流式 flush 都重组（顶栏/底栏/overlay lambda 全部重建），是流式卡顿的主因。
+        LaunchedEffect(s.currentId, listState) {
+            snapshotFlow {
+                val t = s.turns.lastOrNull()
+                listOf(
+                    s.turns.size,
+                    t?.text?.length ?: 0,
+                    t?.thoughtText?.length ?: 0,
+                    t?.tools?.size ?: 0,
+                    t?.status,
+                    bottomBarHeightPx,
+                    imeVisible,
+                )
+            }.collect {
+                if (s.turns.isEmpty()) return@collect
+                if (!stickToBottom) return@collect
+                // 用户正在手动拖拽/惯性滚动时不抢他的位置
+                if (listState.isScrollInProgress && !autoScrolling.get()) return@collect
+                // 等新内容完成一次测量后再滚，否则报错卡片/新气泡高度还没成型，滚不到真正的底部
+                delay(60)
+                if (!stickToBottom) return@collect
+                autoScrolling.set(true)
+                try {
+                    listState.scrollToItem(s.turns.lastIndex)
+                    // scrollToItem 只把最后一条顶部对齐视口顶，长条目（流式正文 + 工具卡）还差一截
+                    listState.scrollBy(200_000f)
+                    // 卡片/气泡高度可能晚一帧才稳定，再补一次到真底部
+                    delay(140)
+                    if (stickToBottom) listState.scrollBy(200_000f)
+                } finally {
+                    autoScrolling.set(false)
+                }
             }
         }
 

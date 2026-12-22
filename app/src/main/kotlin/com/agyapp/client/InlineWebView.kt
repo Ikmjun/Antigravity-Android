@@ -46,6 +46,9 @@ internal fun InlineWebViewBlock(
     var expanded by remember(html) { mutableStateOf(false) }
     var reloadKey by remember(html) { mutableStateOf(0) }
     val wvRef = remember { mutableStateOf<WebView?>(null) }
+    // update lambda 每次重组都会跑：把 hash 和 viewport 包装结果记住，别每次重算正则/哈希
+    val htmlKey = remember(html) { html.hashCode() }
+    val htmlWithViewport = remember(html) { ensureViewport(html) }
 
     val screenHeight = LocalConfiguration.current.screenHeightDp
     val collapsedH = heightDp.coerceIn(120, 900)
@@ -109,10 +112,10 @@ internal fun InlineWebViewBlock(
                     }
                 },
                 update = { w ->
-                    val key = "$reloadKey#" + html.hashCode()
+                    val key = "$reloadKey#$htmlKey"
                     if (w.tag != key) {
                         w.tag = key
-                        w.loadDataWithBaseURL(null, ensureViewport(html), "text/html", "utf-8", null)
+                        w.loadDataWithBaseURL(null, htmlWithViewport, "text/html", "utf-8", null)
                     }
                 },
             )

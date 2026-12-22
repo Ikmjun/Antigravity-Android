@@ -90,10 +90,11 @@ private val mdBlocksCache = LruCache<String, List<MdBlock>>(64)
 private val inlineMdCache = LruCache<String, AnnotatedString>(256)
 private val highlightCodeCache = LruCache<String, AnnotatedString>(128)
 
-fun parseMarkdown(src: String): List<MdBlock> {
+fun parseMarkdown(src: String, cacheable: Boolean = true): List<MdBlock> {
     mdBlocksCache.get(src)?.let { return it }
     val parsed = parseMarkdownUncached(src)
-    if (src.length <= 24_000) mdBlocksCache.put(src, parsed)
+    // 流式中间态文本只会有一次生命期，不往 LRU 里塞垃圾（最终文本才缓存）
+    if (cacheable && src.length <= 24_000) mdBlocksCache.put(src, parsed)
     return parsed
 }
 
@@ -900,11 +901,13 @@ private fun highlightCodeUncached(code: String, lang: String, isDark: Boolean): 
     }
 }
 
-/** 超过这个字符数就认为"流式解析有成本"，开始降频采样。 */
-private const val STREAM_PARSE_HEAVY_CHARS = 800
-
-/** 长文本流式渲染的采样间隔。 */
-private const val STREAM_PARSE_SAMPLE_MS = 140L
+private const val STREAM_PARSE_HEAVY_CHARS = 400
+/** 流式采样间隔按长度自适应：越长解析越贵，采样越稀。 */
+private fun streamSampleMs(len: Int): Long = when {
+    len <= 4000 -> 120L
+    len <= 16000 -> 260L
+    else -> 480L
+}
 
 /**
  * 流式文本降频采样：把高频变化的 [text] 收敛成变化更慢的渲染值。
@@ -922,10 +925,12 @@ private fun rememberStreamStableText(text: String): String {
     LaunchedEffect(text) {
         if (!text.startsWith(stable)) stable = text
     }
-    if (text.length > STREAM_PARSE_HEAVY_CHARS) {
-        LaunchedEffect(Unit) {
+    val active = text.length > STREAM_PARSE_HEAVY_CHARS
+    val interval = streamSampleMs(text.length)
+    if (active) {
+        LaunchedEffect(interval) {
             while (true) {
-                delay(STREAM_PARSE_SAMPLE_MS)
+                delay(interval)
                 val t = latest.value
                 if (t != stable) stable = t
             }
@@ -952,8 +957,9 @@ fun MarkdownBody(
     var parsedFor by remember { mutableStateOf(renderText) }
     LaunchedEffect(renderText) {
         if (renderText == parsedFor) return@LaunchedEffect
-        val parsed = if (renderText.length <= 2000) parseMarkdown(renderText)
-            else withContext(Dispatchers.Default) { parseMarkdown(renderText) }
+        val cacheable = renderText == text
+        val parsed = if (renderText.length <= 2000) parseMarkdown(renderText, cacheable)
+            else withContext(Dispatchers.Default) { parseMarkdown(renderText, cacheable) }
         parsedFor = renderText
         blocksState.value = parsed
     }
