@@ -892,6 +892,10 @@ fun AgyScreen(
                         Modifier
                             .fillMaxSize(),
                     ) {
+                        val chatScrollBy = remember(listState) {
+                            { dy: Float -> listState.dispatchRawDelta(dy); Unit }
+                        }
+                        CompositionLocalProvider(LocalChatScrollBy provides chatScrollBy) {
                         LazyColumn(
                             state = listState,
                             overscrollEffect = overscroll,
@@ -950,6 +954,7 @@ fun AgyScreen(
                                     }
                                 }
                             }
+                        }
                         }
                         LaunchedEffect(jumpTurn, s.currentId) {
                             val target = jumpTurn ?: return@LaunchedEffect

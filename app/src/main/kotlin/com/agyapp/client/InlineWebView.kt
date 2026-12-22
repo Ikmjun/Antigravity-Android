@@ -28,11 +28,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.abs
 
-/** pointerInteropFilter 的手势状态：记录按下点、是否已把手势交还父级。 */
+/** pointerInteropFilter 的手势状态：记录按下点与基线，判断纵向拖动何时交给聊天列表。 */
 private class WvGestureState {
     var downX = 0f
     var downY = 0f
-    var handedToParent = false
+    var lastY = 0f
+    var downScrollY = 0
+    var handedToScroll = false
 }
 
 /**
@@ -61,6 +63,7 @@ internal fun InlineWebViewBlock(
     val wvRef = remember { mutableStateOf<WebView?>(null) }
     val gesture = remember { WvGestureState() }
     val touchSlop = LocalViewConfiguration.current.touchSlop
+    val chatScrollBy = LocalChatScrollBy.current
     val isDark = com.itos.coui.theme.CouiTheme.isDark
     // 卡片标题：围栏里给的 title > HTML 的 <title> > 兜底「可视化图表」
     val displayTitle = remember(title, html) {
@@ -120,41 +123,46 @@ internal fun InlineWebViewBlock(
                             MotionEvent.ACTION_DOWN -> {
                                 gesture.downX = ev.x
                                 gesture.downY = ev.y
-                                gesture.handedToParent = false
+                                gesture.lastY = ev.y
+                                gesture.downScrollY = w.scrollY
+                                gesture.handedToScroll = false
                                 w.dispatchTouchEvent(ev)
                                 true
                             }
                             MotionEvent.ACTION_MOVE -> {
-                                if (!gesture.handedToParent) {
+                                if (!gesture.handedToScroll) {
                                     val dx = abs(ev.x - gesture.downX)
                                     val dy = abs(ev.y - gesture.downY)
                                     if (dy > touchSlop && dy > dx * 1.2f) {
-                                        // 纵向手势：WebView 在手指所在方向还能不能继续滚？能就自己滚，不能就交还给聊天列表
-                                        val towardTop = ev.y > gesture.downY   // 手指下移 = 想看上面
-                                        val canInner = if (towardTop) w.canScrollVertically(-1) else w.canScrollVertically(1)
-                                        if (!canInner) {
-                                            gesture.handedToParent = true
-                                            // 给 WebView 发 CANCEL 结束它内部的手势，之后事件不再转发
-                                            val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
-                                            w.dispatchTouchEvent(cancel)
-                                            cancel.recycle()
-                                        }
+                                        // 纵向拖动：不再让 WebView 内部滚，交给聊天列表
+                                        gesture.handedToScroll = true
+                                        val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                                        w.dispatchTouchEvent(cancel)
+                                        cancel.recycle()
+                                        // 撤销 WebView 在 slop 之前可能已产生的滚动位移
+                                        w.scrollTo(w.scrollX, gesture.downScrollY)
+                                        gesture.lastY = ev.y
                                     }
                                 }
-                                if (gesture.handedToParent) {
-                                    false   // 不消费 → Compose 的 LazyColumn 接管滚动
+                                if (gesture.handedToScroll) {
+                                    val delta = ev.y - gesture.lastY
+                                    gesture.lastY = ev.y
+                                    // 手指上移（delta<0）→ 列表向后滚；dispatchRawDelta 会自行夹紧到边界
+                                    chatScrollBy?.invoke(-delta)
+                                    true
                                 } else {
                                     w.dispatchTouchEvent(ev)
                                     true
                                 }
                             }
                             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                if (!gesture.handedToParent) w.dispatchTouchEvent(ev)
-                                gesture.handedToParent = false
+                                if (!gesture.handedToScroll) w.dispatchTouchEvent(ev)
+                                gesture.handedToScroll = false
                                 true
                             }
                             else -> {
-                                if (!gesture.handedToParent) { w.dispatchTouchEvent(ev); true } else false
+                                if (!gesture.handedToScroll) w.dispatchTouchEvent(ev)
+                                true
                             }
                         }
                     },
