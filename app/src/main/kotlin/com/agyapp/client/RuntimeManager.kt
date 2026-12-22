@@ -103,6 +103,8 @@ internal fun AgySession.loadModels(force: Boolean = false) {
 
 private fun AgySession.applyModelList(parsed: List<Pair<String, String>>) {
         main.post {
+            // 迟到的 agy 模型表不能灌进别的后端（例如 loadModels 在切后端前发起、切完后才回到主线程）
+            if (backendId != Backends.DEFAULT_ID) return@post
             parsed.forEach { (id, name) ->
                 if (name.isNotEmpty()) modelDisplayNames[id] = name
             }
@@ -272,6 +274,76 @@ internal fun normalizeToUtcZ(iso: String): String {
 }
 
 /**
+ * 把 codex-acp 的 `quota/status`（或 `quota/status_update` 通知）快照解析成 QuotaDetail：
+ *   { pools: [ { poolId: "codex", state, meters: [ { meterId: "primary"|"secondary", usedPercent, window:"PT5H"/"P7D", resetsAt: ISO } ] } ] }
+ * usedPercent 是「已用」，本 App 显示的是「剩余」→ 100 - usedPercent。
+ */
+internal fun codexDetailFromQuotaPools(obj: JSONObject, plan: String = ""): QuotaDetail? {
+    val pools = obj.optJSONArray("pools") ?: return null
+    var chosen: JSONObject? = null
+    for (i in 0 until pools.length()) {
+        val p = pools.optJSONObject(i) ?: continue
+        if (p.optString("poolId") == "codex") { chosen = p; break }
+        val meters = p.optJSONArray("meters") ?: continue
+        var hasCodexMeter = false
+        for (j in 0 until meters.length()) {
+            val mid = meters.optJSONObject(j)?.optString("meterId").orEmpty()
+            if (mid == "primary" || mid == "secondary") hasCodexMeter = true
+        }
+        if (hasCodexMeter && (chosen == null || (chosen.optJSONArray("meters")?.length() ?: 0) == 0)) chosen = p
+    }
+    val meters = chosen?.optJSONArray("meters") ?: return null
+    var p5: Int? = null; var p5Iso = ""
+    var pw: Int? = null; var pwIso = ""
+    for (i in 0 until meters.length()) {
+        val m = meters.optJSONObject(i) ?: continue
+        if (!m.has("usedPercent") || m.isNull("usedPercent")) continue
+        val used = m.optDouble("usedPercent", Double.NaN)
+        if (used.isNaN()) continue
+        val remain = kotlin.math.round(100.0 - used).toInt().coerceIn(0, 100)
+        val iso = normalizeToUtcZ(m.optString("resetsAt"))
+        when (m.optString("meterId")) {
+            "primary" -> { p5 = remain; p5Iso = iso }
+            "secondary" -> { pw = remain; pwIso = iso }
+        }
+    }
+    if (p5 == null && pw == null) return null
+    return QuotaDetail(
+        codex5hPct = p5,
+        codex5hReset = formatResetRelative(p5Iso),
+        codexWeeklyPct = pw,
+        codexWeeklyReset = formatResetAbsolute(pwIso),
+        codexPlan = plan,
+        backend = "codex",
+    )
+}
+
+/** 把一份后端额度写进内存状态＋按后端缓存＋低额度提醒（只在它仍是当前后端时改 UI 状态）。 */
+internal fun AgySession.applyBackendQuota(backendId: String, detail: QuotaDetail) {
+    val text = when (backendId) {
+        "codex" -> buildString {
+            detail.codex5hPct?.let { append("5h ").append(it).append('%') }
+            detail.codexWeeklyPct?.let { if (isNotEmpty()) append(" · "); append("周 ").append(it).append('%') }
+        }
+        "claude" -> buildString {
+            detail.cc5hPct?.let { append("5h ").append(it).append('%') }
+            detail.ccWeeklyPct?.let { if (isNotEmpty()) append(" · "); append("周 ").append(it).append('%') }
+        }
+        else -> ""
+    }
+    if (Backends.activeId(context) == backendId) {
+        main.post {
+            if (Backends.activeId(context) != backendId) return@post
+            backendQuotaNote = ""
+            quotaDetail = detail.copy(backend = backendId)
+            quota = text
+        }
+    }
+    QuotaStore.saveBackendQuota(context, backendId, text, detail.copy(backend = backendId))
+    notifyLowQuota(detail.copy(backend = backendId))
+}
+
+/**
  * 非 agy 后端的额度刷新：按当前后端分发。
  *  - codex：真实额度（codex app-server account/rateLimits/read）；
  *  - claude：Claude 订阅额度（api.anthropic.com/api/oauth/usage，与 claude CLI 的 /usage 同源）；
@@ -302,6 +374,15 @@ internal fun AgySession.refreshBackendQuota(spec: BackendSpec) {
         return
     }
     if (spec.id == "codex") {
+        // 1) 先走已连着的 codex-acp：ACP 方法 quota/status（内部读同一个 codex app-server 的账号限额），秒回、不另起进程
+        val plan = quotaDetail.takeIf { it.backend == "codex" }?.codexPlan.orEmpty()
+        val viaAcp = runCatching { acpQuotaStatus("codex") }.getOrNull()
+        val fromAcp = viaAcp?.let { runCatching { codexDetailFromQuotaPools(it, plan) }.getOrNull() }
+        if (fromAcp != null) {
+            applyBackendQuota("codex", fromAcp)
+            return
+        }
+        // 2) ACP 没连上 / 不支持 quota/status 时的回退：临时起一个 codex app-server 查（冷启动慢，超时放宽到 45 秒）
         val result = runCatching { Backends.codexRateLimits(context) }.getOrNull()
         val detail = result?.let { codexDetailFrom(it) }
         if (Backends.activeId(context) != spec.id) return
@@ -310,17 +391,7 @@ internal fun AgySession.refreshBackendQuota(spec: BackendSpec) {
             if (!quotaDetail.hasAny()) main.post { quotaDetail = QuotaDetail(backend = spec.id) }
             return
         }
-        main.post { backendQuotaNote = "" }
-        val text = buildString {
-            detail.codex5hPct?.let { append("5h ").append(it).append('%') }
-            detail.codexWeeklyPct?.let { if (isNotEmpty()) append(" · "); append("周 ").append(it).append('%') }
-        }
-        main.post {
-            quotaDetail = detail
-            quota = text
-        }
-        QuotaStore.saveBackendQuota(context, spec.id, text, detail)
-        notifyLowQuota(detail)
+        applyBackendQuota("codex", detail)
         return
     }
     if (Backends.activeId(context) == spec.id) {
@@ -374,9 +445,13 @@ internal fun AgySession.refreshQuota() {
                     append("C ").append(cWeekly).append('%')
                 }
             }
-            main.post {
-                quotaDetail = detail.copy(backend = Backends.DEFAULT_ID)
-                quota = text
+            // 迟到的 agy 额度（切后端前发起、切完才回来）只进缓存，不改当前后端的 UI 状态
+            if (Backends.activeId(context) == Backends.DEFAULT_ID) {
+                main.post {
+                    if (Backends.activeId(context) != Backends.DEFAULT_ID) return@post
+                    quotaDetail = detail.copy(backend = Backends.DEFAULT_ID)
+                    quota = text
+                }
             }
             QuotaStore.record(context, detail)
             QuotaStore.cacheForAccount(context, activeAccountId, text)

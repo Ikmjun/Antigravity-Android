@@ -1177,8 +1177,9 @@ class AgySession(internal val context: Context) {
             quotaDetail = QuotaDetail(backend = spec.id)
         }
         save()
-        warmupAcp()
-        ioPool.execute { runCatching { refreshQuota() } }
+        // 额度刷新放在 warmupAcp 里、等 ACP 连上之后再做：codex 走已连着 ACP 的 quota/status，
+        // 不再和 ACP 冷启动并排抢进程（以前并排放 ioPool 刷新，两边一起超时）
+        warmupAcp(refreshQuota = true)
     }
 
     /** 重启当前后端的 ACP 进程：保存登录凭据 / 换 Key 后调用，下次 startup 读新的环境变量。 */
@@ -1188,7 +1189,7 @@ class AgySession(internal val context: Context) {
         acpModelConfig.clear()
         client?.stop(); client = null
         acpState = "未连接"
-        warmupAcp()
+        warmupAcp(refreshQuota = true)
     }
 
     fun toggleVirtualDisplayMode() {

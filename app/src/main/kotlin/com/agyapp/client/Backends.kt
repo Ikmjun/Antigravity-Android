@@ -742,7 +742,7 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
      *
      * 为什么不用 `codex` 的某个子命令：CLI 没有额度子命令，只有 app-server 的 JSON-RPC 暴露了这份数据。
      */
-    fun codexRateLimits(ctx: Context, timeoutMs: Long = 25_000): org.json.JSONObject? {
+    fun codexRateLimits(ctx: Context, timeoutMs: Long = 45_000): org.json.JSONObject? {
         val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return null
         val cmd = "/system/bin/sh " + shq(runner) + " codex sh -c " + shq("exec codex app-server 2>/dev/null")
         val p = runCatching { RuntimeEnv.exec(cmd) }.getOrNull() ?: return null

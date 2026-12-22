@@ -393,18 +393,25 @@ fun AgySession.loadRecentLogs(onResult: (String) -> Unit) {
 
     /** App 启动后后台静默预热常驻 ACP 进程，消除首条消息冷启动等待。
      *  agy：只 initialize；其它后端（codex/claude…）顺带把当前会话 session/new 一次，
-     *  这样模型表（availableModels/currentModelId）不用等到第一条消息才有。 */
-fun AgySession.warmupAcp() {
+     *  这样模型表（availableModels/currentModelId）不用等到第一条消息才有。
+     *
+     *  [refreshQuota] = true 时（切后端 / 换凭据后）等 ACP 连上、会话建好再刷新一次额度：
+     *  codex 的额度现在走已连着的 codex-acp 的 `quota/status`，不用另起一个 codex app-server；
+     *  以前在 switchBackend 里并排放 ioPool 刷新，会和 ACP 冷启动抢进程、抢网络，两边一起超时。 */
+fun AgySession.warmupAcp(refreshQuota: Boolean = false) {
         Thread {
             runCatching {
-                if (ensureClient() && Backends.activeId(context) != Backends.DEFAULT_ID) {
-                    // 等会话表加载完再建会话，避免冷启动时 sessions 还是空的
-                    var waited = 0
-                    while (!sessionsLoaded && waited < 40) {
-                        Thread.sleep(150)
-                        waited++
+                if (ensureClient()) {
+                    if (Backends.activeId(context) != Backends.DEFAULT_ID) {
+                        // 等会话表加载完再建会话，避免冷启动时 sessions 还是空的
+                        var waited = 0
+                        while (!sessionsLoaded && waited < 40) {
+                            Thread.sleep(150)
+                            waited++
+                        }
+                        current()?.let { ensureSession(it) }
                     }
-                    current()?.let { ensureSession(it) }
+                    if (refreshQuota) runCatching { refreshQuota() }
                 }
             }
         }.start()
@@ -476,7 +483,8 @@ internal fun AgySession.ensureClient(): Boolean {
             initParams.put("_meta", JSONObject().put("antigravity", JSONObject()
                 .put("systemPrompt", JSONObject().put("append", SYSTEM_APPEND))))
         }
-        val init = rpc("initialize", initParams, 30000)
+        // codex-acp 冷启动时 initialize 要等它把 codex app-server 拉起来；网络慢/插件同步时 30s 不够
+        val init = rpc("initialize", initParams, if (isAgy) 30000 else 45000)
         if (init == null) {
             main.post { acpState = "initialize 超时" }
             runCatching { c.stop() }
@@ -492,6 +500,9 @@ internal fun AgySession.ensureClient(): Boolean {
 internal fun AgySession.ensureSession(session: Session, promptHint: String = ""): String? {
         acpSessions[session.id]?.let { return it }
         val spec = Backends.active(context)
+        // 这个会话原本属于哪个后端：后面选模型时要用「进来之前的」归属判断，
+        // 不能直接用 session.backend——它在下面解析出 sid 后立刻会被改写成 spec.id
+        val sessionPrevBackend = session.backend
         val hostCwd = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
         // Linux 环境（chroot）里没有 /storage/emulated/0、/data 等 Android 路径：cwd 与附加目录要翻译成
         // chroot 可见的 /sdcard/... 或 /workspace，否则 opencode 这类会 realPath(cwd) 的 CLI 直接报错。
@@ -513,7 +524,10 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         val method = if (session.agyId != null) "session/load" else "session/new"
         session.agyId?.let { base.put("sessionId", it) }
         android.util.Log.i("agy", "[ACP.$method.req] $base")
-        var resp = rpc(method, base, 20000)
+        // 非 agy 后端冷启动慢（codex app-server 要拉模型表、同步插件、连 MCP，网络差时 20 秒必超时，
+        // 表现为切过去后模型表/会话一直起不来）；给 45 秒
+        val sessionTimeout = if (spec.id == Backends.DEFAULT_ID) 20000L else 45000L
+        var resp = rpc(method, base, sessionTimeout)
         // load 失败（超时/进程退出，或返回 error）都降级新建：
         // codex-acp 的 thread 在第一条用户消息前不会写 rollout 文件，预热建出来的空会话
         // 在 ACP 进程重启后 session/load 会直接回 error "Internal error"（no rollout found），
@@ -526,7 +540,7 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             runCatching { save() }
             base.remove("sessionId")
             main.post { acpState = "原会话已失效，已重建" }
-            resp = rpc("session/new", base, 20000)
+            resp = rpc("session/new", base, sessionTimeout)
         }
         val firstErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
         // 「修正凭据后重建 ACP 重试」只对 agy 有意义（修 token 权限 + 补 unified 会话标记）；
@@ -544,13 +558,19 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             runCatching { client?.stop() }
             client = null
             if (ensureClient()) {
-                resp = rpc("session/new", base, 20000)
+                resp = rpc("session/new", base, sessionTimeout)
             }
         }
         if (resp == null) {
-            lastSessionFailure = "会话请求超时：$method 在 20 秒内没有返回"
+            lastSessionFailure = "会话请求超时：$method 在 ${sessionTimeout / 1000} 秒内没有返回"
             main.post { acpState = "会话请求超时（$method）" }
             if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
+            return null
+        }
+        // 请求在途时用户又切了后端：这份响应属于旧后端，直接丢弃——否则会把旧后端的模型表／
+        // ACP 会话 id 写进新后端（表现为切回后模型面板里是另一个后端的模型、选错模型）
+        if (Backends.activeId(context) != spec.id) {
+            android.util.Log.i("agy", "[ACP.session] 后端已切走（${spec.id} → ${Backends.activeId(context)}），丢弃本次会话结果")
             return null
         }
         val res = resp.optJSONObject("result") ?: run {
@@ -625,6 +645,8 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         }
         if (availList.isNotEmpty()) {
             main.post {
+                // 再核一次：主线程回调排队期间后端可能又切换了
+                if (backendId != spec.id) return@post
                 modelDisplayNames.putAll(availNames)
                 models.clear()
                 models.addAll(availList)
@@ -646,7 +668,7 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             // 优先级：会话属于本后端 → 会话里记的模型；会话是别的后端建的（刚切过来）→ 当前后端的全局模型
             // （switchBackend 已从 model_<id> 恢复，不能再被旧后端的 session.model 顶掉）；
             // 都不在模型表里才回落到后端默认的 currentModelId。
-            var wanted = if (session.backend == spec.id) {
+            var wanted = if (sessionPrevBackend == spec.id) {
                 session.model?.takeIf { it.isNotEmpty() } ?: model
             } else {
                 model.ifEmpty { session.model.orEmpty() }
@@ -669,6 +691,19 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             }
         }
         return sid
+    }
+
+/**
+ * 通过已连着的 codex-acp 读账号额度（ACP 方法 `quota/status`，codex-acp 2.x 支持）。
+ * 它内部读的就是同一个 codex app-server 的 account/rateLimits/read，只是复用现有连接：
+ * 不再每次刷新额度都临时起一个 codex app-server（冷启动 20–40 秒，切后端时必超时）。
+ * 返回 result（{pools:[...]}）；没连上 / 后端不支持 / 超时返回 null。
+ */
+internal fun AgySession.acpQuotaStatus(specId: String = "codex", timeoutMs: Long = 10000): JSONObject? {
+        if (client?.alive() != true) return null
+        if (Backends.activeId(context) != specId) return null
+        val resp = rpc("quota/status", JSONObject(), timeoutMs) ?: return null
+        return resp.optJSONObject("result")
     }
 
 internal fun AgySession.rpc(method: String, params: JSONObject, timeoutMs: Long): JSONObject? {
@@ -699,6 +734,16 @@ internal fun AgySession.noteBlockedTool(name: String) {
 internal fun AgySession.onServerMessage(o: JSONObject) {
         val method = o.optString("method")
         val id = o.optInt("id", -1)
+
+        // codex-acp 主动推的额度快照（账号限额变化 / 每轮结束刷新后）：
+        // {pools:[{poolId,state,meters:[{meterId:"primary"|"secondary",usedPercent,resetsAt,...}]}]}
+        if (method == "quota/status_update") {
+            if (Backends.activeId(context) != "codex") return
+            val params = o.optJSONObject("params") ?: return
+            val detail = runCatching { codexDetailFromQuotaPools(params, quotaDetail.codexPlan) }.getOrNull() ?: return
+            applyBackendQuota("codex", detail)
+            return
+        }
 
         if (method == "session/request_permission") {
             val p = o.optJSONObject("params") ?: return
