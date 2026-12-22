@@ -114,38 +114,95 @@ fun parseMarkdown(src: String, cacheable: Boolean = true): List<MdBlock> {
     return parsed
 }
 
-/** 把正文里「没有包在 ```webview / ```htmlview 围栏里」的整段 HTML 文档自动包上 webview 围栏。 */
-private fun wrapLooseHtml(src: String): String {
-    val docRe = Regex("""<(!doctype\s+html|html[\s>])""", RegexOption.IGNORE_CASE)
-    val head = docRe.find(src) ?: return src
-    val idx = head.range.first
-    val before = src.substring(0, idx)
-    // 前面出现过任何 ``` 围栏（合法 webview 围栏或代码块示例）：不兜底，避免误伤
-    if (before.contains("```")) return src
-    val html = src.substring(idx).trim()
-    val closeIdx = html.lowercase().lastIndexOf("</html>")
-    val body: String
-    val tail: String
-    if (closeIdx >= 0) {
-        body = html.substring(0, closeIdx + 7)
-        tail = html.substring(closeIdx + 7).trim()
-    } else {
-        // 流式中还没写完 </html>：整段都当 HTML，流式阶段会被解析成 WebView 占位
-        body = html
-        tail = ""
-    }
-    val lead = before.trimEnd()
+/**
+ * 标准化 ``` 围栏：模型有时把围栏语言粘在正文行尾（如「…文字。```callout」），
+ * 或把闭合 ``` 粘在正文行尾。这里把行内的 ``` 拆成独立行，避免围栏奇偶错位。
+ */
+private fun normalizeFences(src: String): String {
+    if (!src.contains("```")) return src
+    val langRe = Regex("""^[A-Za-z0-9_:=\- ]{0,24}$""")
     val sb = StringBuilder()
-    if (lead.isNotEmpty()) sb.append(lead).append("\n\n")
-    sb.append("```webview 320\n").append(body).append("\n```")
-    if (tail.isNotEmpty()) sb.append("\n\n").append(tail)
+    val lines = src.lines()
+    var inFence = false
+    for (raw in lines) {
+        val t = raw.trimStart()
+        if (t.startsWith("```")) {
+            inFence = !inFence
+            sb.append(raw).append('\n')
+            continue
+        }
+        val idx = raw.indexOf("```")
+        if (idx <= 0) {
+            sb.append(raw).append('\n')
+            continue
+        }
+        val before = raw.substring(0, idx)
+        val after = raw.substring(idx + 3).trim()
+        if (!inFence && langRe.matches(after)) {
+            // 「正文。```lang」→ 拆成 正文 行 + ```lang 行（开围栏）
+            sb.append(before.trimEnd()).append('\n')
+            sb.append("```").append(after).append('\n')
+            inFence = true
+        } else if (inFence && after.isEmpty()) {
+            // 围栏内「内容```」→ 拆成 内容 行 + ``` 行（闭围栏）
+            sb.append(before).append('\n')
+            sb.append("```\n")
+            inFence = false
+        } else {
+            sb.append(raw).append('\n')
+        }
+    }
+    // 去掉末尾多加的一个换行外的副作用：原 src 若无尾换行，lines 合并后多一个也无害（解析时最后一行可能空）
+    return sb.toString().trimEnd('\n')
+}
+
+/** 把正文里「围栏外」的裸 HTML 文档自动包上 webview 围栏（围栏感知：只处理不在 ``` 内的 HTML）。 */
+private fun wrapLooseHtml(src: String): String {
+    val openRe = Regex("""<(!doctype\s+html|html[\s>])""", RegexOption.IGNORE_CASE)
+    if (!openRe.containsMatchIn(src)) return src
+    val closeRe = Regex("""</html\s*>""", RegexOption.IGNORE_CASE)
+    val sb = StringBuilder()
+    var pos = 0
+    var inFence = false
+    while (pos < src.length) {
+        val nl = src.indexOf('\n', pos)
+        val lineEnd = if (nl < 0) src.length else nl
+        val line = src.substring(pos, lineEnd)
+        val nextPos = if (nl < 0) src.length else nl + 1
+        if (line.trimStart().startsWith("```")) {
+            inFence = !inFence
+            sb.append(line)
+            if (nl >= 0) sb.append('\n')
+            pos = nextPos
+            continue
+        }
+        if (!inFence) {
+            val m = openRe.find(line)
+            if (m != null) {
+                val start = pos + m.range.first
+                val prefix = src.substring(pos, start)
+                if (prefix.isNotBlank()) sb.append(prefix.trimEnd()).append("\n\n")
+                val cm = closeRe.find(src, start)
+                val end = if (cm != null) cm.range.last + 1 else src.length
+                val html = src.substring(start, end).trim()
+                sb.append("```webview 320\n").append(html).append("\n```")
+                if (end < src.length) sb.append("\n\n")
+                pos = end
+                while (pos < src.length && (src[pos] == '\n' || src[pos] == ' ' || src[pos] == '\t')) pos++
+                continue
+            }
+        }
+        sb.append(line)
+        if (nl >= 0) sb.append('\n')
+        pos = nextPos
+    }
     return sb.toString()
 }
 
 private fun parseMarkdownUncached(srcRaw: String): List<MdBlock> {
     // 兜底：模型有时把整段 HTML 裸写在正文里（漏了 ```webview 围栏），
     // 直接按 Markdown 段落渲染就是满屏源码 + 星号被吃成斜体。这里把裸 HTML 文档包回围栏。
-    val src = wrapLooseHtml(srcRaw)
+    val src = wrapLooseHtml(normalizeFences(srcRaw))
     val blocks = mutableListOf<MdBlock>()
     val para = StringBuilder()
     val lines = src.lines()

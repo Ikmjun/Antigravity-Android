@@ -125,16 +125,17 @@ internal fun InlineWebViewBlock(
 
 /** 给没有 viewport meta 的页面补上 meta：否则 WebView 会按 980px 布局再整体缩放，字会很小。 */
 internal fun ensureViewport(html: String): String {
-    if (html.contains("name=\"viewport\"", ignoreCase = true) ||
-        html.contains("name='viewport'", ignoreCase = true) ||
-        html.contains("name=viewport", ignoreCase = true)
+    val clean = html.replace("<\\/", "</")
+    if (clean.contains("name=\"viewport\"", ignoreCase = true) ||
+        clean.contains("name='viewport'", ignoreCase = true) ||
+        clean.contains("name=viewport", ignoreCase = true)
     ) {
-        return html
+        return clean
     }
     val meta = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">"
-    return if (html.contains("<head", ignoreCase = true)) {
-        html.replace(Regex("<head[^>]*>", RegexOption.IGNORE_CASE)) { it.value + meta }
+    return if (clean.contains("<head", ignoreCase = true)) {
+        clean.replace(Regex("<head[^>]*>", RegexOption.IGNORE_CASE)) { it.value + meta }
     } else {
-        meta + html
+        meta + clean
     }
 }
