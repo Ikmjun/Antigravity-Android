@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -1274,52 +1275,67 @@ fun MarkdownBody(
                         Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
                     ) {
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val gap = 12.dp
                             val natural = colUnits.map { (it * 7.2f + 6f).coerceIn(46f, 300f) }
-                            val needed = natural.fold(0f) { a, w -> a + w } + gap.value * (colCount - 1) + 32f
+                            // 每列外宽 = 内容自然宽 + 两侧各 8dp；列间竖线 1dp；外层 Row 左右各 8dp（合计左右 16dp = rowPadding）
+                            val needed = natural.fold(0f) { a, w -> a + w } + colCount * 16f + (colCount - 1) * 1f + 16f
                             val scrollable = needed > maxWidth.value + 6f
                             val tableModifier = if (scrollable) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth()
                             val contentWidth = if (scrollable) needed.dp else maxWidth
+                            val lineColor = CouiTheme.colorScheme.outlineVariant
+                            // 单元格：带左右 8dp 内距、表头 9dp / 数据行 8dp 上下内距；竖线在 Row 内 fillMaxHeight 贯穿整行
+                            val cell: @Composable RowScope.(String, Int, Boolean) -> Unit = { text, ci, isHeader ->
+                                Text(
+                                    text = inlineMarkdown(text, inlineCodeBg, accent),
+                                    color = color,
+                                    fontSize = (13.5f * fontScale).sp,
+                                    lineHeight = (20f * fontScale).sp,
+                                    fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                                    textAlign = if (numericCols.getOrElse(ci) { false }) TextAlign.End else TextAlign.Start,
+                                    modifier = (if (scrollable) Modifier.width(natural.getOrElse(ci) { 46f }.dp)
+                                        else Modifier.weight(natural.getOrElse(ci) { 46f }))
+                                        .padding(horizontal = 8.dp, vertical = if (isHeader) 9.dp else 8.dp),
+                                )
+                            }
                             Box(tableModifier) {
                                 Column(Modifier.width(contentWidth)) {
+                                    // 表头行
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 9.dp),
+                                            .height(IntrinsicSize.Min)
+                                            .padding(horizontal = 8.dp),
                                     ) {
-                                        block.header.forEachIndexed { ci, h ->
-                                            if (ci > 0) Spacer(Modifier.width(gap))
-                                            Text(
-                                                text = inlineMarkdown(h, inlineCodeBg, accent),
-                                                color = color,
-                                                fontSize = (13.5f * fontScale).sp,
-                                                lineHeight = (20f * fontScale).sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                textAlign = if (numericCols.getOrElse(ci) { false }) TextAlign.End else TextAlign.Start,
-                                                modifier = if (scrollable) Modifier.width(natural.getOrElse(ci) { 46f }.dp)
-                                                    else Modifier.weight(natural.getOrElse(ci) { 46f }),
-                                            )
+                                        for (ci in 0 until colCount) {
+                                            if (ci > 0) {
+                                                Box(
+                                                    Modifier
+                                                        .width(1.dp)
+                                                        .fillMaxHeight()
+                                                        .background(lineColor),
+                                                )
+                                            }
+                                            cell(block.header.getOrNull(ci).orEmpty(), ci, true)
                                         }
                                     }
+                                    // 数据行：行间 COUI Divider + 列间竖线
                                     block.rows.forEach { row ->
                                         Divider()
                                         Row(
                                             Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
+                                                .height(IntrinsicSize.Min)
+                                                .padding(horizontal = 8.dp),
                                         ) {
-                                            row.forEachIndexed { ci, c ->
-                                                if (ci > 0) Spacer(Modifier.width(gap))
-                                                Text(
-                                                    text = inlineMarkdown(c, inlineCodeBg, accent),
-                                                    color = color,
-                                                    fontWeight = FontWeight.Normal,
-                                                    fontSize = (13.5f * fontScale).sp,
-                                                    lineHeight = (20f * fontScale).sp,
-                                                    textAlign = if (numericCols.getOrElse(ci) { false }) TextAlign.End else TextAlign.Start,
-                                                    modifier = if (scrollable) Modifier.width(natural.getOrElse(ci) { 46f }.dp)
-                                                        else Modifier.weight(natural.getOrElse(ci) { 46f }),
-                                                )
+                                            for (ci in 0 until colCount) {
+                                                if (ci > 0) {
+                                                    Box(
+                                                        Modifier
+                                                            .width(1.dp)
+                                                            .fillMaxHeight()
+                                                            .background(lineColor),
+                                                    )
+                                                }
+                                                cell(row.getOrNull(ci).orEmpty(), ci, false)
                                             }
                                         }
                                     }
