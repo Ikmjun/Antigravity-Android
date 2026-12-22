@@ -182,6 +182,7 @@ internal fun ChatOverlayHost(
     onToast: (String) -> Unit,
     onDismissDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenFavorites: () -> Unit,
     onJumpToTurn: (Int) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
@@ -267,6 +268,7 @@ internal fun ChatOverlayHost(
                 },
                 onNew = { s.newSession(); onDismissDrawer() },
                 onSettings = { onDismissDrawer(); onOpenSettings() },
+                onOpenFavorites = { onDismissDrawer(); onOpenFavorites() },
                 onClose = { onDismissDrawer() },
             )
 

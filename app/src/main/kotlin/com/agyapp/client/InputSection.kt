@@ -395,6 +395,7 @@ internal fun DrawerOverlay(
     onFork: (Session) -> Unit,
     onNew: () -> Unit,
     onSettings: () -> Unit,
+    onOpenFavorites: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val visible by remember {
@@ -438,6 +439,7 @@ internal fun DrawerOverlay(
                 onFork = onFork,
                 onNew = onNew,
                 onSettings = onSettings,
+                onOpenFavorites = onOpenFavorites,
                 onClose = onClose,
             )
         }

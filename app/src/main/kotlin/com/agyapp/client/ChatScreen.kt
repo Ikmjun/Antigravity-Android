@@ -1003,6 +1003,7 @@ fun AgyScreen(
                 onToast = { showToast(it) },
                 onDismissDrawer = { drawerOpen = false },
                 onOpenSettings = onOpenSettings,
+                onOpenFavorites = { subPage = "favcards" },
                 onJumpToTurn = { idx -> jumpTurn = idx },
             )
 
@@ -1029,6 +1030,7 @@ fun AgyScreen(
                 when (page) {
                     "terminal" -> TerminalScreen(onBack = { subPage = null })
                     "browser" -> BrowserScreen(onBack = { subPage = null })
+                    "favcards" -> CardFavoritesScreen(onBack = { subPage = null })
                     else -> Unit
                 }
             }

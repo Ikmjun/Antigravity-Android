@@ -498,9 +498,7 @@ internal fun AiCardList(cards: List<AiCardSpec>, onCopy: (String) -> Unit) {
 private fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Modifier = Modifier) {
     val cs = CouiTheme.colorScheme
     val ctx = LocalContext.current
-    val prefs = remember(ctx) { ctx.getSharedPreferences("agy", 0) }
-    val favKey = "ai_card_fav:" + card.id.ifBlank { "h" + card.raw.hashCode() }
-    var favorite by remember(favKey) { mutableStateOf(prefs.getBoolean(favKey, false)) }
+    var favorite by remember(card.raw, CardFavorites.version) { mutableStateOf(CardFavorites.isFavorite(ctx, card)) }
     var expanded by remember(card.raw) { mutableStateOf(false) }
     val share = {
         runCatching {
@@ -555,8 +553,9 @@ private fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mod
             favorite,
             onToggle = { expanded = !expanded },
             onFavorite = {
-                favorite = !favorite
-                prefs.edit().putBoolean(favKey, favorite).apply()
+                val next = !favorite
+                favorite = next
+                CardFavorites.setFavorite(ctx, card, next)
             },
             onCopy = { onCopy(aiCardToText(card)) },
             onShare = share,

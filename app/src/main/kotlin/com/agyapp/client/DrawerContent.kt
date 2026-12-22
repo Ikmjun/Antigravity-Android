@@ -101,6 +101,7 @@ fun DrawerContent(
     onFork: (Session) -> Unit,
     onNew: () -> Unit,
     onSettings: () -> Unit,
+    onOpenFavorites: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
@@ -389,19 +390,35 @@ fun DrawerContent(
                                     }
                                 } else null,
                                 trailing = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CouiShape(12.dp, 3f))
-                                            .clickable { onSettings() },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = CouiIcons.Outlined.Setting,
-                                            contentDescription = "设置",
-                                            tint = cs.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CouiShape(12.dp, 3f))
+                                                .clickable { onOpenFavorites() },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = CouiIcons.Outlined.Favorite,
+                                                contentDescription = "收藏卡片",
+                                                tint = cs.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CouiShape(12.dp, 3f))
+                                                .clickable { onSettings() },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = CouiIcons.Outlined.Setting,
+                                                contentDescription = "设置",
+                                                tint = cs.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
                                     }
                                 },
                                 onClick = { showAccountPicker = true },
