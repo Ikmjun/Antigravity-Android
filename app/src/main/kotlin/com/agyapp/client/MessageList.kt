@@ -489,6 +489,7 @@ internal fun TurnRow(
                         muted = cs.onSurfaceVariant,
                         accent = cs.accent,
                         fontScale = fontScale,
+                        webviewEnabled = false,
                         onCopy = onCopyBlock,
                     )
                 } else {

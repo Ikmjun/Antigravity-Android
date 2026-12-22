@@ -66,6 +66,8 @@ sealed interface MdBlock {
     data class Paragraph(val text: String) : MdBlock
     data class Heading(val text: String, val level: Int = 2) : MdBlock
     data class Code(val lang: String, val body: String) : MdBlock
+    /** ```webview [高度] 围栏：HTML 片段，在对话里用 WebView 直接渲染（图表/可视化用） */
+    data class WebView(val heightDp: Int, val html: String) : MdBlock
     data class Bullet(val text: String) : MdBlock
     data class Task(val checked: Boolean, val text: String) : MdBlock
     data class Ordered(val index: String, val text: String) : MdBlock
@@ -151,7 +153,15 @@ private fun parseMarkdownUncached(src: String): List<MdBlock> {
                 while (i < lines.size && !lines[i].trimStart().startsWith("```")) {
                     body.append(lines[i]).append('\n'); i++
                 }
-                blocks.add(MdBlock.Code(lang, body.toString().trimEnd()))
+                // 可视化围栏：```webview / ```webview 320 / ```webview:320 / ```webview height=320 / ```WebView320
+                val viz = Regex("^(webview|htmlview)(?:[\\s:=]*(?:height\\s*=\\s*)?(\\d+))?$", RegexOption.IGNORE_CASE)
+                    .find(lang.trim())
+                if (viz != null) {
+                    val h = viz.groupValues[2].toIntOrNull() ?: 320
+                    blocks.add(MdBlock.WebView(h.coerceIn(120, 900), body.toString().trimEnd()))
+                } else {
+                    blocks.add(MdBlock.Code(lang, body.toString().trimEnd()))
+                }
             }
 
             isTableRow(line) && i + 1 < lines.size && isTableSep(lines[i + 1]) -> {
@@ -916,6 +926,8 @@ fun MarkdownBody(
     muted: Color,
     accent: Color,
     fontScale: Float = 1.0f,
+    /** 流式生成中传 false：```webview 围栏先显示占位，等这一轮结束再真正挂 WebView（避免每来一个字符重载一次） */
+    webviewEnabled: Boolean = true,
     onCopy: (String) -> Unit = {},
 ) {
     val renderText = rememberStreamStableText(text)
@@ -944,6 +956,37 @@ fun MarkdownBody(
             val isFirst = idx == 0
             val isLast = idx == blocks.lastIndex
             when (block) {
+                is MdBlock.WebView -> {
+                    if (webviewEnabled) {
+                        InlineWebViewBlock(
+                            html = block.html,
+                            heightDp = block.heightDp,
+                            color = color,
+                            muted = muted,
+                            accent = accent,
+                            onCopy = { onCopy(block.html) },
+                        )
+                    } else {
+                        val shape = RoundedCornerShape(12.dp)
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp, bottom = 8.dp)
+                                .clip(shape)
+                                .background(color.copy(alpha = 0.055f))
+                                .border(1.dp, muted.copy(alpha = 0.22f), shape)
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                text = "可视化图表生成中…",
+                                color = muted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+
                 is MdBlock.Code -> {
                     val scroll = rememberScrollState()
                     val codeShape = RoundedCornerShape(12.dp)

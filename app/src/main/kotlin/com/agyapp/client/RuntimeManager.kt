@@ -783,23 +783,70 @@ internal fun AgySession.execSu(cmd: String): Process = RuntimeEnv.exec(cmd)
 
 fun AgySession.ensureWorkspaceDocs(host: String) {
     runCatching {
-        // #3 存在就直接返回（本地文件判断，毫秒级）；以前每轮发送前都同步 su 跑一条 test/cp。
         val target = File(host, "AGENTS.md")
-        if (target.isFile) {
-            // 老版模板没有「后台虚拟屏」一节：内容还是我们写的模板时原地升级，用户自己改过的不动
-            val cur = runCatching { target.readText() }.getOrNull()
-            if (cur != null && cur.contains("phone-ctl open") && !cur.contains("phone-ctl vdisplay")) {
-                runCatching { target.writeText(AGENTS_MD) }
+        val docVersion = "agyapp-workspace-doc v2"
+        // 读现有内容：历史文件可能是 su 创建的 root:root 0600，App 进程（u0_aXXX）读不到，回落 su cat
+        fun readDoc(f: File): String? {
+            runCatching { f.readText() }.getOrNull()?.let { return it }
+            if (!f.isFile) return null
+            return runCatching {
+                val p = execSu("cat " + shq(f.absolutePath))
+                val out = p.inputStream.bufferedReader().readText()
+                p.waitFor()
+                if (p.exitValue() == 0) out else null
+            }.getOrNull()
+        }
+        // 写文件：优先直接写；失败（root:root 0600 之类）回落 su cp + chmod 644，后续 App 也能直接读
+        fun writeDoc(f: File, content: String): Boolean {
+            if (runCatching { f.writeText(content) }.isSuccess) return true
+            val tmp = File(context.cacheDir, "doc_" + f.name)
+            runCatching { tmp.writeText(content) }.onFailure {
+                android.util.Log.w("agyapp", "ensureWorkspaceDocs: temp write failed ${f.absolutePath}: $it")
+                return false
             }
+            val code = runCatching {
+                val dir = f.parentFile?.absolutePath ?: host
+                val p = execSu(
+                    "mkdir -p " + shq(dir) +
+                        " && cp " + shq(tmp.absolutePath) + " " + shq(f.absolutePath) +
+                        " && chmod 644 " + shq(f.absolutePath)
+                )
+                p.waitFor()
+                p.exitValue()
+            }.getOrElse { -1 }
+            if (code != 0) android.util.Log.w("agyapp", "ensureWorkspaceDocs: su write failed ${f.absolutePath} exit=$code")
+            return code == 0
+        }
+        // 各家 CLI 读的约定文件不同：Claude→CLAUDE.md、Gemini CLI→GEMINI.md、Qwen→QWEN.md
+        // 不存在或还是旧模板（含 phone-ctl open 但不含 v2 标记）就镜像一份，用户自己改过的不动
+        fun mirror() {
+            listOf("CLAUDE.md", "GEMINI.md", "QWEN.md").forEach { name ->
+                val f = File(host, name)
+                val cur = if (f.isFile) readDoc(f) else null
+                if (cur == null || (cur.contains("phone-ctl open") && !cur.contains(docVersion))) {
+                    if (!writeDoc(f, AGENTS_MD)) {
+                        android.util.Log.w("agyapp", "ensureWorkspaceDocs: mirror failed ${f.absolutePath}")
+                    }
+                }
+            }
+        }
+        if (target.isFile) {
+            val cur = readDoc(target)
+            if (cur == null) {
+                android.util.Log.w("agyapp", "ensureWorkspaceDocs: cannot read ${target.absolutePath}")
+            } else if (cur.contains("phone-ctl open") && !cur.contains(docVersion)) {
+                writeDoc(target, AGENTS_MD)
+            }
+            mirror()
             return
         }
         // 优先直接写（App 有 root 权限可直接落盘）；不可写再回落 su cp
-        if (runCatching { target.writeText(AGENTS_MD) }.isSuccess) return
-        val doc = File(context.cacheDir, "AGENTS.md")
-        if (!doc.exists()) doc.writeText(AGENTS_MD)
-        execSu("test -f " + shq(host + "/AGENTS.md") + " || cp " + shq(doc.absolutePath) + " " + shq(host + "/AGENTS.md"))
-            .waitFor()
-    }
+        if (writeDoc(target, AGENTS_MD)) {
+            mirror()
+            return
+        }
+        android.util.Log.w("agyapp", "ensureWorkspaceDocs: failed to write ${target.absolutePath}")
+    }.onFailure { android.util.Log.w("agyapp", "ensureWorkspaceDocs: $it") }
 }
 
 /** 官方 android_arm64 构建（bionic，可直接在 Android 跑，不需要 chroot）。落点随运行时环境切换。 */
@@ -816,10 +863,12 @@ internal val SYSTEM_APPEND = """
 - 操作手机界面优先用 `phone-ctl`（见工作区 AGENTS.md）：`phone-ctl open/screen/click/tap/swipe/send/key` 等；没有 phone-ctl 时才用 `uiautomator dump /sdcard/ui.xml` + `input tap X Y`。
 - 后台虚拟屏（不打断前台，系统设置允许时可用）：`phone-ctl vdisplay on` 后 `phone-ctl open/screen/tap/swipe` 自动作用于虚拟屏；`phone-ctl vdisplay status|off`。
 - 看屏幕：`phone-ctl screen`（或 `screencap -p /sdcard/s.png` 再用 read_file 看图）。
+- 可视化（硬要求）：需要直观展示数据/对比/流程/时间线时，必须直接在回复正文里用 ```webview 围栏包一段 HTML，客户端会在对话里直接渲染成可交互卡片；严禁为此写 .html 文件、严禁保存到 /sdcard/Download、严禁只给「打开 xxx」链接、不要为此执行任何命令或写文件工具。围栏语言写 `webview`，后面的数字是卡片高度 dp（120–900，默认 320），不是宽度，宽度自动适配屏幕；手机屏窄且支持深色模式，背景透明或低对比、字号 ≥12px；优先内联 SVG/CSS 或纯 JS 手绘（不依赖网络），用 ECharts/Chart.js CDN 时要有兜底。
 - 删改文件前先说明影响；只做被要求的事。
 """.trimIndent()
 
 internal val AGENTS_MD = """
+<!-- agyapp-workspace-doc v2 -->
 # 工作区约定
 
 - 先读 README / docs 再动手；改动前说明计划，改完说明改了哪些文件。
@@ -837,6 +886,20 @@ internal val AGENTS_MD = """
 - 纯图标/图片看不清时：`phone-ctl look "<要找的目标>"`（或用 read_file 查看 `PATH=...` 标号截图）
 - 敏感操作确认：`phone-ctl ask "<说明>"`（收到 `APPROVED` 再执行）
 - 后台虚拟屏（不打断前台）：先 `phone-ctl vdisplay on` 打开（需要设置里「后台虚拟屏执行」已允许），之后 `phone-ctl open / screen / tap / swipe / click / send / type` 全部自动作用在虚拟屏上；`phone-ctl vdisplay status` 查看、`phone-ctl vdisplay off` 关闭。
+
+## 可视化：在回复里内嵌 WebView 图表（硬要求）
+
+聊到数据、对比、流程、时间线、结构图这类内容时，别只用文字和表格——必须直接在回复正文里用 ```webview 围栏把图画出来，用户在聊天里直接看到可交互图表：
+
+```webview 320
+<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:transparent;color:#333;font-family:sans-serif;font-size:13px">在此写完整 HTML（内联样式；可内联 SVG 或纯 JS 手绘，不依赖网络）</body></html>
+```
+
+- 必须写在回复正文的 ```webview 围栏里；严禁为此写 .html 文件、严禁保存到 /sdcard/Download、严禁只给「打开 xxx」链接、不要为此调用任何命令或写文件工具。
+- 围栏语言写 `webview`，后面的数字是卡片高度 dp（120–900，默认 320），不是宽度，宽度自动适配屏幕。
+- 手机屏窄、深色模式：背景透明或低对比，字号 ≥12px。
+- 优先内联 SVG/CSS 或纯 JS 手绘（不依赖网络）；用 ECharts/Chart.js CDN 时要有兜底。
+- 一段回复 1–2 张图即可，只在确实帮助理解时用。
 
 """.trimIndent()
 

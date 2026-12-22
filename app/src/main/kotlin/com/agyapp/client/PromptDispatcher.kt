@@ -16,6 +16,10 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
     }
     // 角色设定只在首轮带一次：它是稳定的人设，重复注入没有信息增量。
     val personaPrompt = if (isFirstTurn) currentPersona().prompt.trim() else ""
+    // 每轮都提醒模型用 ```webview 围栏输出可视化（不写文件、不给链接）；本轮消息命中图表相关关键词时给加强版（含最小骨架 + 硬约束）
+    val vizHint = if (prompt.isNotBlank()) {
+        if (WEBVIEW_VIZ_RE.containsMatchIn(prompt)) WEBVIEW_VIZ_HINT_STRONG else WEBVIEW_VIZ_HINT_SHORT
+    } else ""
     if (isDefaultSessionTitle(session.title) && prompt.isNotBlank()) {
         val autoTitle = prompt.trim().replace(Regex("\\s+"), " ").take(12)
         if (autoTitle.isNotEmpty()) {
@@ -67,11 +71,15 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
             runCatching { MemoryStore.coreSection(context, memoryBudget) }.getOrDefault("")
         } else ""
         val memFile = runCatching { MemoryStore.file(context).absolutePath }.getOrDefault("")
-        val acpPrompt = if (prompt.isNotBlank() && (personaPrompt.isNotEmpty() || coreText.isNotEmpty())) {
+        val acpPrompt = if (prompt.isNotBlank() && (personaPrompt.isNotEmpty() || coreText.isNotEmpty() || vizHint.isNotEmpty())) {
             buildString {
                 if (personaPrompt.isNotEmpty()) {
                     append("[角色设定] ")
                     append(personaPrompt)
+                    append("\n\n")
+                }
+                if (vizHint.isNotEmpty()) {
+                    append(vizHint)
                     append("\n\n")
                 }
                 if (coreText.isNotEmpty()) {
@@ -257,3 +265,17 @@ internal fun computeImageSampleSize(origW: Int, origH: Int, maxSide: Int = 2048)
     }
     return sample
 }
+
+/** 每轮注入的 WebView 可视化提醒：普通轮一行短提示；命中图表关键词时用含最小骨架与硬约束的加强版。 */
+internal val WEBVIEW_VIZ_RE = Regex(
+    "(?i)webview|html|图表|柱状|折线|饼图|条形|雷达|热力|可视化|画个|画一个|画张|图示|流程图|时间线|趋势图|chart|graph|plot|diagram|svg"
+)
+
+internal const val WEBVIEW_VIZ_HINT_SHORT =
+    "[可视化] 要画图表/图示时，直接在回复正文输出 ```webview 围栏，别写文件、别存 Download、别只给「打开 xxx」链接；围栏后的数字是卡片高度 dp（默认 320），不是宽度。"
+
+internal const val WEBVIEW_VIZ_HINT_STRONG = """[可视化·硬要求] 用户要图表/图示时，必须直接在回复正文里输出下面这种 ```webview 围栏，直接输出围栏即可，不需要调用任何工具：
+```webview 320
+<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:transparent;color:#333;font-family:sans-serif;font-size:13px">在此写完整 HTML（内联样式；可用内联 SVG 或纯 JS 手绘，不依赖网络）</body></html>
+```
+硬约束：严禁为此写 .html 文件、严禁保存到 /sdcard/Download、严禁只给「打开 xxx」链接、不要为此调用任何命令或写文件工具；围栏语言写 webview，后面的数字是卡片高度 dp（120–900，默认 320），不是宽度，宽度自动适配屏幕；手机屏窄且支持深色模式，背景透明或低对比、字号不小于 12px。"""
