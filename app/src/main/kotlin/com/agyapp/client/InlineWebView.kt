@@ -2,6 +2,7 @@ package com.agyapp.client
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -19,10 +20,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.abs
+
+/** pointerInteropFilter 的手势状态：记录按下点、是否已把手势交还父级。 */
+private class WvGestureState {
+    var downX = 0f
+    var downY = 0f
+    var handedToParent = false
+}
 
 /**
  * 对话正文里内嵌的 WebView 卡片：模型在回复里用
@@ -48,6 +59,8 @@ internal fun InlineWebViewBlock(
     var expanded by remember(html) { mutableStateOf(false) }
     var reloadKey by remember(html) { mutableStateOf(0) }
     val wvRef = remember { mutableStateOf<WebView?>(null) }
+    val gesture = remember { WvGestureState() }
+    val touchSlop = LocalViewConfiguration.current.touchSlop
     val isDark = com.itos.coui.theme.CouiTheme.isDark
     // 卡片标题：围栏里给的 title > HTML 的 <title> > 兜底「可视化图表」
     val displayTitle = remember(title, html) {
@@ -100,7 +113,51 @@ internal fun InlineWebViewBlock(
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(targetH.dp),
+                    .height(targetH.dp)
+                    .pointerInteropFilter { ev ->
+                        val w = wvRef.value ?: return@pointerInteropFilter false
+                        when (ev.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                gesture.downX = ev.x
+                                gesture.downY = ev.y
+                                gesture.handedToParent = false
+                                w.dispatchTouchEvent(ev)
+                                true
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                if (!gesture.handedToParent) {
+                                    val dx = abs(ev.x - gesture.downX)
+                                    val dy = abs(ev.y - gesture.downY)
+                                    if (dy > touchSlop && dy > dx * 1.2f) {
+                                        // 纵向手势：WebView 在手指所在方向还能不能继续滚？能就自己滚，不能就交还给聊天列表
+                                        val towardTop = ev.y > gesture.downY   // 手指下移 = 想看上面
+                                        val canInner = if (towardTop) w.canScrollVertically(-1) else w.canScrollVertically(1)
+                                        if (!canInner) {
+                                            gesture.handedToParent = true
+                                            // 给 WebView 发 CANCEL 结束它内部的手势，之后事件不再转发
+                                            val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                                            w.dispatchTouchEvent(cancel)
+                                            cancel.recycle()
+                                        }
+                                    }
+                                }
+                                if (gesture.handedToParent) {
+                                    false   // 不消费 → Compose 的 LazyColumn 接管滚动
+                                } else {
+                                    w.dispatchTouchEvent(ev)
+                                    true
+                                }
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                if (!gesture.handedToParent) w.dispatchTouchEvent(ev)
+                                gesture.handedToParent = false
+                                true
+                            }
+                            else -> {
+                                if (!gesture.handedToParent) { w.dispatchTouchEvent(ev); true } else false
+                            }
+                        }
+                    },
                 factory = { ctx ->
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
