@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -363,25 +364,36 @@ fun AgyScreen(
 
         var bottomBarHeightPx by remember { mutableStateOf(0) }
         var topBarHeightPx by remember { mutableStateOf(0) }
-        // 贴底状态：默认贴底；用户手动往上滑才解除，滑回底部自动恢复。
+        // 贴底状态：默认贴底；用户手动往上滑才解除，滑回「真正的底部」才恢复。
         var stickToBottom by remember { mutableStateOf(true) }
+        // 程序自己滚动期间置位：scrollToItem/scrollBy 也会把 isScrollInProgress 置成 true，
+        // 不屏蔽的话状态机会把「自动跟随」误判成「用户上滑」或者反过来。
+        val autoScrolling = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
         val imeVisible = WindowInsets.isImeVisible
         LaunchedEffect(s.currentId) {
             stickToBottom = true
             if (s.turns.isNotEmpty()) {
-                listState.scrollToItem(s.turns.lastIndex)
+                autoScrolling.set(true)
+                try {
+                    listState.scrollToItem(s.turns.lastIndex)
+                    // scrollToItem 只把最后一条的顶部对齐视口顶，最后一条比屏幕高时还没到底；
+                    // 再滚到真正的末尾（scrollBy 会按可滚动范围自动夹紧）
+                    listState.scrollBy(200_000f)
+                } finally {
+                    autoScrolling.set(false)
+                }
             }
         }
 
         LaunchedEffect(listState) {
             snapshotFlow {
-                val info = listState.layoutInfo
-                Triple(listState.isScrollInProgress, listState.canScrollForward, info.totalItemsCount)
-            }.collect { (scrolling, canForward, _) ->
+                listState.isScrollInProgress to listState.canScrollForward
+            }.collect { (scrolling, canForward) ->
+                if (autoScrolling.get()) return@collect
                 when {
                     // 用户手势往上拖（内容还能往下滚）→ 解除贴底
                     scrolling && canForward -> stickToBottom = false
-                    // 已经回到底部 → 恢复贴底
+                    // 已经真正贴到最底（没有可滚内容了）→ 恢复贴底
                     !canForward -> stickToBottom = true
                 }
             }
@@ -400,14 +412,23 @@ fun AgyScreen(
             imeVisible,
         ) {
             if (s.turns.isEmpty()) return@LaunchedEffect
-            if (s.turns.size >= 1 && !stickToBottom) return@LaunchedEffect
             if (!stickToBottom) return@LaunchedEffect
+            // 用户正在手动拖拽/惯性滚动时不抢他的位置
+            if (listState.isScrollInProgress && !autoScrolling.get()) return@LaunchedEffect
             // 等新内容完成一次测量后再滚，否则报错卡片/新气泡高度还没成型，滚不到真正的底部
             delay(60)
-            listState.scrollToItem(s.turns.lastIndex)
-            // 卡片/气泡高度可能晚一帧才稳定（例如报错卡片里的多行说明），再补一次
-            delay(140)
-            if (stickToBottom) listState.scrollToItem(s.turns.lastIndex)
+            if (!stickToBottom) return@LaunchedEffect
+            autoScrolling.set(true)
+            try {
+                listState.scrollToItem(s.turns.lastIndex)
+                // scrollToItem 只把最后一条顶部对齐视口顶，长条目（流式正文 + 工具卡）还差一截
+                listState.scrollBy(200_000f)
+                // 卡片/气泡高度可能晚一帧才稳定，再补一次到真底部
+                delay(140)
+                if (stickToBottom) listState.scrollBy(200_000f)
+            } finally {
+                autoScrolling.set(false)
+            }
         }
 
         val density = LocalDensity.current
@@ -952,6 +973,8 @@ fun AgyScreen(
                                     scope.launch {
                                         if (s.turns.isNotEmpty()) {
                                             listState.animateScrollToItem(s.turns.lastIndex)
+                                            // 同样补到真底部（最后一条比屏幕高时 animateScrollToItem 只到它的顶部）
+                                            listState.scrollBy(200_000f)
                                         }
                                     }
                                 },
