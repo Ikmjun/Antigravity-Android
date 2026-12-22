@@ -57,6 +57,12 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider
+import com.itos.coui.shape.CouiShape
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
+import com.itos.coui.theme.CouiTheme
 
 /**
  * 一个够用的 Markdown：围栏代码块、标题、无序/有序列表、引用、表格、段落。
@@ -604,32 +610,40 @@ private fun MathBlockCard(
     isLast: Boolean,
     onCopy: (String) -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
     val nodes = remember(body) { parseMathNodes(body) }
     val fontSize = (17f * fontScale).sp
     val lineHeight = (28f * fontScale).sp
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 10.dp)
-            .clip(shape)
-            .background(accent.copy(alpha = if (isDark) 0.10f else 0.06f))
-            .border(0.5.dp, accent.copy(alpha = 0.16f), shape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) { onCopy(body) },
+            .padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 10.dp),
     ) {
         val minWidth = maxWidth
-        Box(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .widthIn(min = minWidth)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                nodes.forEach { MathNodeView(it, color, fontSize, lineHeight) }
+        InlineCard {
+            InlineCardHeader(
+                title = "公式",
+                actions = { InlineCardButton(text = "复制") { onCopy(body) } },
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onCopy(body) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .widthIn(min = minWidth)
+                        .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        nodes.forEach { MathNodeView(it, color, fontSize, lineHeight) }
+                    }
+                }
             }
         }
     }
@@ -967,21 +981,16 @@ fun MarkdownBody(
                             onCopy = { onCopy(block.html) },
                         )
                     } else {
-                        val shape = RoundedCornerShape(12.dp)
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp, bottom = 8.dp)
-                                .clip(shape)
-                                .background(color.copy(alpha = 0.055f))
-                                .border(1.dp, muted.copy(alpha = 0.22f), shape)
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                        ) {
-                            Text(
+                        InlineCard(Modifier.padding(top = 6.dp, bottom = 8.dp)) {
+                            InlineCardHeader(title = "可视化图表", showDivider = false)
+                            CouiText(
                                 text = "可视化图表生成中…",
-                                color = muted,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
+                                kind = CouiTextKind.ItemSummary,
+                                color = CouiTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(
+                                    horizontal = CouiPageDefaults.rowPadding,
+                                    vertical = 12.dp,
+                                ),
                             )
                         }
                     }
@@ -989,75 +998,23 @@ fun MarkdownBody(
 
                 is MdBlock.Code -> {
                     val scroll = rememberScrollState()
-                    val codeShape = RoundedCornerShape(12.dp)
                     val allLines = remember(block.body) { block.body.lines() }
                     val isLong = allLines.size > 15
                     var expanded by remember(block.body) { androidx.compose.runtime.mutableStateOf(!isLong) }
                     val shownBody = remember(block.body, expanded) {
                         if (expanded || !isLong) block.body else allLines.take(12).joinToString("\n")
                     }
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp)
-                            .clip(codeShape)
-                            .background(color.copy(alpha = 0.055f))
-                            .border(1.dp, muted.copy(alpha = 0.22f), codeShape),
+                    InlineCard(
+                        Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
                     ) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(color.copy(alpha = 0.045f))
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = block.lang.ifEmpty { "code" } + if (isLong) " · ${allLines.size}行" else "",
-                                color = muted,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            if (isLong) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(muted.copy(alpha = 0.14f))
-                                        .clickable { expanded = !expanded }
-                                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = if (expanded) "收起" else "展开",
-                                        color = muted,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
+                        InlineCardHeader(
+                            title = block.lang.ifEmpty { "code" } + if (isLong) " · ${allLines.size} 行" else "",
+                            actions = {
+                                if (isLong) {
+                                    InlineCardButton(text = if (expanded) "收起" else "展开") { expanded = !expanded }
                                 }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(accent.copy(alpha = 0.12f))
-                                    .clickable { onCopy(block.body) }
-                                    .padding(horizontal = 10.dp, vertical = 3.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "复制",
-                                    color = accent,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(0.5.dp)
-                                .background(muted.copy(alpha = 0.18f)),
+                                InlineCardButton(text = "复制") { onCopy(block.body) }
+                            },
                         )
                         val codeFontSize = (AppPrefs.codeFontSp * fontScale).sp
                         val codeLineHeight = (AppPrefs.codeFontSp * 1.54f * fontScale).sp
@@ -1105,17 +1062,10 @@ fun MarkdownBody(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(color.copy(alpha = 0.04f))
-                                    .clickable { expanded = true }
-                                    .padding(vertical = 7.dp),
+                                    .padding(vertical = 4.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = "展开全部 ${allLines.size} 行",
-                                    color = accent,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
+                                InlineCardButton(text = "展开全部 ${allLines.size} 行") { expanded = true }
                             }
                         }
                     }
@@ -1249,38 +1199,24 @@ fun MarkdownBody(
                 }
 
                 is MdBlock.Quote -> {
-                    val quoteShape = RoundedCornerShape(10.dp)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp)
-                            .clip(quoteShape)
-                            .background(accent.copy(alpha = if (isDark) 0.08f else 0.055f))
-                            .border(0.5.dp, accent.copy(alpha = 0.14f), quoteShape),
+                    InlineCard(
+                        Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
                     ) {
-                        Text(
-                            text = "“",
-                            color = accent.copy(alpha = if (isDark) 0.16f else 0.12f),
-                            fontSize = 36.sp,
-                            lineHeight = 36.sp,
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(end = 10.dp, top = 2.dp),
-                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(IntrinsicSize.Min)
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(
+                                    horizontal = CouiPageDefaults.rowPadding,
+                                    vertical = CouiPageDefaults.contentPadding,
+                                ),
                             verticalAlignment = Alignment.Top,
                         ) {
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
                                     .fillMaxHeight()
-                                    .clip(RoundedCornerShape(2.dp))
+                                    .clip(CouiShape(2.dp, 3f))
                                     .background(
                                         Brush.verticalGradient(
                                             listOf(accent, accent.copy(alpha = 0.35f)),
@@ -1302,19 +1238,13 @@ fun MarkdownBody(
                 }
 
                 is MdBlock.Table -> {
-                    val tableShape = RoundedCornerShape(12.dp)
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp)
-                            .clip(tableShape)
-                            .border(1.dp, muted.copy(alpha = 0.25f), tableShape),
+                    InlineCard(
+                        Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
                     ) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .background(accent.copy(alpha = 0.08f))
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 9.dp),
                         ) {
                             block.header.forEachIndexed { colIdx, h ->
                                 if (colIdx > 0) Spacer(Modifier.width(8.dp))
@@ -1329,16 +1259,11 @@ fun MarkdownBody(
                             }
                         }
                         block.rows.forEach { row ->
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(0.5.dp)
-                                    .background(muted.copy(alpha = 0.18f)),
-                            )
+                            Divider()
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
                             ) {
                                 row.forEachIndexed { colIdx, c ->
                                     if (colIdx > 0) Spacer(Modifier.width(8.dp))

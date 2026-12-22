@@ -116,7 +116,7 @@ internal fun Thumb(path: String, onClick: () -> Unit) {
         modifier = Modifier
             .padding(top = 6.dp)
             .size(boxW, boxH)
-            .clip(CouiShape(10.dp, 3f))
+            .clip(InlineMediaShape)
             .clickable { onClick() },
     )
 }
@@ -294,7 +294,7 @@ internal fun GridThumb(path: String, modifier: Modifier = Modifier, onClick: () 
         }
     }
     val img = bmp
-    val shape = CouiShape(12.dp, 3f)
+    val shape = InlineMediaShape
     if (img != null) {
         Image(
             bitmap = img.asImageBitmap(),
@@ -302,15 +302,13 @@ internal fun GridThumb(path: String, modifier: Modifier = Modifier, onClick: () 
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .clip(shape)
-                .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.65f), shape)
                 .clickable { onClick() },
         )
     } else {
         Box(
             modifier = modifier
                 .clip(shape)
-                .background(cs.card)
-                .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.45f), shape),
+                .background(cs.card),
         )
     }
 }

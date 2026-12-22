@@ -187,9 +187,8 @@ internal fun TurnRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(CouiShape(10.dp, 3f))
-                                    .background(cs.surface.copy(alpha = 0.85f))
-                                    .border(0.5.dp, cs.outlineVariant.copy(alpha = 0.35f), CouiShape(10.dp, 3f))
+                                    .clip(InlineMediaShape)
+                                    .background(cs.card)
                                     .clickable {
                                         runCatching {
                                             val f = File(fa.path)
@@ -219,10 +218,10 @@ internal fun TurnRow(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    androidx.compose.material3.Text(
+                                    Text(
                                         text = formatFileSize(fa.sizeBytes),
+                                        kind = CouiTextKind.GroupFooter,
                                         color = cs.onSurfaceVariant,
-                                        fontSize = 12.sp,
                                         maxLines = 1,
                                     )
                                 }
