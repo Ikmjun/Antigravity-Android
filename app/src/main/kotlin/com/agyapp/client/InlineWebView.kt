@@ -89,13 +89,15 @@ internal fun InlineWebViewBlock(
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         settings.setSupportZoom(false)
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = false
+                        isHorizontalScrollBarEnabled = true
                         settings.builtInZoomControls = false
                         settings.displayZoomControls = false
                         settings.mediaPlaybackRequiresUserGesture = true
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
                         setBackgroundColor(AndroidColor.TRANSPARENT)
                         isVerticalScrollBarEnabled = false
-                        isHorizontalScrollBarEnabled = false
                         overScrollMode = View.OVER_SCROLL_NEVER
                         webViewClient = object : WebViewClient() {
                             // 页面里不许跳走：外链点和点自己都吞掉，卡片只负责展示

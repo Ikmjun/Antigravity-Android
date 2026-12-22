@@ -1238,43 +1238,91 @@ fun MarkdownBody(
                 }
 
                 is MdBlock.Table -> {
+                    val colCount = maxOf(block.header.size, block.rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
+                    // 每列自然宽度单位：按最长内容估算（CJK 计 2、其他计 1，1 单位≈7.2dp；去掉 markdown 标记）
+                    val colUnits = remember(block) {
+                        fun units(raw: String): Float {
+                            val s = raw.replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "$1")
+                                .replace("**", "").replace("__", "").replace("`", "")
+                            var w = 0f
+                            var i = 0
+                            while (i < s.length) {
+                                val cp = s.codePointAt(i)
+                                w += if (cp > 0x2E7F) 2f else 1f
+                                i += Character.charCount(cp)
+                            }
+                            return w
+                        }
+                        List(colCount) { ci ->
+                            var mx = units(block.header.getOrNull(ci).orEmpty())
+                            for (row in block.rows) {
+                                val u = units(row.getOrNull(ci).orEmpty())
+                                if (u > mx) mx = u
+                            }
+                            mx
+                        }
+                    }
+                    // 数值列（含金额/百分比/千分位）右对齐
+                    val numericCols = remember(block) {
+                        val numRe = Regex("^[¥$€￥+-]?[0-9][0-9,]*(\\.[0-9]+)?%?$")
+                        List(colCount) { ci ->
+                            val cells = block.rows.mapNotNull { it.getOrNull(ci)?.trim() }.filter { it.isNotEmpty() }
+                            cells.isNotEmpty() && cells.all { it == "-" || it == "—" || numRe.matches(it) }
+                        }
+                    }
                     InlineCard(
                         Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
                     ) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 9.dp),
-                        ) {
-                            block.header.forEachIndexed { colIdx, h ->
-                                if (colIdx > 0) Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = inlineMarkdown(h, inlineCodeBg, accent),
-                                    color = color,
-                                    fontSize = (13.5f * fontScale).sp,
-                                    lineHeight = (20f * fontScale).sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                        block.rows.forEach { row ->
-                            Divider()
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
-                            ) {
-                                row.forEachIndexed { colIdx, c ->
-                                    if (colIdx > 0) Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = inlineMarkdown(c, inlineCodeBg, accent),
-                                        color = color,
-                                        fontWeight = FontWeight.Normal,
-                                        fontSize = (13.5f * fontScale).sp,
-                                        lineHeight = (20f * fontScale).sp,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val gap = 12.dp
+                            val natural = colUnits.map { (it * 7.2f + 6f).coerceIn(46f, 300f) }
+                            val needed = natural.fold(0f) { a, w -> a + w } + gap.value * (colCount - 1) + 32f
+                            val scrollable = needed > maxWidth.value + 6f
+                            val tableModifier = if (scrollable) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth()
+                            val contentWidth = if (scrollable) needed.dp else maxWidth
+                            Box(tableModifier) {
+                                Column(Modifier.width(contentWidth)) {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 9.dp),
+                                    ) {
+                                        block.header.forEachIndexed { ci, h ->
+                                            if (ci > 0) Spacer(Modifier.width(gap))
+                                            Text(
+                                                text = inlineMarkdown(h, inlineCodeBg, accent),
+                                                color = color,
+                                                fontSize = (13.5f * fontScale).sp,
+                                                lineHeight = (20f * fontScale).sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                textAlign = if (numericCols.getOrElse(ci) { false }) TextAlign.End else TextAlign.Start,
+                                                modifier = if (scrollable) Modifier.width(natural.getOrElse(ci) { 46f }.dp)
+                                                    else Modifier.weight(natural.getOrElse(ci) { 46f }),
+                                            )
+                                        }
+                                    }
+                                    block.rows.forEach { row ->
+                                        Divider()
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 8.dp),
+                                        ) {
+                                            row.forEachIndexed { ci, c ->
+                                                if (ci > 0) Spacer(Modifier.width(gap))
+                                                Text(
+                                                    text = inlineMarkdown(c, inlineCodeBg, accent),
+                                                    color = color,
+                                                    fontWeight = FontWeight.Normal,
+                                                    fontSize = (13.5f * fontScale).sp,
+                                                    lineHeight = (20f * fontScale).sp,
+                                                    textAlign = if (numericCols.getOrElse(ci) { false }) TextAlign.End else TextAlign.Start,
+                                                    modifier = if (scrollable) Modifier.width(natural.getOrElse(ci) { 46f }.dp)
+                                                        else Modifier.weight(natural.getOrElse(ci) { 46f }),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

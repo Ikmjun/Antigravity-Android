@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
@@ -60,6 +61,7 @@ internal fun InlineCardHeader(
             text = title,
             kind = CouiTextKind.GroupTitle,
             color = cs.onSurfaceVariant,
+            textAlign = TextAlign.Start,
             modifier = Modifier.weight(1f),
         )
         actions()
