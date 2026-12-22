@@ -1,6 +1,8 @@
 package com.agyapp.client
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -13,8 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
-import com.itos.coui.button.Button
-import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.shape.CouiShape
@@ -67,6 +67,17 @@ internal fun InlineCardHeader(
     if (showDivider) Divider()
 }
 
+/** 卡片内的轻量文字动作：COUI 排版 + 强调色，可点区域补足高度，不画胶囊底。 */
 @Composable
-internal fun InlineCardButton(text: String, onClick: () -> Unit) =
-    Button(text = text, style = CouiButtonStyle.Transparent, onClick = onClick)
+internal fun InlineCardButton(text: String, onClick: () -> Unit) {
+    val cs = CouiTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .clip(CouiShape(8.dp, 3f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = text, kind = CouiTextKind.GroupFooter, color = cs.accent)
+    }
+}
