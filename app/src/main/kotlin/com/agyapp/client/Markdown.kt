@@ -85,6 +85,12 @@ sealed interface MdBlock {
     /** ```sources 围栏：来源列表 */
     data class Sources(val items: List<SourceItem>) : MdBlock
     data class SourceItem(val title: String, val host: String, val url: String)
+    /** ```ui 围栏：AI 结构化卡片 JSON（白名单组件渲染，不执行 HTML/JS） */
+    data class UiCards(val cards: List<AiCardSpec>, val raw: String) : MdBlock
+    /** ```ui 围栏未闭合（流式中）：骨架占位 */
+    data class UiPending(val raw: String) : MdBlock
+    /** ```ui 围栏 JSON 非法：错误状态卡 */
+    data class UiCardError(val message: String, val raw: String) : MdBlock
     data class Bullet(val text: String) : MdBlock
     data class Task(val checked: Boolean, val text: String) : MdBlock
     data class Ordered(val index: String, val text: String) : MdBlock
@@ -171,6 +177,7 @@ private fun parseMarkdownUncached(src: String): List<MdBlock> {
                 while (i < lines.size && !lines[i].trimStart().startsWith("```")) {
                     body.append(lines[i]).append('\n'); i++
                 }
+                val closed = i < lines.size
                 // 可视化围栏：```webview / ```webview 320 / ```webview:320 / ```webview height=320 / ```WebView320
                 val viz = Regex("^(webview|htmlview)(?:[\\s:=]*(?:height\\s*=\\s*)?(\\d+))?$", RegexOption.IGNORE_CASE)
                     .find(lang.trim())
@@ -178,17 +185,27 @@ private fun parseMarkdownUncached(src: String): List<MdBlock> {
                 val calloutBlock = if (lowLang == "callout" || lowLang.startsWith("callout ")) parseCallout(body.toString()) else null
                 val compareBlock = if (calloutBlock == null && (lowLang == "compare" || lowLang.startsWith("compare "))) parseCompare(body.toString()) else null
                 val sourcesBlock = if (calloutBlock == null && compareBlock == null && (lowLang == "sources" || lowLang.startsWith("sources "))) parseSources(body.toString()) else null
-                if (viz != null) {
-                    val h = viz.groupValues[2].toIntOrNull() ?: 320
-                    blocks.add(MdBlock.WebView(h.coerceIn(120, 900), body.toString().trimEnd()))
-                } else if (calloutBlock != null) {
-                    blocks.add(calloutBlock)
-                } else if (compareBlock != null && compareBlock.items.isNotEmpty()) {
-                    blocks.add(compareBlock)
-                } else if (sourcesBlock != null && sourcesBlock.items.isNotEmpty()) {
-                    blocks.add(sourcesBlock)
-                } else {
-                    blocks.add(MdBlock.Code(lang, body.toString().trimEnd()))
+                val isUiFence = lowLang == "ui" || lowLang == "card" || lowLang == "cards" || lowLang.startsWith("ui ")
+                when {
+                    viz != null -> {
+                        val h = viz.groupValues[2].toIntOrNull() ?: 320
+                        blocks.add(MdBlock.WebView(h.coerceIn(120, 900), body.toString().trimEnd()))
+                    }
+                    calloutBlock != null -> blocks.add(calloutBlock)
+                    compareBlock != null && compareBlock.items.isNotEmpty() -> blocks.add(compareBlock)
+                    sourcesBlock != null && sourcesBlock.items.isNotEmpty() -> blocks.add(sourcesBlock)
+                    isUiFence -> {
+                        val rawBody = body.toString().trim()
+                        if (!closed) {
+                            blocks.add(MdBlock.UiPending(rawBody))
+                        } else {
+                            when (val r = parseAiCards(rawBody)) {
+                                is AiCardParseResult.Ok -> blocks.add(MdBlock.UiCards(r.cards, r.raw))
+                                is AiCardParseResult.Error -> blocks.add(MdBlock.UiCardError(r.message, rawBody))
+                            }
+                        }
+                    }
+                    else -> blocks.add(MdBlock.Code(lang, body.toString().trimEnd()))
                 }
             }
 
@@ -1091,6 +1108,10 @@ fun MarkdownBody(
                         }
                     }
                 }
+
+                is MdBlock.UiCards -> AiCardList(block.cards, onCopy)
+                is MdBlock.UiPending -> AiPendingPlaceholder(final = webviewEnabled)
+                is MdBlock.UiCardError -> AiCardParseErrorCard(block.message, block.raw, onCopy)
 
                 is MdBlock.Callout -> {
                     InlineCard(
