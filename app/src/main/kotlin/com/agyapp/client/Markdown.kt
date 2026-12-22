@@ -76,11 +76,11 @@ sealed interface MdBlock {
     data class Heading(val text: String, val level: Int = 2) : MdBlock
     data class Code(val lang: String, val body: String) : MdBlock
     /** ```webview [高度] 围栏：HTML 片段，在对话里用 WebView 直接渲染（图表/可视化用） */
-    data class WebView(val heightDp: Int, val html: String) : MdBlock
+    data class WebView(val heightDp: Int, val html: String, val title: String = "") : MdBlock
     /** ```callout 围栏：结论卡（大字标题 + 标签 + 说明） */
     data class Callout(val title: String, val tag: String, val note: String) : MdBlock
     /** ```compare 围栏：对比卡 */
-    data class Compare(val items: List<CompareItem>) : MdBlock
+    data class Compare(val items: List<CompareItem>, val title: String = "") : MdBlock
     data class CompareItem(val name: String, val summary: String, val tag: String, val tone: String)
     /** ```sources 围栏：来源列表 */
     data class Sources(val items: List<SourceItem>) : MdBlock
@@ -266,18 +266,20 @@ private fun parseMarkdownUncached(srcRaw: String): List<MdBlock> {
                     body.append(lines[i]).append('\n'); i++
                 }
                 val closed = i < lines.size
-                // 可视化围栏：```webview / ```webview 320 / ```webview:320 / ```webview height=320 / ```WebView320
-                val viz = Regex("^(webview|htmlview)(?:[\\s:=]*(?:height\\s*=\\s*)?(\\d+))?$", RegexOption.IGNORE_CASE)
+                // 支持：```webview / ```webview 320 / ```webview 320 标题 / ```webview 标题
+                val viz = Regex("^(webview|htmlview)(?:[\\s:=]*(?:height\\s*=\\s*)?(\\d{2,4}))?(?:\\s+(.+))?$", RegexOption.IGNORE_CASE)
                     .find(lang.trim())
                 val lowLang = lang.trim().lowercase()
                 val calloutBlock = if (lowLang == "callout" || lowLang.startsWith("callout ")) parseCallout(body.toString()) else null
-                val compareBlock = if (calloutBlock == null && (lowLang == "compare" || lowLang.startsWith("compare "))) parseCompare(body.toString()) else null
+                val compareTitle = if (lowLang.startsWith("compare ")) lang.trim().drop(7).trim() else ""
+                val compareBlock = if (calloutBlock == null && (lowLang == "compare" || lowLang.startsWith("compare "))) parseCompare(body.toString(), compareTitle) else null
                 val sourcesBlock = if (calloutBlock == null && compareBlock == null && (lowLang == "sources" || lowLang.startsWith("sources "))) parseSources(body.toString()) else null
                 val isUiFence = lowLang == "ui" || lowLang == "card" || lowLang == "cards" || lowLang.startsWith("ui ")
                 when {
                     viz != null -> {
                         val h = viz.groupValues[2].toIntOrNull() ?: 320
-                        blocks.add(MdBlock.WebView(h.coerceIn(120, 900), body.toString().trimEnd()))
+                        val t = viz.groupValues.getOrNull(3)?.trim().orEmpty()
+                        blocks.add(MdBlock.WebView(h.coerceIn(120, 900), body.toString().trimEnd(), t))
                     }
                     calloutBlock != null -> blocks.add(calloutBlock)
                     compareBlock != null && compareBlock.items.isNotEmpty() -> blocks.add(compareBlock)
@@ -370,7 +372,7 @@ private fun parseCallout(raw: String): MdBlock.Callout? {
 }
 
 /** compare 围栏：每行 `名称 | 规格摘要 | 结论标签 | 色调(green/blue/orange/red/yellow，可省)`。 */
-private fun parseCompare(raw: String): MdBlock.Compare {
+private fun parseCompare(raw: String, title: String = ""): MdBlock.Compare {
     val items = raw.lines().map { it.trim() }.filter { it.isNotEmpty() && it.contains("|") }.mapNotNull { line ->
         val p = line.split("|").map { it.trim() }
         val name = p.getOrNull(0).orEmpty()
@@ -382,7 +384,7 @@ private fun parseCompare(raw: String): MdBlock.Compare {
             tone = p.getOrNull(3).orEmpty().lowercase(),
         )
     }
-    return MdBlock.Compare(items)
+    return MdBlock.Compare(items, title)
 }
 
 /** sources 围栏：每行 `标题 | 域名 | URL`（URL 可省）。 */
@@ -1176,6 +1178,7 @@ fun MarkdownBody(
                         InlineWebViewBlock(
                             html = block.html,
                             heightDp = block.heightDp,
+                            title = block.title,
                             color = color,
                             muted = muted,
                             accent = accent,
@@ -1245,7 +1248,14 @@ fun MarkdownBody(
                     InlineCard(
                         Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
                     ) {
-                        InlineCardHeader(title = "对比")
+                        InlineCardHeader(
+                            title = block.title.ifBlank { "对比" },
+                            actions = {
+                                InlineCardButton(text = "复制") {
+                                    onCopy(block.items.joinToString("\n") { ci -> listOf(ci.name, ci.summary, ci.tag).filter { s -> s.isNotBlank() }.joinToString(" | ") })
+                                }
+                            },
+                        )
                         block.items.forEachIndexed { i, it ->
                             if (i > 0) Divider()
                             val tone = toneColor(it.tone)
@@ -1278,11 +1288,18 @@ fun MarkdownBody(
                                             Spacer(Modifier.width(8.dp))
                                             Box(
                                                 Modifier
+                                                    .widthIn(max = 120.dp)
                                                     .clip(CouiShape(50.dp, 3f))
                                                     .background(tone.copy(alpha = 0.12f))
                                                     .padding(horizontal = 8.dp, vertical = 2.dp),
                                             ) {
-                                                CouiText(text = it.tag, kind = CouiTextKind.GroupFooter, color = tone)
+                                                CouiText(
+                                                    text = it.tag.take(10),
+                                                    kind = CouiTextKind.GroupFooter,
+                                                    color = tone,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
                                             }
                                         }
                                     }
@@ -1303,7 +1320,14 @@ fun MarkdownBody(
                     InlineCard(
                         Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
                     ) {
-                        InlineCardHeader(title = "来源")
+                        InlineCardHeader(
+                            title = "来源",
+                            actions = {
+                                InlineCardButton(text = "复制") {
+                                    onCopy(block.items.joinToString("\n") { s -> listOf(s.title, s.url).filter { it.isNotBlank() }.joinToString(" ") })
+                                }
+                            },
+                        )
                         block.items.forEachIndexed { i, it ->
                             if (i > 0) Divider()
                             Row(

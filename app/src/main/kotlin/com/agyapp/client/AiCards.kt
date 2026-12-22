@@ -256,7 +256,7 @@ private fun AiAction(text: String, onClick: () -> Unit) {
         Modifier
             .clip(CouiShape(8.dp, 3f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 9.dp),
     ) {
         CouiText(text = text, kind = CouiTextKind.GroupFooter, color = CouiTheme.colorScheme.accent)
     }
@@ -322,34 +322,24 @@ private fun AiCardHead(
     onShare: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = CouiPageDefaults.rowPadding, end = 8.dp, top = 8.dp),
-        ) {
-            CouiText(
-                text = card.title.ifBlank { aiTypeLabel(card.type) },
-                kind = CouiTextKind.ItemTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AiAction(if (favorite) "已收藏" else "收藏", onFavorite)
-            AiAction("复制", onCopy)
-            AiAction("分享", onShare)
-            if (canExpand) AiAction(if (expanded) "收起" else "展开", onToggle)
-        }
-        Divider()
+    Row(
+        Modifier.fillMaxWidth().padding(start = CouiPageDefaults.rowPadding, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CouiText(
+            text = card.title.ifBlank { aiTypeLabel(card.type) },
+            kind = CouiTextKind.ItemTitle,
+            color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        AiAction(if (favorite) "已收藏" else "收藏", onFavorite)
+        AiAction("复制", onCopy)
+        AiAction("分享", onShare)
+        if (canExpand) AiAction(if (expanded) "收起" else "展开", onToggle)
     }
+    Divider()
 }
 
 @Composable
@@ -1743,27 +1733,23 @@ private fun AiChartBody(card: AiCardSpec) {
 private fun AiTableBody(card: AiCardSpec) {
     val cs = CouiTheme.colorScheme
     val data = card.data
-    val table = remember(card.raw) {
-        var cols = aiStrings(data.aiArr("columns")).filter { it.isNotBlank() }
-        val arr = data.aiArr("rows")
-        if (cols.isEmpty() && arr != null) {
-            val first = (0 until arr.length()).firstNotNullOfOrNull { arr.optJSONObject(it) }
-            cols = first?.keys()?.asSequence()?.toList().orEmpty()
+    val columns = remember(card.raw) {
+        aiStrings(data.aiArr("columns")).filter { it.isNotBlank() }.ifEmpty {
+            data.aiArr("rows")?.optJSONObject(0)?.keys()?.asSequence()?.toList().orEmpty()
         }
-        val rows = ArrayList<List<String>>()
-        if (arr != null) {
-            for (i in 0 until arr.length()) {
-                when (val r = arr.opt(i)) {
-                    is JSONArray -> rows.add(cols.indices.map { ci -> scalarText(r.opt(ci)).trim() })
-                    is JSONObject -> rows.add(cols.map { c -> scalarText(r.opt(c)).trim() })
-                    else -> {}
+    }
+    val rows = remember(card.raw) {
+        val out = ArrayList<List<String>>()
+        data.aiArr("rows")?.let { a ->
+            for (i in 0 until a.length()) {
+                when (val r = a.opt(i)) {
+                    is JSONArray -> out.add(List(columns.size) { ci -> scalarText(r.opt(ci)).trim() })
+                    is JSONObject -> out.add(columns.map { c -> scalarText(r.opt(c)).trim() })
                 }
             }
         }
-        Pair(cols, rows)
+        out
     }
-    val columns = table.first
-    val rows = table.second
     if (columns.isEmpty() || rows.isEmpty()) {
         CouiText(
             text = "暂无表格数据",
@@ -1776,40 +1762,73 @@ private fun AiTableBody(card: AiCardSpec) {
         )
         return
     }
-    val numRegex = remember { Regex("^[+\\-¥€￥\\x24]?[0-9][0-9,]*(\\.[0-9]+)?%?\\z") }
-    val numericCols = columns.indices.map { ci ->
-        rows.all { r -> numRegex.matches(r.getOrNull(ci).orEmpty().trim()) }
+    fun unitsOf(raw: String): Float {
+        var w = 0f
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            w += if (cp > 0x2E7F) 2f else 1f
+            i += Character.charCount(cp)
+        }
+        return w
+    }
+    val numericRe = remember { Regex("^[¥$€￥+-]?[0-9][0-9,]*(\\.[0-9]+)?%?$") }
+    val natural = remember(card.raw) {
+        List(columns.size) { ci ->
+            var mx = unitsOf(columns.getOrNull(ci).orEmpty())
+            rows.forEach { r ->
+                val u = unitsOf(r.getOrNull(ci).orEmpty())
+                if (u > mx) mx = u
+            }
+            (mx * 7.2f + 16f).coerceIn(56f, 260f)
+        }
+    }
+    val numeric = remember(card.raw) {
+        List(columns.size) { ci ->
+            val cells = rows.map { it.getOrNull(ci).orEmpty() }.filter { it.isNotBlank() }
+            cells.isNotEmpty() && cells.all { it == "-" || it == "—" || numericRe.matches(it) }
+        }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val colW = maxOf(maxWidth / columns.size.coerceAtLeast(1), 84.dp)
-        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            Column(Modifier.padding(horizontal = 8.dp)) {
-                Row {
-                    columns.forEach { c ->
-                        CouiText(
-                            text = c,
-                            kind = CouiTextKind.ItemTitle,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.width(colW).padding(8.dp),
-                        )
-                    }
-                }
-                Divider()
+        val needed = natural.sum() + 8f * (natural.size - 1) + 32f
+        val scrollable = needed > maxWidth.value + 6f
+        val contentWidth = if (scrollable) needed.dp else maxWidth
+        Box(if (scrollable) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth()) {
+            Column(Modifier.width(contentWidth).padding(horizontal = 8.dp)) {
+                AiTableRow(columns, natural, numeric, scrollable, true)
                 rows.forEach { r ->
-                    Row {
-                        columns.indices.forEach { ci ->
-                            CouiText(
-                                text = r.getOrNull(ci).orEmpty(),
-                                kind = CouiTextKind.ItemSummary,
-                                color = cs.onSurface,
-                                textAlign = if (numericCols[ci]) TextAlign.End else TextAlign.Start,
-                                modifier = Modifier.width(colW).padding(8.dp),
-                            )
-                        }
-                    }
                     Divider()
+                    AiTableRow(r, natural, numeric, scrollable, false)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AiTableRow(
+    cells: List<String>,
+    natural: List<Float>,
+    numeric: List<Boolean>,
+    scrollable: Boolean,
+    header: Boolean,
+) {
+    val cs = CouiTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = if (header) 9.dp else 8.dp),
+    ) {
+        natural.forEachIndexed { ci, nat ->
+            if (ci > 0) Spacer(Modifier.width(8.dp))
+            val m = if (scrollable) Modifier.width(nat.dp) else Modifier.weight(nat)
+            CouiText(
+                text = cells.getOrNull(ci).orEmpty(),
+                kind = if (header) CouiTextKind.GroupTitle else CouiTextKind.ItemSummary,
+                color = if (header) cs.onSurfaceVariant else cs.onSurface,
+                textAlign = if (numeric.getOrElse(ci) { false }) TextAlign.End else TextAlign.Start,
+                modifier = m,
+            )
         }
     }
 }

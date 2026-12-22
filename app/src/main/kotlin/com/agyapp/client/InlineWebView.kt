@@ -38,6 +38,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 internal fun InlineWebViewBlock(
     html: String,
     heightDp: Int,
+    title: String = "",
     color: Color,
     muted: Color,
     accent: Color,
@@ -46,9 +47,17 @@ internal fun InlineWebViewBlock(
     var expanded by remember(html) { mutableStateOf(false) }
     var reloadKey by remember(html) { mutableStateOf(0) }
     val wvRef = remember { mutableStateOf<WebView?>(null) }
+    val isDark = com.itos.coui.theme.CouiTheme.isDark
+    // 卡片标题：围栏里给的 title > HTML 的 <title> > 兜底「可视化图表」
+    val displayTitle = remember(title, html) {
+        title.trim().ifBlank {
+            Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        }.ifBlank { "可视化图表" }
+    }
     // update lambda 每次重组都会跑：把 hash 和 viewport 包装结果记住，别每次重算正则/哈希
-    val htmlKey = remember(html) { html.hashCode() }
-    val htmlWithViewport = remember(html) { ensureViewport(html) }
+    val htmlKey = remember(html, isDark) { html.hashCode() }
+    val htmlWithViewport = remember(html, isDark) { ensureViewport(adaptHtmlForTheme(html, isDark)) }
 
     val screenHeight = LocalConfiguration.current.screenHeightDp
     val collapsedH = heightDp.coerceIn(120, 900)
@@ -74,7 +83,7 @@ internal fun InlineWebViewBlock(
     ) {
         InlineCard {
             InlineCardHeader(
-                title = "可视化图表",
+                title = displayTitle,
                 actions = {
                     InlineCardButton(text = if (expanded) "收起" else "放大") { expanded = !expanded }
                     InlineCardButton(text = "刷新") { reloadKey++ }
@@ -138,4 +147,19 @@ internal fun ensureViewport(html: String): String {
     } else {
         meta + clean
     }
+}
+
+private val adaptWhiteBgRe = Regex("""background(-color)?\s*:\s*(#fff\b|#ffffff\b|white\b|rgba?\(\s*255\s*,\s*255\s*,\s*255[^)]*\))""", RegexOption.IGNORE_CASE)
+private val adaptDarkTextRe = Regex("""(?<![a-z-])color\s*:\s*(#333\b|#333333\b|#000\b|#000000\b|black\b|#222\b|#111\b|#1a1a1a\b)""", RegexOption.IGNORE_CASE)
+private val adaptHeadRe = Regex("<head[^>]*>", RegexOption.IGNORE_CASE)
+
+/**
+ * 深/浅色适配：模型常给 HTML 写死 #fff 背景，在深色界面里就是一张白纸。
+ * 深色下把硬编码白底改成 transparent、深色文字改成浅灰，并注入基础样式；浅色只保证页面透明。
+ */
+internal fun adaptHtmlForTheme(html: String, dark: Boolean): String {
+    val body = if (!dark) html else adaptDarkTextRe.replace(adaptWhiteBgRe.replace(html, "background:transparent"), "color:#E6E6E6")
+    val style = if (dark) "<style>html,body{background:transparent!important;color:#E6E6E6;color-scheme:dark;}</style>"
+    else "<style>html,body{background:transparent!important;}</style>"
+    return if (adaptHeadRe.containsMatchIn(body)) adaptHeadRe.replace(body) { it.value + style } else style + body
 }
