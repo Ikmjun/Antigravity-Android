@@ -448,18 +448,58 @@ private fun AiUnknownCard(card: AiCardSpec, onCopy: (String) -> Unit, modifier: 
 
 // ───────────────────────────── 入口与状态机 ─────────────────────────────
 
+/** 适合并排的紧凑卡片类型；宽屏自动 2/3 列，手机单列。 */
+private val AI_COMPACT_TYPES = setOf("statistic", "feature", "action", "summary", "profile")
+
 @Composable
 internal fun AiCardList(cards: List<AiCardSpec>, onCopy: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
-        cards.forEachIndexed { idx, card ->
-            AiCardItem(
-                card,
-                onCopy,
-                Modifier.padding(
-                    top = if (idx == 0) 6.dp else 8.dp,
-                    bottom = if (idx == cards.lastIndex) 8.dp else 0.dp,
-                ),
-            )
+    if (cards.isEmpty()) return
+    // 显式横向布局（卡片 metadata.layout = "horizontal" 且多张卡）→ 横向滚动
+    if (cards.size > 1 && cards.first().metadata.aiStr("layout") == "horizontal") {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            cards.forEach { c -> Box(Modifier.width(300.dp)) { AiCardItem(c, onCopy) } }
+        }
+        return
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val maxCols = when {
+            maxWidth >= 840.dp -> 3
+            maxWidth >= 600.dp -> 2
+            else -> 1
+        }
+        if (maxCols == 1) {
+            Column(Modifier.fillMaxWidth()) {
+                cards.forEachIndexed { idx, card ->
+                    AiCardItem(card, onCopy, Modifier.padding(top = if (idx == 0) 6.dp else 8.dp, bottom = if (idx == cards.lastIndex) 8.dp else 0.dp))
+                }
+            }
+        } else {
+            // 宽屏：连续的同组紧凑卡按 maxCols 并排，其它卡占满整行
+            val rows = ArrayList<List<AiCardSpec>>()
+            var i = 0
+            while (i < cards.size) {
+                val c = cards[i]
+                if (c.type in AI_COMPACT_TYPES && c.status == "success") {
+                    val group = ArrayList<AiCardSpec>()
+                    while (i < cards.size && group.size < maxCols && cards[i].type in AI_COMPACT_TYPES && cards[i].status == "success") {
+                        group.add(cards[i]); i++
+                    }
+                    rows.add(group)
+                } else { rows.add(listOf(c)); i++ }
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                rows.forEachIndexed { ri, group ->
+                    Row(Modifier.fillMaxWidth().padding(top = if (ri == 0) 6.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        group.forEach { c ->
+                            Box(Modifier.weight(1f)) { AiCardItem(c, onCopy) }
+                        }
+                        repeat(maxCols - group.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
         }
     }
 }
