@@ -49,6 +49,16 @@ internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: 
                 fail(session, "会话建立失败：$detail")
                 return
             }
+            // 到这里说明这一轮真的会发给模型（有用户消息）：把 ACP 会话 id 记下来，
+            // 下次切后端回来能 session/load 续上上下文（空会话不记，见 ensureSession 的注释）
+            runCatching {
+                val specId = Backends.activeId(context)
+                SessionLease.acquire(specId, sid)
+                if (session.backendSessions[specId] != sid) {
+                    session.backendSessions = session.backendSessions + (specId to sid)
+                    save()
+                }
+            }
             val arr = JSONArray()
             if (prompt.isNotEmpty()) arr.put(JSONObject().put("type", "text").put("text", prompt))
             for ((path, mimeType) in imageFiles) {
@@ -503,7 +513,14 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         // 这个会话原本属于哪个后端：后面选模型时要用「进来之前的」归属判断，
         // 不能直接用 session.backend——它在下面解析出 sid 后立刻会被改写成 spec.id
         val sessionPrevBackend = session.backend
-        val hostCwd = workspaces.getOrElse(session.workspace) { workspaces[0] }.host
+        // 会话第一次开在哪，就永远用哪：Claude / Gemini / Qwen / Pi 按 cwd 分目录存会话，
+        // 换了工作区它们的 session/load 会找不到 → 钉住 cwdHost（对 Codex / OpenCode 也无害）。
+        var hostCwd = session.cwdHost.takeIf { it.isNotEmpty() }
+            ?: workspaces.getOrElse(session.workspace) { workspaces[0] }.host
+        if (session.cwdHost.isEmpty()) {
+            session.cwdHost = hostCwd
+            runCatching { save() }
+        }
         // Linux 环境（chroot）里没有 /storage/emulated/0、/data 等 Android 路径：cwd 与附加目录要翻译成
         // chroot 可见的 /sdcard/... 或 /workspace，否则 opencode 这类会 realPath(cwd) 的 CLI 直接报错。
         val cwdPath = if (spec.viaLinux) Backends.linuxPathFor(hostCwd) else hostCwd
@@ -522,28 +539,47 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             .put("cwd", cwdPath)
             .put("additionalDirectories", extra)
             .put("mcpServers", if (spec.cap(Backends.CAP_MCP)) McpPluginBridge.serversForPrompt(promptHint) else JSONArray())
-        val method = if (storedSid != null) "session/load" else "session/new"
-        storedSid?.let { base.put("sessionId", it) }
+        // 这个 ACP 会话是否被另一个 App 实例（主版 / 自改版）占着：占着就别去 load，直接新建
+        var sidCandidate = storedSid
+        if (sidCandidate != null && SessionLease.heldByOther(spec.id, sidCandidate)) {
+            android.util.Log.w("agy", "[ACP.lease] ${spec.id}/${sidCandidate} 被其它实例占用，改新建会话")
+            main.post { acpState = "会话被其它实例占用，已新建" }
+            sidCandidate = null
+        }
+        val method = if (sidCandidate != null) "session/load" else "session/new"
+        sidCandidate?.let { base.put("sessionId", it) }
         android.util.Log.i("agy", "[ACP.$method.req] $base")
         // 非 agy 后端冷启动慢（codex app-server 要拉模型表、同步插件、连 MCP，网络差时 20 秒必超时，
         // 表现为切过去后模型表/会话一直起不来）；给 45 秒
         val sessionTimeout = if (spec.id == Backends.DEFAULT_ID) 20000L else 45000L
         var resp = rpc(method, base, sessionTimeout)
-        // load 失败（超时/进程退出，或返回 error）都降级新建：
-        // codex-acp 的 thread 在第一条用户消息前不会写 rollout 文件，预热建出来的空会话
-        // 在 ACP 进程重启后 session/load 会直接回 error "Internal error"（no rollout found），
-        // 不降级就会让用户看到「会话建立失败：服务端返回错误：Internal error」。
+        // load 失败统一在这里兜底，按错误类型分两种处理（详见 loadFailurePlan）：
+        //  - "占用型"（thread_active_writer / in use by another client）：先清掉我们自己的残留 ACP 进程，
+        //    再 load 一次；还失败才新建。这类错误清进程后通常能救回来，直接新建会白丢上下文。
+        //  - "查无此会话"（no rollout found / Session not found / 超时 / 进程退出）：直接新建。
         if (method == "session/load" && resp?.optJSONObject("result") == null) {
             val loadErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
-            if (loadErr.isNotEmpty()) android.util.Log.w("agy", "[ACP.load.err] $loadErr -> 重建会话")
-            // 只清掉「当前后端」这一条死指针，别的后端存的会话 id 不动
-            session.backendSessions = session.backendSessions - spec.id
-            if (session.agyId == storedSid) session.agyId = null
-            acpSessions.remove(session.id)
-            runCatching { save() }
-            base.remove("sessionId")
-            main.post { acpState = "原会话已失效，已重建" }
-            resp = rpc("session/new", base, sessionTimeout)
+            val plan = loadFailurePlan(loadErr)
+            android.util.Log.w("agy", "[ACP.load.err] ${spec.id}: '$loadErr' -> ${plan.name}")
+            if (plan == LoadFailurePlan.RETRY_AFTER_CLEANUP) {
+                runCatching { killOwnAcpProcesses() }
+                runCatching { client?.stop() }
+                client = null
+                if (ensureClient()) {
+                    val retry = rpc("session/load", base, sessionTimeout)
+                    if (retry?.optJSONObject("result") != null) resp = retry
+                }
+            }
+            if (resp?.optJSONObject("result") == null) {
+                // 只清掉「当前后端」这一条死指针，别的后端存的会话 id 不动
+                session.backendSessions = session.backendSessions - spec.id
+                if (session.agyId == sidCandidate) session.agyId = null
+                acpSessions.remove(session.id)
+                runCatching { save() }
+                base.remove("sessionId")
+                main.post { acpState = "原会话已失效，已重建" }
+                resp = rpc("session/new", base, sessionTimeout)
+            }
         }
         val firstErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
         // 「修正凭据后重建 ACP 重试」只对 agy 有意义（修 token 权限 + 补 unified 会话标记）；
@@ -591,14 +627,27 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         }
         // codex-acp 的 session/load 结果里不带 sessionId（只有 models/configOptions/modes），
         // 用我们传给它的那个 id 补上；session/new 才会返回新的 sessionId。
-        val sid = res.optString("sessionId").ifEmpty { storedSid.orEmpty() }.ifEmpty {
+        val sid = res.optString("sessionId").ifEmpty { sidCandidate.orEmpty() }.ifEmpty {
             lastSessionFailure = "服务端返回的会话缺少 sessionId"
             return null
         }
         acpSessions[session.id] = sid
         session.agyId = sid
         session.backend = spec.id
-        session.backendSessions = session.backendSessions + (spec.id to sid)
+        // 占住这个 ACP 会话（同一后端同一 id 只允许本实例持有，避免主版/自改版互踢）
+        runCatching { SessionLease.acquire(spec.id, sid) }
+        // 只有「真的聊过」才把这个会话 id 记下来：
+        // Codex 的 thread 在没有用户消息前不落盘（没有 rollout 文件），记住这种空壳 id，
+        // 等 ACP 进程重启后 session/load 必然失败（no rollout found）。宁可不记，下次新建。
+        // 当前会话的用户消息先进全局 turns（还没 flush 回 session.turns），所以两处都要看
+        val hasUserTurn = if (session.id == currentId) {
+            turns.any { it.role == Role.User } || session.turns.any { it.role == Role.User }
+        } else {
+            session.turns.any { it.role == Role.User }
+        }
+        if (hasUserTurn || spec.id == Backends.DEFAULT_ID) {
+            session.backendSessions = session.backendSessions + (spec.id to sid)
+        }
         // 后端返回的模型表有两种形态：
         //  1) 旧版 ACP：{models:{availableModels:[{modelId,name}], currentModelId}}（agy / codex / gemini / qwen）
         //  2) 新版 ACP：{configOptions:[{id:"model", category:"model", currentValue, options:[{value,name}]}]}（opencode / pi）
@@ -713,6 +762,53 @@ internal fun AgySession.acpQuotaStatus(specId: String = "codex", timeoutMs: Long
         val resp = rpc("quota/status", JSONObject(), timeoutMs) ?: return null
         return resp.optJSONObject("result")
     }
+
+/** session/load 失败后的处置方式。 */
+internal enum class LoadFailurePlan {
+    /** 「查无此会话」：no rollout / not found / 超时 / 进程退出 → 直接新建，重试没意义 */
+    REBUILD,
+
+    /** 「会话被占用」：thread_active_writer 等 → 清掉我们自己的残留 ACP 进程后重试一次 */
+    RETRY_AFTER_CLEANUP,
+}
+
+/**
+ * 按后端返回的报错文本决定 load 失败后的动作。
+ * Codex: "no rollout found for thread id …"（空会话）/ "thread … already has an active writer"
+ *       / "in use by another Codex client"；Claude: "Session not found"；其它: 通用 not found。
+ */
+internal fun loadFailurePlan(err: String): LoadFailurePlan {
+    val e = err.lowercase()
+    val busy = e.contains("already has an active writer") ||
+        e.contains("thread_active_writer") ||
+        e.contains("in use by another") ||
+        e.contains("another codex client") ||
+        e.contains("session is in use")
+    return if (busy) LoadFailurePlan.RETRY_AFTER_CLEANUP else LoadFailurePlan.REBUILD
+}
+
+/**
+ * 清掉本机残留的 ACP 进程（后端换了、进程没死透时会有多个 writer 抢同一个会话）。
+ * 只动 /data/local/tmp/agy 下登记过的 pid 文件对应的进程，不碰其它 App。
+ */
+internal fun AgySession.killOwnAcpProcesses() {
+    // 用 su 在 shell 里做（/data/local/tmp/agy 是 root 属主，App 自己读不到）
+    val root = RuntimeEnv.agyRoot()
+    val cmd = """
+        for f in $root/acp_client_*.pid; do
+          [ -f "${'$'}f" ] || continue
+          p=${'$'}(cat "${'$'}f" 2>/dev/null | tr -dc 0-9)
+          rm -f "${'$'}f" 2>/dev/null
+          [ -n "${'$'}p" ] || continue
+          kids=${'$'}(ps -A -o pid,ppid 2>/dev/null | awk -v p="${'$'}p" '${'$'}2==p{print ${'$'}1}')
+          for k in ${'$'}kids; do kill -9 "${'$'}k" 2>/dev/null; done
+          kill -9 "${'$'}p" 2>/dev/null
+        done
+        true
+    """.trimIndent()
+    android.util.Log.w("agy", "[ACP.cleanup] 清理残留 ACP 进程")
+    runCatching { RuntimeEnv.exec(cmd, merge = true).waitFor() }
+}
 
 internal fun AgySession.rpc(method: String, params: JSONObject, timeoutMs: Long): JSONObject? {
         val c = client ?: return null

@@ -371,6 +371,7 @@ class AgySession(internal val context: Context) {
         acpSessions.clear()
         acpModelSynced.clear()
         acpModelConfig.clear()
+        releaseLeases()
         main.post { acpState = "已休眠" }
         ioPool.execute {
             runCatching {
@@ -387,6 +388,8 @@ class AgySession(internal val context: Context) {
     }
 
     init {
+        // 启动时先清掉上次残留的后端会话租约（进程已死的直接删）
+        runCatching { SessionLease.purgeStale() }
         val prefs = context.getSharedPreferences("agy", 0)
         backendId = Backends.activeId(context)
         // 模型按后端分开记：agy 用旧的 "model" 键；其它后端用 "model_<backendId>"，
@@ -622,6 +625,11 @@ class AgySession(internal val context: Context) {
         }.start()
     }
 
+    /** 释放本实例占着的后端会话租约（切后端 / 停 ACP / 休眠前调用）。 */
+    internal fun releaseLeases() {
+        runCatching { SessionLease.releaseAllOwned() }
+    }
+
     fun flushCurrent() {
         current()?.let { it.turns = turns.toList() }
     }
@@ -804,6 +812,7 @@ class AgySession(internal val context: Context) {
             acpSessions.clear()
             acpModelConfig.clear()
             acpModelSynced.clear()
+            releaseLeases()
             main.post { acpState = "未连接" }
             val msg = runCatching {
                 fun count(): Int = runCatching {
@@ -1142,6 +1151,7 @@ class AgySession(internal val context: Context) {
         current()?.workspace = workIndex
         acpSessions.clear()
         acpModelConfig.clear()
+        releaseLeases()
         client?.stop(); client = null
         acpState = "未连接"
         save()
@@ -1152,6 +1162,7 @@ class AgySession(internal val context: Context) {
         context.getSharedPreferences("agy", 0).edit().putBoolean("split_mode", splitMode).apply()
         acpSessions.clear()
         acpModelConfig.clear()
+        releaseLeases()
         client?.stop(); client = null
         acpState = "未连接"
     }
@@ -1167,6 +1178,7 @@ class AgySession(internal val context: Context) {
         acpSessions.clear()
         acpModelSynced.clear()
         acpModelConfig.clear()
+        releaseLeases()
         client?.stop(); client = null
         acpState = "未连接"
         models.clear()
@@ -1193,6 +1205,7 @@ class AgySession(internal val context: Context) {
         acpSessions.clear()
         acpModelSynced.clear()
         acpModelConfig.clear()
+        releaseLeases()
         client?.stop(); client = null
         acpState = "未连接"
         warmupAcp(refreshQuota = true)

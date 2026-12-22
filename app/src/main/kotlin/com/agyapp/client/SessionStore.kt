@@ -45,6 +45,12 @@ data class Session(
     var backendSessions: Map<String, String> = emptyMap(),
     /** 每个后端各自的模型选择（backendId → modelId），避免切回某后端时拿到另一个后端的模型名 */
     var backendModels: Map<String, String> = emptyMap(),
+    /**
+     * 该会话第一次建 ACP 会话时用的工作区（host 路径），之后永远用它去 session/load。
+     * Claude / Gemini / Qwen / Pi 都是按「工作区」分目录存会话的：换了工作区就找不到会话，
+     * 表现为「切回来读不了上下文」。钉住 cwd 之后，切不切工作区都能续上。
+     */
+    var cwdHost: String = "",
 )
 
 class SessionStore(private val legacyFile: File) {
@@ -158,6 +164,7 @@ class SessionStore(private val legacyFile: File) {
         h = 31 * h + s.backend.hashCode()
         h = 31 * h + s.backendSessions.hashCode()
         h = 31 * h + s.backendModels.hashCode()
+        h = 31 * h + s.cwdHost.hashCode()
         h = 31 * h + s.workspace
         h = 31 * h + s.contextUsed
         h = 31 * h + s.contextLimit
@@ -207,6 +214,7 @@ class SessionStore(private val legacyFile: File) {
             .put("backend", s.backend)
             .put("backendSessions", mapToJson(s.backendSessions))
             .put("backendModels", mapToJson(s.backendModels))
+            .put("cwdHost", s.cwdHost)
             .put("turns", turns)
     }
 
@@ -244,6 +252,7 @@ class SessionStore(private val legacyFile: File) {
             backendModels = o.optJSONObject("backendModels")?.let { jo ->
                 buildMap { jo.keys().forEach { k -> jo.optString(k).takeIf { it.isNotEmpty() }?.let { put(k, it) } } }
             } ?: emptyMap(),
+            cwdHost = o.optString("cwdHost"),
         )
     }
 
