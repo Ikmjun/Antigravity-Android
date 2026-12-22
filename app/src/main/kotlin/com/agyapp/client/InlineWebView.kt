@@ -35,6 +35,7 @@ private class WvGestureState {
     var lastY = 0f
     var downScrollY = 0
     var handedToScroll = false
+    var vertical = false
 }
 
 /**
@@ -126,38 +127,54 @@ internal fun InlineWebViewBlock(
                                 gesture.lastY = ev.y
                                 gesture.downScrollY = w.scrollY
                                 gesture.handedToScroll = false
+                                gesture.vertical = false
                                 w.dispatchTouchEvent(ev)
                                 true
                             }
                             MotionEvent.ACTION_MOVE -> {
-                                if (!gesture.handedToScroll) {
+                                // 每步位移都记下来：lastY 逐步跟到 ev.y
+                                val dyStep = ev.y - gesture.lastY
+                                gesture.lastY = ev.y
+                                if (!gesture.vertical) {
                                     val dx = abs(ev.x - gesture.downX)
-                                    val dy = abs(ev.y - gesture.downY)
-                                    if (dy > touchSlop && dy > dx * 1.2f) {
-                                        // 纵向拖动：不再让 WebView 内部滚，交给聊天列表
-                                        gesture.handedToScroll = true
-                                        val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
-                                        w.dispatchTouchEvent(cancel)
-                                        cancel.recycle()
-                                        // 撤销 WebView 在 slop 之前可能已产生的滚动位移
-                                        w.scrollTo(w.scrollX, gesture.downScrollY)
-                                        gesture.lastY = ev.y
-                                    }
+                                    val dyAbs = abs(ev.y - gesture.downY)
+                                    if (dyAbs > touchSlop && dyAbs > dx * 1.2f) gesture.vertical = true
                                 }
-                                if (gesture.handedToScroll) {
-                                    val delta = ev.y - gesture.lastY
-                                    gesture.lastY = ev.y
-                                    // 手指上移（delta<0）→ 列表向后滚；dispatchRawDelta 会自行夹紧到边界
-                                    chatScrollBy?.invoke(-delta)
-                                    true
-                                } else {
-                                    w.dispatchTouchEvent(ev)
-                                    true
+                                when {
+                                    !gesture.vertical -> {
+                                        // 还没判定方向（含横向拖动）：原样交给 WebView
+                                        w.dispatchTouchEvent(ev)
+                                        true
+                                    }
+                                    gesture.handedToScroll -> {
+                                        // 已交给聊天列表：位移按像素滚列表（dispatchRawDelta 自己夹紧）
+                                        chatScrollBy?.invoke(-dyStep)
+                                        true
+                                    }
+                                    else -> {
+                                        // 纵向：卡片内部先滚（WebView 还能朝这个方向滚就让它滚）
+                                        // 手指上移 dyStep<0 → 内容向下翻 → canScrollVertically(1)
+                                        val dir = if (dyStep < 0f) 1 else -1
+                                        if (w.canScrollVertically(dir)) {
+                                            w.dispatchTouchEvent(ev)
+                                        } else if (chatScrollBy != null) {
+                                            // 已到卡片顶/底（或展开后内部无可滚内容）→ 剩余位移交给聊天列表
+                                            gesture.handedToScroll = true
+                                            val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                                            w.dispatchTouchEvent(cancel)
+                                            cancel.recycle()
+                                            chatScrollBy.invoke(-dyStep)
+                                        } else {
+                                            w.dispatchTouchEvent(ev)
+                                        }
+                                        true
+                                    }
                                 }
                             }
                             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                                 if (!gesture.handedToScroll) w.dispatchTouchEvent(ev)
                                 gesture.handedToScroll = false
+                                gesture.vertical = false
                                 true
                             }
                             else -> {
