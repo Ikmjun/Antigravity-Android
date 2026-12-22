@@ -527,11 +527,12 @@ class AgySession(internal val context: Context) {
         workIndex = s.workspace
         contextUsed = s.contextUsed
         contextLimit = s.contextLimit.coerceAtLeast(1)
-        // 只接受「属于当前后端」的会话模型：别的后端的会话模型名不能盖到当前后端上
+        // 恢复该会话在当前后端上的模型：优先按后端的记录（backendModels），
+        // 老数据只有 session.model 时，仅当会话就属于当前后端才采用（别的后端的模型名不能盖过来）
         val sessBackend = s.backend.ifEmpty { Backends.DEFAULT_ID }
-        if (sessBackend == backendId) {
-            s.model?.takeIf { it.isNotEmpty() }?.let { model = it }
-        }
+        val sessModel = s.backendModels[backendId]?.takeIf { it.isNotEmpty() }
+            ?: (if (sessBackend == backendId) s.model?.takeIf { it.isNotEmpty() } else null)
+        if (sessModel != null && sessModel.isNotEmpty()) model = sessModel
         // 一次性换掉整条消息列表：不加事务的话 clear 和 addAll 会各触发一轮重组，
         // 大会话切进来时会白掉两帧
         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
@@ -945,7 +946,12 @@ class AgySession(internal val context: Context) {
     fun pickModel(id: String) {
         model = id
         rememberModelFor(backendId, id)
-        current()?.let { it.model = id; save() }
+        current()?.let {
+            it.model = id
+            // 按后端记在会话里：切去别的后端再切回来，能恢复成这个后端选过的模型
+            it.backendModels = it.backendModels + (backendId to id)
+            save()
+        }
         if (!Backends.active(context).cap(Backends.CAP_MODELS)) return
         // 模型不在当前后端可用列表里就不下发（避免把 agy 的模型名发给 codex/claude）
         if (models.isNotEmpty() && id !in models) return

@@ -37,6 +37,14 @@ data class Session(
     val archived: Boolean = false,
     /** 该会话是在哪个 AI 后端上建立的（见 Backends.kt；空串兼容旧数据 → 按 agy 处理）。 */
     var backend: String = "",
+    /**
+     * 每个后端各自的 ACP 会话 id（backendId → sessionId）。
+     * agy 与 Codex 来回切换时，各自应回到自己原来的 ACP 会话继续聊，不能互相覆盖——
+     * 以前只有一个 agyId：切到 Codex 就把 agy 的 id 覆盖了，切回 agy 时只能新建会话、上下文全丢。
+     */
+    var backendSessions: Map<String, String> = emptyMap(),
+    /** 每个后端各自的模型选择（backendId → modelId），避免切回某后端时拿到另一个后端的模型名 */
+    var backendModels: Map<String, String> = emptyMap(),
 )
 
 class SessionStore(private val legacyFile: File) {
@@ -148,6 +156,8 @@ class SessionStore(private val legacyFile: File) {
         h = 31 * h + (s.permission ?: "").hashCode()
         h = 31 * h + (s.model ?: "").hashCode()
         h = 31 * h + s.backend.hashCode()
+        h = 31 * h + s.backendSessions.hashCode()
+        h = 31 * h + s.backendModels.hashCode()
         h = 31 * h + s.workspace
         h = 31 * h + s.contextUsed
         h = 31 * h + s.contextLimit
@@ -195,7 +205,15 @@ class SessionStore(private val legacyFile: File) {
             .put("pinned", s.pinned)
             .put("archived", s.archived)
             .put("backend", s.backend)
+            .put("backendSessions", mapToJson(s.backendSessions))
+            .put("backendModels", mapToJson(s.backendModels))
             .put("turns", turns)
+    }
+
+    private fun mapToJson(m: Map<String, String>): JSONObject {
+        val jo = JSONObject()
+        m.forEach { (k, v) -> if (k.isNotEmpty() && v.isNotEmpty()) jo.put(k, v) }
+        return jo
     }
 
     private fun parseSession(o: JSONObject): Session {
@@ -220,6 +238,12 @@ class SessionStore(private val legacyFile: File) {
             pinned = o.optBoolean("pinned", false),
             archived = o.optBoolean("archived", false),
             backend = o.optString("backend").ifEmpty { "agy" },
+            backendSessions = o.optJSONObject("backendSessions")?.let { jo ->
+                buildMap { jo.keys().forEach { k -> jo.optString(k).takeIf { it.isNotEmpty() }?.let { put(k, it) } } }
+            } ?: emptyMap(),
+            backendModels = o.optJSONObject("backendModels")?.let { jo ->
+                buildMap { jo.keys().forEach { k -> jo.optString(k).takeIf { it.isNotEmpty() }?.let { put(k, it) } } }
+            } ?: emptyMap(),
         )
     }
 

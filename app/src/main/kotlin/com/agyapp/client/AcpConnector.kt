@@ -510,10 +510,11 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         val extra = JSONArray()
         workspaces.map { it.host }.distinct().map { h -> if (spec.viaLinux) Backends.linuxPathFor(h) else h }
             .filter { it != cwdPath }.distinct().forEach { extra.put(it) }
-        // 后端切换后旧的 sessionId 不属于新后端：清掉重建（上下文从头开始）
-        if (session.backend != spec.id && session.agyId != null) {
-            session.agyId = null
-        }
+        // 每个后端各自记着自己的 ACP 会话 id（session.backendSessions）：
+        // 之前在 codex ↔ agy 来回切时，切到 Codex 会用 Codex 的 id 覆盖 agyId，切回 agy 只能新建会话 → 上下文全丢。
+        // 老数据没有 map：只有会话本来就属于当前后端时才沿用 agyId。
+        val storedSid: String? = session.backendSessions[spec.id]?.takeIf { it.isNotEmpty() }
+            ?: (if (sessionPrevBackend == spec.id) session.agyId?.takeIf { it.isNotEmpty() } else null)
         // #7 按需挂载 MCP：session/new 时每个远程 MCP 都要握手（网络慢时白白几秒），
         //    所以只把当前 prompt 可能用到的服务器传进去；无 prompt（预热/恢复）或提到「插件/MCP」时全量。
         //    MCP 是 agy 的插件体系，只有声明了 mcp 能力的后端才带。
@@ -521,8 +522,8 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             .put("cwd", cwdPath)
             .put("additionalDirectories", extra)
             .put("mcpServers", if (spec.cap(Backends.CAP_MCP)) McpPluginBridge.serversForPrompt(promptHint) else JSONArray())
-        val method = if (session.agyId != null) "session/load" else "session/new"
-        session.agyId?.let { base.put("sessionId", it) }
+        val method = if (storedSid != null) "session/load" else "session/new"
+        storedSid?.let { base.put("sessionId", it) }
         android.util.Log.i("agy", "[ACP.$method.req] $base")
         // 非 agy 后端冷启动慢（codex app-server 要拉模型表、同步插件、连 MCP，网络差时 20 秒必超时，
         // 表现为切过去后模型表/会话一直起不来）；给 45 秒
@@ -535,7 +536,9 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         if (method == "session/load" && resp?.optJSONObject("result") == null) {
             val loadErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
             if (loadErr.isNotEmpty()) android.util.Log.w("agy", "[ACP.load.err] $loadErr -> 重建会话")
-            session.agyId = null
+            // 只清掉「当前后端」这一条死指针，别的后端存的会话 id 不动
+            session.backendSessions = session.backendSessions - spec.id
+            if (session.agyId == storedSid) session.agyId = null
             acpSessions.remove(session.id)
             runCatching { save() }
             base.remove("sessionId")
@@ -588,13 +591,14 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         }
         // codex-acp 的 session/load 结果里不带 sessionId（只有 models/configOptions/modes），
         // 用我们传给它的那个 id 补上；session/new 才会返回新的 sessionId。
-        val sid = res.optString("sessionId").ifEmpty { session.agyId.orEmpty() }.ifEmpty {
+        val sid = res.optString("sessionId").ifEmpty { storedSid.orEmpty() }.ifEmpty {
             lastSessionFailure = "服务端返回的会话缺少 sessionId"
             return null
         }
         acpSessions[session.id] = sid
         session.agyId = sid
         session.backend = spec.id
+        session.backendSessions = session.backendSessions + (spec.id to sid)
         // 后端返回的模型表有两种形态：
         //  1) 旧版 ACP：{models:{availableModels:[{modelId,name}], currentModelId}}（agy / codex / gemini / qwen）
         //  2) 新版 ACP：{configOptions:[{id:"model", category:"model", currentValue, options:[{value,name}]}]}（opencode / pi）
@@ -654,25 +658,26 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         }
         // antigravity models 兜底只对 agy 有效；其它后端的模型只来自上面的 session 模型表
         if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
+        // 模型也按后端分开记（session.backendModels）：codex ↔ agy 来回切时不能拿对方的模型名。
+        // 优先级：该后端在这个会话里记的模型 → 老数据（会话就属于本后端时用 session.model）→ 该后端全局模型。
+        val remembered = session.backendModels[spec.id]?.takeIf { it.isNotEmpty() }
+            ?: (if (sessionPrevBackend == spec.id) session.model?.takeIf { it.isNotEmpty() } else null)
         if (spec.id == Backends.DEFAULT_ID) {
-            val wanted = session.model?.takeIf { it.isNotEmpty() } ?: model
+            val wanted = remembered ?: model
             if (wanted.isNotEmpty()) {
                 if (acpModelSynced[sid] != wanted) {
                     applyModelToSession(sid, wanted)
                     acpModelSynced[sid] = wanted
                 }
-                session.model = wanted
+                if (availList.isEmpty() || wanted in availList) {
+                    session.model = wanted
+                    session.backendModels = session.backendModels + (spec.id to wanted)
+                }
             }
         } else {
             // 其它后端：只能用它自己给出的模型 id（如 gpt-6.3-astra[low]）。
-            // 优先级：会话属于本后端 → 会话里记的模型；会话是别的后端建的（刚切过来）→ 当前后端的全局模型
-            // （switchBackend 已从 model_<id> 恢复，不能再被旧后端的 session.model 顶掉）；
-            // 都不在模型表里才回落到后端默认的 currentModelId。
-            var wanted = if (sessionPrevBackend == spec.id) {
-                session.model?.takeIf { it.isNotEmpty() } ?: model
-            } else {
-                model.ifEmpty { session.model.orEmpty() }
-            }
+            // 不在模型表里就回落到后端默认的 currentModelId。
+            var wanted = remembered ?: model
             if (availList.isNotEmpty() && wanted !in availList) {
                 val fallback = currentFromServer.takeIf { it.isNotEmpty() && it in availList } ?: availList.first()
                 android.util.Log.i("agy", "[ACP.model] '$wanted' 不在 ${spec.id} 的模型表，改用 $fallback")
@@ -686,10 +691,13 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
                     acpModelSynced[sid] = wanted
                 }
                 session.model = wanted
+                session.backendModels = session.backendModels + (spec.id to wanted)
                 val picked = wanted
                 main.post { adoptModelForBackend(spec.id, picked) }
             }
         }
+        // 把 backendSessions / backendModels 落盘：切后端再切回来要靠它们找回各自的 ACP 会话与模型
+        runCatching { save() }
         return sid
     }
 
