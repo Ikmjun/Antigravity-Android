@@ -268,14 +268,14 @@ internal fun computeImageSampleSize(origW: Int, origH: Int, maxSide: Int = 2048)
 
 /** 每轮注入的 WebView 可视化提醒：普通轮一行短提示；命中图表关键词时用含最小骨架与硬约束的加强版。 */
 internal val WEBVIEW_VIZ_RE = Regex(
-    "(?i)webview|html|图表|柱状|折线|饼图|条形|雷达|热力|可视化|画个|画一个|画张|图示|流程图|时间线|趋势图|chart|graph|plot|diagram|svg"
+    "(?i)webview|html|图表|柱状|折线|饼图|条形|雷达|热力|可视化|画个|画一个|画张|图示|流程图|时间线|趋势图|chart|graph|plot|diagram|svg|callout|compare|sources|对比|结论卡"
 )
 
 internal const val WEBVIEW_VIZ_HINT_SHORT =
-    "[可视化] 要画图表/图示时，直接在回复正文输出 ```webview 围栏，别写文件、别存 Download、别只给「打开 xxx」链接；围栏后的数字是卡片高度 dp（默认 320），不是宽度。"
+    "[可视化] 要画图表/图示时，直接在回复正文输出 ```webview 围栏，别写文件、别存 Download、别只给「打开 xxx」链接；围栏后的数字是卡片高度 dp（默认 320），不是宽度。结论卡用 ```callout、对比用 ```compare、来源用 ```sources 围栏（原生卡片，比 webview 快）。"
 
 internal const val WEBVIEW_VIZ_HINT_STRONG = """[可视化·硬要求] 用户要图表/图示时，必须直接在回复正文里输出下面这种 ```webview 围栏，直接输出围栏即可，不需要调用任何工具：
 ```webview 320
 <!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:transparent;color:#333;font-family:sans-serif;font-size:13px">在此写完整 HTML（内联样式；可用内联 SVG 或纯 JS 手绘，不依赖网络）</body></html>
 ```
-硬约束：严禁为此写 .html 文件、严禁保存到 /sdcard/Download、严禁只给「打开 xxx」链接、不要为此调用任何命令或写文件工具；围栏语言写 webview，后面的数字是卡片高度 dp（120–900，默认 320），不是宽度，宽度自动适配屏幕；手机屏窄且支持深色模式，背景透明或低对比、字号不小于 12px。"""
+硬约束：严禁为此写 .html 文件、严禁保存到 /sdcard/Download、严禁只给「打开 xxx」链接、不要为此调用任何命令或写文件工具；围栏语言写 webview，后面的数字是卡片高度 dp（120–900，默认 320），不是宽度，宽度自动适配屏幕；手机屏窄且支持深色模式，背景透明或低对比、字号不小于 12px。结论卡用 ```callout、对比用 ```compare、来源用 ```sources 围栏（原生卡片，比 webview 快）。"""

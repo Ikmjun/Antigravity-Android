@@ -784,7 +784,7 @@ internal fun AgySession.execSu(cmd: String): Process = RuntimeEnv.exec(cmd)
 fun AgySession.ensureWorkspaceDocs(host: String) {
     runCatching {
         val target = File(host, "AGENTS.md")
-        val docVersion = "agyapp-workspace-doc v2"
+        val docVersion = "agyapp-workspace-doc v3"
         // 读现有内容：历史文件可能是 su 创建的 root:root 0600，App 进程（u0_aXXX）读不到，回落 su cat
         fun readDoc(f: File): String? {
             runCatching { f.readText() }.getOrNull()?.let { return it }
@@ -864,11 +864,12 @@ internal val SYSTEM_APPEND = """
 - 后台虚拟屏（不打断前台，系统设置允许时可用）：`phone-ctl vdisplay on` 后 `phone-ctl open/screen/tap/swipe` 自动作用于虚拟屏；`phone-ctl vdisplay status|off`。
 - 看屏幕：`phone-ctl screen`（或 `screencap -p /sdcard/s.png` 再用 read_file 看图）。
 - 可视化（硬要求）：需要直观展示数据/对比/流程/时间线时，必须直接在回复正文里用 ```webview 围栏包一段 HTML，客户端会在对话里直接渲染成可交互卡片；严禁为此写 .html 文件、严禁保存到 /sdcard/Download、严禁只给「打开 xxx」链接、不要为此执行任何命令或写文件工具。围栏语言写 `webview`，后面的数字是卡片高度 dp（120–900，默认 320），不是宽度，宽度自动适配屏幕；手机屏窄且支持深色模式，背景透明或低对比、字号 ≥12px；优先内联 SVG/CSS 或纯 JS 手绘（不依赖网络），用 ECharts/Chart.js CDN 时要有兜底。
+- 结构化卡片（原生渲染，比 webview 更快）：结论文/预测可用 ```callout 围栏（第一行大字标题，@ 开头一行为标签，其余为说明）；两三个对象的对比用 ```compare 围栏（每行 `名称 | 规格摘要 | 结论标签 | 色调`，色调取 green/blue/orange/red/yellow 或留空）；列引用来源用 ```sources 围栏（每行 `标题 | 域名 | URL`）。这三种围栏里不要写 HTML。
 - 删改文件前先说明影响；只做被要求的事。
 """.trimIndent()
 
 internal val AGENTS_MD = """
-<!-- agyapp-workspace-doc v2 -->
+<!-- agyapp-workspace-doc v3 -->
 # 工作区约定
 
 - 先读 README / docs 再动手；改动前说明计划，改完说明改了哪些文件。
@@ -900,6 +901,32 @@ internal val AGENTS_MD = """
 - 手机屏窄、深色模式：背景透明或低对比，字号 ≥12px。
 - 优先内联 SVG/CSS 或纯 JS 手绘（不依赖网络）；用 ECharts/Chart.js CDN 时要有兜底。
 - 一段回复 1–2 张图即可，只在确实帮助理解时用。
+
+## 原生卡片围栏：callout / compare / sources
+
+这三种围栏由客户端原生渲染（比 webview 更快），流式中也能直接出卡片，围栏里不要写 HTML：
+
+- 结论卡 ```callout：第一行是大字标题；以 @ 开头的行为标签（多个用 · 连接）；其余行为说明。
+
+```callout
+最终结论一句话
+@高置信
+这里是补充说明，可以多行。
+```
+
+- 对比卡 ```compare：每行 `名称 | 规格摘要 | 结论标签 | 色调`，色调取 green/blue/orange/red/yellow 或留空。
+
+```compare
+方案 A | 延迟 20ms，成本低 | 推荐 | green
+方案 B | 吞吐更高，部署复杂 | 备选 | blue
+```
+
+- 来源卡 ```sources：每行 `标题 | 域名 | URL`（URL 可省）。
+
+```sources
+官方公告 | example.com | https://example.com/notice
+技术文档 | docs.example.com | https://docs.example.com/guide
+```
 
 """.trimIndent()
 

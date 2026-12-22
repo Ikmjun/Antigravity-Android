@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
@@ -75,6 +77,14 @@ sealed interface MdBlock {
     data class Code(val lang: String, val body: String) : MdBlock
     /** ```webview [高度] 围栏：HTML 片段，在对话里用 WebView 直接渲染（图表/可视化用） */
     data class WebView(val heightDp: Int, val html: String) : MdBlock
+    /** ```callout 围栏：结论卡（大字标题 + 标签 + 说明） */
+    data class Callout(val title: String, val tag: String, val note: String) : MdBlock
+    /** ```compare 围栏：对比卡 */
+    data class Compare(val items: List<CompareItem>) : MdBlock
+    data class CompareItem(val name: String, val summary: String, val tag: String, val tone: String)
+    /** ```sources 围栏：来源列表 */
+    data class Sources(val items: List<SourceItem>) : MdBlock
+    data class SourceItem(val title: String, val host: String, val url: String)
     data class Bullet(val text: String) : MdBlock
     data class Task(val checked: Boolean, val text: String) : MdBlock
     data class Ordered(val index: String, val text: String) : MdBlock
@@ -164,9 +174,19 @@ private fun parseMarkdownUncached(src: String): List<MdBlock> {
                 // 可视化围栏：```webview / ```webview 320 / ```webview:320 / ```webview height=320 / ```WebView320
                 val viz = Regex("^(webview|htmlview)(?:[\\s:=]*(?:height\\s*=\\s*)?(\\d+))?$", RegexOption.IGNORE_CASE)
                     .find(lang.trim())
+                val lowLang = lang.trim().lowercase()
+                val calloutBlock = if (lowLang == "callout" || lowLang.startsWith("callout ")) parseCallout(body.toString()) else null
+                val compareBlock = if (calloutBlock == null && (lowLang == "compare" || lowLang.startsWith("compare "))) parseCompare(body.toString()) else null
+                val sourcesBlock = if (calloutBlock == null && compareBlock == null && (lowLang == "sources" || lowLang.startsWith("sources "))) parseSources(body.toString()) else null
                 if (viz != null) {
                     val h = viz.groupValues[2].toIntOrNull() ?: 320
                     blocks.add(MdBlock.WebView(h.coerceIn(120, 900), body.toString().trimEnd()))
+                } else if (calloutBlock != null) {
+                    blocks.add(calloutBlock)
+                } else if (compareBlock != null && compareBlock.items.isNotEmpty()) {
+                    blocks.add(compareBlock)
+                } else if (sourcesBlock != null && sourcesBlock.items.isNotEmpty()) {
+                    blocks.add(sourcesBlock)
                 } else {
                     blocks.add(MdBlock.Code(lang, body.toString().trimEnd()))
                 }
@@ -224,6 +244,51 @@ private fun parseMarkdownUncached(src: String): List<MdBlock> {
     }
     flushPara()
     return blocks
+}
+
+/** callout 围栏：第一个非空行=标题；以 @ 开头的行=标签（多个 @ 行用 · 连接）；其余行=说明。 */
+private fun parseCallout(raw: String): MdBlock.Callout? {
+    val lines = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    if (lines.isEmpty()) return null
+    var title = ""
+    val tags = mutableListOf<String>()
+    val note = mutableListOf<String>()
+    for (l in lines) {
+        when {
+            title.isEmpty() -> title = l
+            l.startsWith("@") -> tags.add(l.removePrefix("@").trim())
+            else -> note.add(l)
+        }
+    }
+    if (title.isEmpty()) return null
+    return MdBlock.Callout(title = title, tag = tags.joinToString(" · "), note = note.joinToString("\n"))
+}
+
+/** compare 围栏：每行 `名称 | 规格摘要 | 结论标签 | 色调(green/blue/orange/red/yellow，可省)`。 */
+private fun parseCompare(raw: String): MdBlock.Compare {
+    val items = raw.lines().map { it.trim() }.filter { it.isNotEmpty() && it.contains("|") }.mapNotNull { line ->
+        val p = line.split("|").map { it.trim() }
+        val name = p.getOrNull(0).orEmpty()
+        if (name.isEmpty()) return@mapNotNull null
+        MdBlock.CompareItem(
+            name = name,
+            summary = p.getOrNull(1).orEmpty(),
+            tag = p.getOrNull(2).orEmpty(),
+            tone = p.getOrNull(3).orEmpty().lowercase(),
+        )
+    }
+    return MdBlock.Compare(items)
+}
+
+/** sources 围栏：每行 `标题 | 域名 | URL`（URL 可省）。 */
+private fun parseSources(raw: String): MdBlock.Sources {
+    val items = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { line ->
+        val p = line.split("|").map { it.trim() }
+        val title = p.getOrNull(0).orEmpty()
+        if (title.isEmpty()) return@mapNotNull null
+        MdBlock.SourceItem(title = title, host = p.getOrNull(1).orEmpty(), url = p.getOrNull(2).orEmpty())
+    }
+    return MdBlock.Sources(items)
 }
 
 private val urlRe = Regex("""https?://[^\s。，、）)】」"']+""")
@@ -939,6 +1004,30 @@ private fun rememberStreamStableText(text: String): String {
     return stable
 }
 
+/** 语义色调名 → COUI 固定日夜色（green/blue/orange/red/yellow），未知回落 accent。 */
+@Composable
+private fun toneColor(tone: String): Color {
+    val dark = com.itos.coui.theme.CouiTheme.isDark
+    return when (tone.lowercase()) {
+        "green" -> if (dark) com.itos.coui.theme.CouiColor.Night.GREEN else com.itos.coui.theme.CouiColor.Day.GREEN
+        "blue" -> if (dark) com.itos.coui.theme.CouiColor.Night.BLUE else com.itos.coui.theme.CouiColor.Day.BLUE
+        "orange" -> if (dark) com.itos.coui.theme.CouiColor.Night.ORANGE else com.itos.coui.theme.CouiColor.Day.ORANGE
+        "red" -> if (dark) com.itos.coui.theme.CouiColor.Night.RED else com.itos.coui.theme.CouiColor.Day.RED
+        "yellow" -> if (dark) com.itos.coui.theme.CouiColor.Night.YELLOW else com.itos.coui.theme.CouiColor.Day.YELLOW
+        else -> CouiTheme.colorScheme.accent
+    }
+}
+
+/** 从 callout 标签文字推断色调（含「低置信/风险/警」→orange；含「高/确认」→green；否则 accent）。 */
+private fun calloutTone(block: MdBlock.Callout): String {
+    val t = block.tag
+    return when {
+        t.contains("低") || t.contains("警") || t.contains("风险") || t.contains("预测") || t.contains("推测") -> "orange"
+        t.contains("高置信") || t.contains("确认") || t.contains("已核") -> "green"
+        else -> ""
+    }
+}
+
 @Composable
 fun MarkdownBody(
     text: String,
@@ -999,6 +1088,147 @@ fun MarkdownBody(
                                     vertical = 12.dp,
                                 ),
                             )
+                        }
+                    }
+                }
+
+                is MdBlock.Callout -> {
+                    InlineCard(
+                        Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
+                    ) {
+                        Column(
+                            Modifier.padding(
+                                horizontal = CouiPageDefaults.rowPadding,
+                                vertical = CouiPageDefaults.contentPadding + 4.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (block.tag.isNotEmpty()) {
+                                val tone = toneColor(calloutTone(block))
+                                Box(
+                                    Modifier
+                                        .clip(CouiShape(50.dp, 3f))
+                                        .background(tone.copy(alpha = 0.12f))
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                ) {
+                                    CouiText(text = block.tag, kind = CouiTextKind.GroupFooter, color = tone)
+                                }
+                            }
+                            Text(
+                                text = block.title,
+                                color = color,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = (21f * fontScale).sp,
+                                lineHeight = (29f * fontScale).sp,
+                            )
+                            if (block.note.isNotEmpty()) {
+                                CouiText(
+                                    text = block.note,
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                is MdBlock.Compare -> {
+                    InlineCard(
+                        Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
+                    ) {
+                        InlineCardHeader(title = "对比")
+                        block.items.forEachIndexed { i, it ->
+                            if (i > 0) Divider()
+                            val tone = toneColor(it.tone)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = CouiPageDefaults.rowPadding,
+                                        vertical = CouiPageDefaults.contentPadding,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .width(4.dp)
+                                        .height(34.dp)
+                                        .clip(CouiShape(2.dp, 3f))
+                                        .background(tone),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        CouiText(
+                                            text = it.name,
+                                            kind = CouiTextKind.ItemTitle,
+                                            color = color,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (it.tag.isNotEmpty()) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Box(
+                                                Modifier
+                                                    .clip(CouiShape(50.dp, 3f))
+                                                    .background(tone.copy(alpha = 0.12f))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            ) {
+                                                CouiText(text = it.tag, kind = CouiTextKind.GroupFooter, color = tone)
+                                            }
+                                        }
+                                    }
+                                    if (it.summary.isNotEmpty()) {
+                                        CouiText(
+                                            text = it.summary,
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                is MdBlock.Sources -> {
+                    InlineCard(
+                        Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
+                    ) {
+                        InlineCardHeader(title = "来源")
+                        block.items.forEachIndexed { i, it ->
+                            if (i > 0) Divider()
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = CouiPageDefaults.rowPadding,
+                                        vertical = CouiPageDefaults.contentPadding - 2.dp,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CouiText(
+                                    text = "${i + 1}",
+                                    kind = CouiTextKind.ItemValue,
+                                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    CouiText(
+                                        text = it.title,
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = color,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (it.host.isNotEmpty()) {
+                                        CouiText(
+                                            text = it.host,
+                                            kind = CouiTextKind.GroupFooter,
+                                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
