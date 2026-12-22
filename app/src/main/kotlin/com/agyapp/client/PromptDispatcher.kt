@@ -272,10 +272,10 @@ internal val WEBVIEW_VIZ_RE = Regex(
 )
 
 internal const val WEBVIEW_VIZ_HINT_SHORT =
-    "[可视化] 要画图表/图示时，直接在回复正文输出 ```webview 围栏，别写文件、别存 Download、别只给「打开 xxx」链接；围栏后的数字是卡片高度 dp（默认 320），不是宽度。结论卡用 ```callout、对比用 ```compare、来源用 ```sources 围栏（原生卡片，比 webview 快）。结构化卡片优先用 ```ui 围栏输出 JSON（原生渲染，30 种 type 见工作区 AGENTS.md）。"
+    "[可视化] 要画图表/图示时，直接在回复正文输出 ```webview 围栏，别写文件、别存 Download、别只给「打开 xxx」链接；围栏后的数字是卡片高度 dp（默认 320），不是宽度。结论卡用 ```callout、对比用 ```compare、来源用 ```sources 围栏（原生卡片，比 webview 快）。写 HTML 时必须包在 ```webview 围栏里，绝不能裸写 <!doctype html>。结构化卡片优先用 ```ui 围栏输出 JSON（原生渲染，30 种 type 见工作区 AGENTS.md）。"
 
 internal const val WEBVIEW_VIZ_HINT_STRONG = """[可视化·硬要求] 用户要图表/图示时，必须直接在回复正文里输出下面这种 ```webview 围栏，直接输出围栏即可，不需要调用任何工具：
 ```webview 320
 <!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:transparent;color:#333;font-family:sans-serif;font-size:13px">在此写完整 HTML（内联样式；可用内联 SVG 或纯 JS 手绘，不依赖网络）</body></html>
 ```
-硬约束：严禁为此写 .html 文件、严禁保存到 /sdcard/Download、严禁只给「打开 xxx」链接、不要为此调用任何命令或写文件工具；围栏语言写 webview，后面的数字是卡片高度 dp（120–900，默认 320），不是宽度，宽度自动适配屏幕；手机屏窄且支持深色模式，背景透明或低对比、字号不小于 12px。结论卡用 ```callout、对比用 ```compare、来源用 ```sources 围栏（原生卡片，比 webview 快）。需要结论/指标/对比/排行/时间线/图表/预测/流程等结构化内容时，优先用 ```ui 围栏输出 JSON 数组（每个对象含 type/title/data），不要手写 HTML；简单问答不要用卡片。"""
+硬约束：严禁为此写 .html 文件、严禁保存到 /sdcard/Download、严禁只给「打开 xxx」链接、不要为此调用任何命令或写文件工具；围栏语言写 webview，后面的数字是卡片高度 dp（120–900，默认 320），不是宽度，宽度自动适配屏幕；手机屏窄且支持深色模式，背景透明或低对比、字号不小于 12px。结论卡用 ```callout、对比用 ```compare、来源用 ```sources 围栏（原生卡片，比 webview 快）。写 HTML 时必须包在 ```webview 围栏里，绝不能裸写 <!doctype html>。需要结论/指标/对比/排行/时间线/图表/预测/流程等结构化内容时，优先用 ```ui 围栏输出 JSON 数组（每个对象含 type/title/data），不要手写 HTML；简单问答不要用卡片。"""
