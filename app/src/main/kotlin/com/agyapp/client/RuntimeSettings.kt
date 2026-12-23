@@ -428,8 +428,6 @@ internal fun RuntimePanel(
                         if (s.acpState.isNotBlank()) append(" · ").append(s.acpState)
                     },
                     icon = CouiIcons.Filled.SettingDetail,
-                    showArrow = true,
-                    onClick = { onNavigate(SettingsPage.CliChangelog) },
                 )
                 Divider()
                 SettingItem(
