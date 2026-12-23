@@ -1,6 +1,9 @@
 package com.agyapp.client
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -103,5 +106,53 @@ class MarkdownParsingTest {
         assertEquals("ℝ", mathAnnotated("\\mathbb{R}").text)
         assertEquals("x", mathAnnotated("\\textcolor{red}{x}").text)
         assertEquals("C(n,k)", mathAnnotated("\\binom{n}{k}").text)
+    }
+
+    @Test
+    fun fourBacktickFence_containsThreeBacktickLine_notClosedEarly() {
+        val md = "````markdown\n```kotlin\nval a = 1\n```\n````\n"
+        val blocks = parseMarkdown(md)
+        val codes = blocks.filterIsInstance<MdBlock.Code>()
+        assertEquals(1, codes.size)
+        assertEquals("markdown", codes[0].lang)
+        assertTrue(codes[0].body.contains("```kotlin"))
+        assertTrue(codes[0].body.contains("val a = 1"))
+    }
+
+    @Test
+    fun threeBacktickFence_lineWithInfoString_doesNotClose() {
+        val md = "```\nabc\n```kotlin\ndef\n```\n\nafter"
+        val blocks = parseMarkdown(md)
+        val codes = blocks.filterIsInstance<MdBlock.Code>()
+        assertEquals(1, codes.size)
+        assertTrue(codes[0].body.contains("```kotlin"))
+        assertTrue(codes[0].body.contains("def"))
+        assertTrue(blocks.any { it is MdBlock.Paragraph && it.text.contains("after") })
+    }
+
+    @Test
+    fun teeFence_parsesNestedBackticks() {
+        val md = "~~~markdown\n```kotlin\nval x = 1\n```\n~~~\n"
+        val blocks = parseMarkdown(md)
+        val codes = blocks.filterIsInstance<MdBlock.Code>()
+        assertEquals(1, codes.size)
+        assertEquals("markdown", codes[0].lang)
+        assertTrue(codes[0].body.contains("```kotlin"))
+    }
+
+    @Test
+    fun fenceHelpers_commonMarkRules() {
+        assertNull(parseFenceOpen("    ```"))
+        assertNotNull(parseFenceOpen("   ```kotlin"))
+        assertNull(parseFenceOpen("``` a ` b"))
+        val f = parseFenceOpen("````markdown")
+        assertNotNull(f)
+        assertFalse(isFenceClose("```", f!!))
+        assertFalse(isFenceClose("````kotlin", f))
+        assertTrue(isFenceClose("````", f))
+        val t = parseFenceOpen("~~~")
+        assertNotNull(t)
+        assertTrue(isFenceClose("~~~   ", t!!))
+        assertFalse(isFenceClose("``~", t))
     }
 }

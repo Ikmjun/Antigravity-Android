@@ -123,6 +123,40 @@ fun parseMarkdown(src: String, cacheable: Boolean = true): List<MdBlock> {
     return parsed
 }
 
+/** 代码围栏开行解析结果：围栏字符（` 或 ~）、长度（>=3）、info string（去首尾空白）。 */
+internal data class FenceOpen(val char: Char, val len: Int, val info: String)
+
+private fun leadingSpaces(line: String): Int {
+    var i = 0
+    while (i < line.length && i < 4 && line[i] == ' ') i++
+    return i
+}
+
+/** 解析围栏开行（CommonMark 4.5）：0~3 前导空格 + 反引号或波浪号 >=3 个 + info string。反引号围栏的 info 不得含反引号。 */
+internal fun parseFenceOpen(line: String): FenceOpen? {
+    val indent = leadingSpaces(line)
+    if (indent > 3 || indent >= line.length) return null
+    val ch = line[indent]
+    if (ch != '`' && ch != '~') return null
+    var j = indent
+    while (j < line.length && line[j] == ch) j++
+    val len = j - indent
+    if (len < 3) return null
+    val info = line.substring(j).trim()
+    if (ch == '`' && info.contains('`')) return null
+    return FenceOpen(ch, len, info)
+}
+
+/** 是否为指定围栏的合法闭合行：0~3 前导空格 + 同一字符 >= 开围栏长度 + 剩余仅空白（不得带 info/语言名）。 */
+internal fun isFenceClose(line: String, fence: FenceOpen): Boolean {
+    val indent = leadingSpaces(line)
+    if (indent > 3) return false
+    var j = indent
+    while (j < line.length && line[j] == fence.char) j++
+    if (j - indent < fence.len) return false
+    return line.substring(j).isBlank()
+}
+
 /**
  * 标准化 ``` 围栏：模型有时把围栏语言粘在正文行尾（如「…文字。```callout」），
  * 或把闭合 ``` 粘在正文行尾。这里把行内的 ``` 拆成独立行，避免围栏奇偶错位。
@@ -132,11 +166,32 @@ internal fun normalizeFences(src: String): String {
     val langRe = fenceLangRe
     val sb = StringBuilder()
     val lines = src.lines()
-    var inFence = false
+    var fence: FenceOpen? = null
     for (raw in lines) {
-        val t = raw.trimStart()
-        if (t.startsWith("```")) {
-            inFence = !inFence
+        val curFence = fence
+        if (curFence != null) {
+            if (isFenceClose(raw, curFence)) {
+                fence = null
+                sb.append(raw).append('\n')
+                continue
+            }
+            val idx = raw.indexOf("```")
+            if (idx > 0) {
+                val after = raw.substring(idx + 3).trim()
+                if (after.isEmpty()) {
+                    // 围栏内「内容```」→ 拆成 内容 行 + ``` 行（闭围栏）
+                    sb.append(raw.substring(0, idx)).append('\n')
+                    sb.append("```\n")
+                    fence = null
+                    continue
+                }
+            }
+            sb.append(raw).append('\n')
+            continue
+        }
+        val fo = parseFenceOpen(raw)
+        if (fo != null) {
+            fence = fo
             sb.append(raw).append('\n')
             continue
         }
@@ -147,16 +202,11 @@ internal fun normalizeFences(src: String): String {
         }
         val before = raw.substring(0, idx)
         val after = raw.substring(idx + 3).trim()
-        if (!inFence && langRe.matches(after)) {
+        if (langRe.matches(after)) {
             // 「正文。```lang」→ 拆成 正文 行 + ```lang 行（开围栏）
             sb.append(before.trimEnd()).append('\n')
             sb.append("```").append(after).append('\n')
-            inFence = true
-        } else if (inFence && after.isEmpty()) {
-            // 围栏内「内容```」→ 拆成 内容 行 + ``` 行（闭围栏）
-            sb.append(before).append('\n')
-            sb.append("```\n")
-            inFence = false
+            fence = FenceOpen('`', 3, after)
         } else {
             sb.append(raw).append('\n')
         }
@@ -172,34 +222,41 @@ internal fun wrapLooseHtml(src: String): String {
     val closeRe = looseHtmlCloseRe
     val sb = StringBuilder()
     var pos = 0
-    var inFence = false
+    var fence: FenceOpen? = null
     while (pos < src.length) {
         val nl = src.indexOf('\n', pos)
         val lineEnd = if (nl < 0) src.length else nl
         val line = src.substring(pos, lineEnd)
         val nextPos = if (nl < 0) src.length else nl + 1
-        if (line.trimStart().startsWith("```")) {
-            inFence = !inFence
+        val curFence = fence
+        if (curFence != null) {
+            if (isFenceClose(line, curFence)) fence = null
             sb.append(line)
             if (nl >= 0) sb.append('\n')
             pos = nextPos
             continue
         }
-        if (!inFence) {
-            val m = openRe.find(line)
-            if (m != null) {
-                val start = pos + m.range.first
-                val prefix = src.substring(pos, start)
-                if (prefix.isNotBlank()) sb.append(prefix.trimEnd()).append("\n\n")
-                val cm = closeRe.find(src, start)
-                val end = if (cm != null) cm.range.last + 1 else src.length
-                val html = src.substring(start, end).trim()
-                sb.append("```webview 320\n").append(html).append("\n```")
-                if (end < src.length) sb.append("\n\n")
-                pos = end
-                while (pos < src.length && (src[pos] == '\n' || src[pos] == ' ' || src[pos] == '\t')) pos++
-                continue
-            }
+        val fo = parseFenceOpen(line)
+        if (fo != null) {
+            fence = fo
+            sb.append(line)
+            if (nl >= 0) sb.append('\n')
+            pos = nextPos
+            continue
+        }
+        val m = openRe.find(line)
+        if (m != null) {
+            val start = pos + m.range.first
+            val prefix = src.substring(pos, start)
+            if (prefix.isNotBlank()) sb.append(prefix.trimEnd()).append("\n\n")
+            val cm = closeRe.find(src, start)
+            val end = if (cm != null) cm.range.last + 1 else src.length
+            val html = src.substring(start, end).trim()
+            sb.append("```webview 320\n").append(html).append("\n```")
+            if (end < src.length) sb.append("\n\n")
+            pos = end
+            while (pos < src.length && (src[pos] == '\n' || src[pos] == ' ' || src[pos] == '\t')) pos++
+            continue
         }
         sb.append(line)
         if (nl >= 0) sb.append('\n')
@@ -266,12 +323,13 @@ private fun parseMarkdownUncached(srcRaw: String): List<MdBlock> {
                 }
             }
 
-            line.trimStart().startsWith("```") -> {
+            parseFenceOpen(line) != null -> {
+                val fo = parseFenceOpen(line)!!
                 flushPara()
-                val lang = line.trim().removePrefix("```").trim()
+                val lang = fo.info
                 val body = StringBuilder()
                 i++
-                while (i < lines.size && !lines[i].trimStart().startsWith("```")) {
+                while (i < lines.size && !isFenceClose(lines[i], fo)) {
                     body.append(lines[i]).append('\n'); i++
                 }
                 val closed = i < lines.size

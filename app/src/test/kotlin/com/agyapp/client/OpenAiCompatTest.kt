@@ -49,4 +49,66 @@ class OpenAiCompatTest {
         val d = parseOpenAiSseLine("data: {not json")
         assertNull(d)
     }
+
+    @Test
+    fun sse_reasoningChunkWithNullContent_noNullLeak() {
+        val d = parseOpenAiSseLine("""data: {"choices":[{"delta":{"reasoning_content":"思考","content":null}}]}""")
+        assertEquals("", d?.content)
+        assertEquals("思考", d?.reasoning)
+    }
+
+    @Test
+    fun sse_contentChunkWithNullReasoning_noNullLeak() {
+        val d = parseOpenAiSseLine("""data: {"choices":[{"delta":{"reasoning_content":null,"content":"回答"}}]}""")
+        assertEquals("回答", d?.content)
+        assertEquals("", d?.reasoning)
+    }
+
+    @Test
+    fun sse_missingReasoningField() {
+        val d = parseOpenAiSseLine("""data: {"choices":[{"delta":{"content":"回答"}}]}""")
+        assertEquals("回答", d?.content)
+        assertEquals("", d?.reasoning)
+    }
+
+    @Test
+    fun sse_bothNullDelta() {
+        val d = parseOpenAiSseLine("""data: {"choices":[{"delta":{"reasoning_content":null,"content":null}}]}""")
+        assertEquals("", d?.content)
+        assertEquals("", d?.reasoning)
+    }
+
+    @Test
+    fun sse_nullReasoningContentFallsBackToReasoning() {
+        val d = parseOpenAiSseLine("""data: {"choices":[{"delta":{"reasoning_content":null,"reasoning":"推理"}}]}""")
+        assertEquals("推理", d?.reasoning)
+        assertEquals("", d?.content)
+    }
+
+    @Test
+    fun sse_noNullLiteralInConcatenatedStream() {
+        val lines = listOf(
+            """data: {"choices":[{"delta":{"reasoning_content":"想","content":null}}]}""",
+            """data: {"choices":[{"delta":{"reasoning_content":null,"content":"答"}}]}""",
+            """data: {"choices":[{"delta":{"reasoning_content":null,"content":null}}]}""",
+            "data: [DONE]",
+        )
+        val content = StringBuilder()
+        val reasoning = StringBuilder()
+        for (l in lines) {
+            val d = parseOpenAiSseLine(l) ?: continue
+            if (d.done) break
+            content.append(d.content)
+            reasoning.append(d.reasoning)
+        }
+        assertEquals("答", content.toString())
+        assertEquals("想", reasoning.toString())
+    }
+
+    @Test
+    fun sse_messageFallbackWhenDeltaMissing() {
+        val d = parseOpenAiSseLine("""data: {"choices":[{"message":{"content":"整段回答","reasoning_content":null}}]}""")
+        assertEquals("整段回答", d?.content)
+        assertEquals("", d?.reasoning)
+    }
 }

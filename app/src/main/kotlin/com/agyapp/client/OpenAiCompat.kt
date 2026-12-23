@@ -21,6 +21,10 @@ internal data class OpenAiDelta(
     val done: Boolean = false,
 )
 
+/** JSON null / 缺失 / 空串都返回空串（Android org.json 的 optString 对 JSON null 会返回字面量 "null"）。 */
+internal fun JSONObject.optStringOrEmpty(key: String): String =
+    if (isNull(key)) "" else optString(key, "")
+
 internal fun parseOpenAiSseLine(raw: String): OpenAiDelta? {
     val line = raw.trim()
     if (!line.startsWith("data:")) return null
@@ -28,9 +32,10 @@ internal fun parseOpenAiSseLine(raw: String): OpenAiDelta? {
     if (payload.isEmpty()) return null
     if (payload == "[DONE]") return OpenAiDelta(done = true)
     val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return null
-    val delta = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return null
-    val content = delta.optString("content", "")
-    val reasoning = delta.optString("reasoning_content", "").ifEmpty { delta.optString("reasoning", "") }
+    val choice = obj.optJSONArray("choices")?.optJSONObject(0) ?: return null
+    val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: return null
+    val content = delta.optStringOrEmpty("content")
+    val reasoning = delta.optStringOrEmpty("reasoning_content").ifEmpty { delta.optStringOrEmpty("reasoning") }
     return OpenAiDelta(content = content, reasoning = reasoning)
 }
 
@@ -108,7 +113,12 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 (c.errorStream ?: c.inputStream).bufferedReader().use { it.readText() }
             }.getOrDefault("")
             runCatching { c.disconnect() }
-            fail(session, "OpenAI 接口失败：HTTP $code ${err.take(200)}")
+            val errText = runCatching {
+                val o = JSONObject(err)
+                val e = o.optJSONObject("error")
+                e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
+            }.getOrNull().orEmpty().ifEmpty { err.trim() }
+            fail(session, "OpenAI 接口失败：HTTP $code ${errText.take(200)}")
             return
         }
         c.inputStream.bufferedReader().use { reader ->
