@@ -22,6 +22,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -60,6 +61,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
@@ -903,6 +905,17 @@ fun AgyScreen(
                         val chatScrollBy = remember(listState) {
                             { dy: Float -> listState.dispatchRawDelta(dy); Unit }
                         }
+                        val chatFling: (Float) -> Unit = remember(listState, scope) {
+                            { velocity ->
+                                if (kotlin.math.abs(velocity) > 80f) {
+                                    val decay = androidx.compose.animation.core.exponentialDecay<Float>()
+                                    val dist = decay.calculateTargetValue(0f, velocity)
+                                    if (kotlin.math.abs(dist) > 4f) {
+                                        scope.launch { listState.animateScrollBy(dist) }
+                                    }
+                                }
+                            }
+                        }
                         val openWebZoom: (WebViewZoomRequest) -> Unit = remember {
                             { req ->
                                 webZoom = req
@@ -921,6 +934,7 @@ fun AgyScreen(
                         }
                         CompositionLocalProvider(
                             LocalChatScrollBy provides chatScrollBy,
+                            LocalChatFling provides chatFling,
                             LocalWebViewZoom provides openWebZoom,
                             LocalChatSend provides chatSend,
                             LocalCardSource provides cardSource,

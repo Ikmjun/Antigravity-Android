@@ -8,7 +8,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInteropFilter
@@ -36,7 +39,13 @@ private class WvGestureState {
     var downScrollY = 0
     var handedToScroll = false
     var vertical = false
+    var lastTime = 0L
+    var velY = 0f
 }
+
+/** 只量内容高度（不改装样式）。 */
+private const val MEASURE_HEIGHT_JS =
+    "(function(){try{return Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);}catch(e){return 0;}})()"
 
 /**
  * 对话正文里内嵌的 WebView 卡片：模型在回复里用
@@ -64,8 +73,11 @@ internal fun InlineWebViewBlock(
     val gesture = remember { WvGestureState() }
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val chatScrollBy = LocalChatScrollBy.current
+    val chatFling = LocalChatFling.current
     val openZoom = LocalWebViewZoom.current
     val isDark = com.itos.coui.theme.CouiTheme.isDark
+    val density = LocalDensity.current
+    var overflow by remember(html) { mutableStateOf(false) }
     // 卡片标题：围栏里给的 title > HTML 的 <title> > 兜底「可视化图表」
     val displayTitle = remember(title, html) {
         title.trim().ifBlank {
@@ -124,6 +136,8 @@ internal fun InlineWebViewBlock(
                                 gesture.downScrollY = w.scrollY
                                 gesture.handedToScroll = false
                                 gesture.vertical = false
+                                gesture.lastTime = ev.eventTime
+                                gesture.velY = 0f
                                 w.dispatchTouchEvent(ev)
                                 true
                             }
@@ -131,6 +145,13 @@ internal fun InlineWebViewBlock(
                                 // 每步位移都记下来：lastY 逐步跟到 ev.y
                                 val dyStep = ev.y - gesture.lastY
                                 gesture.lastY = ev.y
+                                val nowMs = ev.eventTime
+                                val dtMs = nowMs - gesture.lastTime
+                                if (dtMs > 0L) {
+                                    val inst = dyStep / dtMs * 1000f
+                                    gesture.velY = gesture.velY * 0.6f + inst * 0.4f
+                                }
+                                gesture.lastTime = nowMs
                                 if (!gesture.vertical) {
                                     val dx = abs(ev.x - gesture.downX)
                                     val dyAbs = abs(ev.y - gesture.downY)
@@ -168,6 +189,9 @@ internal fun InlineWebViewBlock(
                                 }
                             }
                             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                if (ev.actionMasked == MotionEvent.ACTION_UP && gesture.handedToScroll) {
+                                    chatFling?.invoke(-gesture.velY)
+                                }
                                 if (!gesture.handedToScroll) w.dispatchTouchEvent(ev)
                                 gesture.handedToScroll = false
                                 gesture.vertical = false
@@ -205,11 +229,21 @@ internal fun InlineWebViewBlock(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 val w = view ?: return
-                                if (isDark) {
+                                fun probe(delayMs: Long) {
                                     w.postDelayed({
-                                        if (w.isAttachedToWindow) w.evaluateJavascript(DARK_LIFT_JS, null)
-                                    }, 120)
+                                        if (!w.isAttachedToWindow) return@postDelayed
+                                        if (isDark) w.evaluateJavascript(DARK_LIFT_JS, null)
+                                        w.evaluateJavascript(MEASURE_HEIGHT_JS) { raw ->
+                                            val px = raw?.trim('"')?.toFloatOrNull() ?: 0f
+                                            if (px > 0f) {
+                                                val dp = px / density.density
+                                                overflow = dp > heightDp.coerceIn(120, 900) + 24f
+                                            }
+                                        }
+                                    }, delayMs)
                                 }
+                                probe(120)
+                                probe(700)
                             }
                         }
                         wvRef.value = this
@@ -219,10 +253,26 @@ internal fun InlineWebViewBlock(
                     val key = "$reloadKey#$htmlKey"
                     if (w.tag != key) {
                         w.tag = key
+                        overflow = false
                         w.loadDataWithBaseURL(null, htmlWithViewport, "text/html", "utf-8", null)
                     }
                 },
             )
+            if (overflow && openZoom != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { openZoom(WebViewZoomRequest(html, displayTitle)) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    com.itos.coui.text.Text(
+                        text = "内容没显示全 · 点这里放大查看",
+                        kind = com.itos.coui.text.CouiTextKind.GroupFooter,
+                        color = com.itos.coui.theme.CouiTheme.colorScheme.accent,
+                    )
+                }
+            }
         }
     }
 }

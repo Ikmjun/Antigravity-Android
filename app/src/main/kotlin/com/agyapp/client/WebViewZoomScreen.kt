@@ -11,7 +11,10 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.itos.coui.icons.CouiIcons
@@ -49,6 +54,8 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
     var reloadKey by remember(html) { mutableStateOf(0) }
     val htmlWithViewport = remember(html, isDark) { ensureViewport(adaptHtmlForTheme(html, isDark)) }
     val wvRef = remember { mutableStateOf<WebView?>(null) }
+    val clipboard = LocalClipboardManager.current
+    var textZoom by remember(html) { mutableStateOf(100) }
 
     BackHandler { onBack() }
 
@@ -100,14 +107,22 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
             )
         },
     ) { pad ->
-        Box(
+        Column(
             Modifier
                 .fillMaxSize()
                 .padding(pad)
                 .navigationBarsPadding(),
         ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                InlineCardButton(text = "A-", onClick = { textZoom = (textZoom - 10).coerceAtLeast(70) })
+                InlineCardButton(text = "A+", onClick = { textZoom = (textZoom + 10).coerceAtMost(160) })
+                InlineCardButton(text = "复制原文", onClick = { clipboard.setText(AnnotatedString(html)) })
+            }
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 factory = { ctx ->
                     WebView(ctx).apply {
                         setBackgroundColor(AndroidColor.TRANSPARENT)
@@ -143,6 +158,7 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                     }
                 },
                 update = { w ->
+                    if (w.settings.textZoom != textZoom) w.settings.textZoom = textZoom
                     val key = "$reloadKey|" + htmlWithViewport.hashCode()
                     if (w.tag != key) {
                         w.tag = key
