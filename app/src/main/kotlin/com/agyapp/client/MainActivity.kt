@@ -67,16 +67,10 @@ class MainActivity : ComponentActivity() {
         val session = (application as AgyApp).session
         intent?.getStringExtra("sessionId")?.takeIf { it.isNotEmpty() }?.let { session.select(it) }
         val prefs = getSharedPreferences("agy", 0)
-        val coldStart = savedInstanceState == null
         setContent {
             LaunchedEffect(Unit) {
                 withFrameNanos { }
                 composeReady = true
-            }
-            var showSplash by remember { mutableStateOf(coldStart) }
-            val splashDark = run {
-                val m = prefs.getInt("theme_mode", 0)
-                when (m) { 1 -> true; 2 -> false; else -> isSystemInDarkTheme() }
             }
             Box(Modifier.fillMaxSize()) {
             var onboardingDone by remember { mutableStateOf(prefs.getBoolean("onboarding_done", false)) }
@@ -135,11 +129,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            LaunchSplashOverlay(
-                visible = showSplash,
-                dark = splashDark,
-                onFinished = { showSplash = false },
-            )
             }
         }
     }
