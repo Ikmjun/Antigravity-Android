@@ -34,6 +34,10 @@ import java.util.Locale
 
 // AcpConnector：ACP 连接、initialize、session、流式读取、Git 快照与 Diff
 internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: List<Pair<String, String>>) {
+        if (Backends.activeId(context) == Backends.OPENAI_ID) {
+            runOpenAiCompat(session, prompt, imageFiles)
+            return
+        }
         try {
             if (!ensureClient()) {
                 // 连接初始化失败：清掉坏连接后重连一次，仍失败则明确报错，避免在死连接上等 30 秒
@@ -409,6 +413,7 @@ fun AgySession.loadRecentLogs(onResult: (String) -> Unit) {
      *  codex 的额度现在走已连着的 codex-acp 的 `quota/status`，不用另起一个 codex app-server；
      *  以前在 switchBackend 里并排放 ioPool 刷新，会和 ACP 冷启动抢进程、抢网络，两边一起超时。 */
 fun AgySession.warmupAcp(refreshQuota: Boolean = false) {
+        if (Backends.activeId(context) == Backends.OPENAI_ID) return
         Thread {
             runCatching {
                 if (ensureClient()) {

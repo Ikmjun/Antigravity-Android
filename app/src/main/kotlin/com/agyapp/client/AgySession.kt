@@ -118,6 +118,7 @@ internal class RunCtx(
     @Volatile var snapshotRef: String = ""
     @Volatile var snapshotHost: String = ""
     @Volatile var untrackedBefore: Set<String> = emptySet()
+    @Volatile var cancelRequested: Boolean = false
 }
 
 /**
@@ -397,7 +398,11 @@ class AgySession(internal val context: Context) {
         // 模型按后端分开记：agy 用旧的 "model" 键；其它后端用 "model_<backendId>"，
         // 没选过就留空，等 session/new 返回的 currentModelId 填上（不能把 agy 的模型名带给别的后端）。
         model = savedModelFor(backendId).ifEmpty {
-            if (backendId == Backends.DEFAULT_ID) "gemini-4-neon-medium" else ""
+            when (backendId) {
+                Backends.DEFAULT_ID -> "gemini-4-neon-medium"
+                Backends.OPENAI_ID -> Backends.openAiConfig(context).model
+                else -> ""
+            }
         }
         version = prefs.getString("cli_version", "") ?: ""
         splitMode = prefs.getBoolean("split_mode", true)
@@ -682,9 +687,11 @@ class AgySession(internal val context: Context) {
 
     fun cancel(sessionId: String? = null) {
         val id = sessionId ?: currentId ?: return
-        val sid = acpSessions[id] ?: return
-        client?.notify("session/cancel", JSONObject().put("sessionId", sid))
+        val sid = acpSessions[id]
+        if (sid != null) client?.notify("session/cancel", JSONObject().put("sessionId", sid))
         val ctx = runs[id]
+        ctx?.cancelRequested = true
+        if (sid == null && ctx == null) return
         if (ctx != null) {
             getTurn(id, ctx.index)?.let {
                 setTurn(id, ctx.index, it.copy(status = RunStatus.CANCELLED, meta = "agy · 已暂停"))
@@ -1186,6 +1193,10 @@ class AgySession(internal val context: Context) {
         models.clear()
         modelDisplayNames.clear()
         model = savedModelFor(spec.id)
+        if (spec.id == Backends.OPENAI_ID) {
+            val m = Backends.openAiConfig(context).model
+            if (m.isNotBlank()) { model = m; models.clear(); models.add(m) }
+        }
         // 额度按后端隔离：先清掉旧后端的，再读新后端上次的缓存（没有就是空），后台再刷新一次
         val cachedQuota = runCatching { QuotaStore.backendQuota(context, spec.id) }.getOrNull()
         backendQuotaNote = ""

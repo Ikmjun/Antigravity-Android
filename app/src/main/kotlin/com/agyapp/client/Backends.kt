@@ -48,15 +48,54 @@ data class KeyField(
     val linkUrl: String = "",
 )
 
+/** 自定义 OpenAI 兼容后端（直接 HTTP 调 /chat/completions，不走 ACP）。 */
+data class OpenAiConfig(
+    val baseUrl: String = "",
+    val apiKey: String = "",
+    val model: String = "",
+) {
+    val configured: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank()
+}
+
 object Backends {
     const val CAP_SYSTEM_PROMPT = "systemPrompt"
     const val CAP_MODELS = "models"
     const val CAP_MCP = "mcp"
     const val DEFAULT_ID = "agy"
+    const val OPENAI_ID = "openai-compat"
 
     private const val PREFS = "agy"
     private const val KEY_ACTIVE = "backend_id"
     private const val KEY_CUSTOM = "backends_custom"
+    private const val KEY_OPENAI_BASE_URL = "openai_base_url"
+    private const val KEY_OPENAI_API_KEY = "openai_api_key"
+    private const val KEY_OPENAI_MODEL = "openai_model"
+
+    fun openAiConfig(ctx: Context): OpenAiConfig {
+        val sp = ctx.getSharedPreferences(PREFS, 0)
+        return OpenAiConfig(
+            baseUrl = sp.getString(KEY_OPENAI_BASE_URL, null).orEmpty(),
+            apiKey = sp.getString(KEY_OPENAI_API_KEY, null).orEmpty(),
+            model = sp.getString(KEY_OPENAI_MODEL, null).orEmpty(),
+        )
+    }
+
+    fun saveOpenAiConfig(ctx: Context, c: OpenAiConfig) {
+        ctx.getSharedPreferences(PREFS, 0).edit()
+            .putString(KEY_OPENAI_BASE_URL, c.baseUrl)
+            .putString(KEY_OPENAI_API_KEY, c.apiKey)
+            .putString(KEY_OPENAI_MODEL, c.model)
+            .apply()
+    }
+
+    fun openAiSpec(): BackendSpec = BackendSpec(
+        id = OPENAI_ID,
+        label = "OpenAI 兼容",
+        command = "",
+        args = emptyList(),
+        capabilities = setOf(CAP_MODELS),
+        hint = "直接调用 OpenAI 兼容接口（/chat/completions），无需安装 CLI。",
+    )
 
     private val AGY_CAPS = setOf(CAP_SYSTEM_PROMPT, CAP_MODELS, CAP_MCP)
 
@@ -103,7 +142,7 @@ object Backends {
         ),
     )
 
-    fun builtinSpecs(): List<BackendSpec> = listOf(agySpec()) + ACP_PRESETS
+    fun builtinSpecs(): List<BackendSpec> = listOf(agySpec(), openAiSpec()) + ACP_PRESETS
 
     fun customSpecs(ctx: Context): List<BackendSpec> {
         val raw = ctx.getSharedPreferences(PREFS, 0).getString(KEY_CUSTOM, null) ?: return emptyList()
@@ -303,6 +342,7 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
 
     /** 命令是否真的能跑：绝对路径看可执行位；裸命令名用 sh -c command -v 查 PATH（linux 后端在 chroot 里查）。 */
     fun probe(ctx: Context, spec: BackendSpec): Boolean {
+        if (spec.id == OPENAI_ID) return openAiConfig(ctx).configured
         if (spec.viaLinux) {
             val runner = ensureLinuxRunner(ctx)
             val shCmd = "command -v " + spec.command + " 2>/dev/null"
