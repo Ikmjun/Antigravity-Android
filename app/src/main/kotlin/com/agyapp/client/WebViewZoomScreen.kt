@@ -3,6 +3,7 @@ package com.agyapp.client
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.os.Build
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -35,9 +37,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -46,6 +50,16 @@ import com.itos.coui.layout.Scaffold
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
+import kotlin.math.abs
+
+/** pointerInteropFilter 的纵向手势状态（与 InlineWebView.kt 里同一套做法）。 */
+private class ZoomGestureState {
+    var downX = 0f
+    var downY = 0f
+    var lastY = 0f
+    var handedToScroll = false
+    var vertical = false
+}
 
 /**
  * WebView 卡片的「放大」二级页面。
@@ -75,6 +89,9 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
     val wvRef = remember { mutableStateOf<WebView?>(null) }
     val clipboard = LocalClipboardManager.current
     var textZoom by remember(html) { mutableStateOf(100) }
+    val listState = rememberLazyListState()
+    val gesture = remember { ZoomGestureState() }
+    val touchSlop = LocalViewConfiguration.current.touchSlop
     // 未测到内容高度前先给个屏幕高的占位，量到后按内容高撑开
     val wvHeightDp = if (contentHeightDp > 0) contentHeightDp.coerceIn(120, 20000) else screenHeightDp
 
@@ -143,6 +160,7 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
         },
     ) { pad ->
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding()),
         ) {
@@ -150,7 +168,66 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                 AndroidView(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(wvHeightDp.dp),
+                        .height(wvHeightDp.dp)
+                        .pointerInteropFilter { ev ->
+                            val w = wvRef.value ?: return@pointerInteropFilter false
+                            when (ev.actionMasked) {
+                                MotionEvent.ACTION_DOWN -> {
+                                    gesture.downX = ev.x
+                                    gesture.downY = ev.y
+                                    gesture.lastY = ev.y
+                                    gesture.handedToScroll = false
+                                    gesture.vertical = false
+                                    w.dispatchTouchEvent(ev)
+                                    true
+                                }
+                                MotionEvent.ACTION_MOVE -> {
+                                    val dyStep = ev.y - gesture.lastY
+                                    gesture.lastY = ev.y
+                                    if (!gesture.vertical) {
+                                        val dx = abs(ev.x - gesture.downX)
+                                        val dyAbs = abs(ev.y - gesture.downY)
+                                        if (dyAbs > touchSlop && dyAbs > dx * 1.2f) gesture.vertical = true
+                                    }
+                                    when {
+                                        !gesture.vertical -> {
+                                            // 还没判方向（含横向滑动）：交给 WebView
+                                            w.dispatchTouchEvent(ev)
+                                            true
+                                        }
+                                        gesture.handedToScroll -> {
+                                            // 已交给 LazyColumn：按像素滚列表（dispatchRawDelta 自己夹紧边界）
+                                            listState.dispatchRawDelta(-dyStep)
+                                            true
+                                        }
+                                        else -> {
+                                            // 纵向：WebView 内部还能滚就让它滚，否则取消它的手势并交给 LazyColumn
+                                            val dir = if (dyStep < 0f) 1 else -1
+                                            if (w.canScrollVertically(dir)) {
+                                                w.dispatchTouchEvent(ev)
+                                            } else {
+                                                gesture.handedToScroll = true
+                                                val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                                                w.dispatchTouchEvent(cancel)
+                                                cancel.recycle()
+                                                listState.dispatchRawDelta(-dyStep)
+                                            }
+                                            true
+                                        }
+                                    }
+                                }
+                                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                    if (!gesture.handedToScroll) w.dispatchTouchEvent(ev)
+                                    gesture.handedToScroll = false
+                                    gesture.vertical = false
+                                    true
+                                }
+                                else -> {
+                                    if (!gesture.handedToScroll) w.dispatchTouchEvent(ev)
+                                    true
+                                }
+                            }
+                        },
                     factory = { ctx ->
                         WebView(ctx).apply {
                             setBackgroundColor(cs.background.toArgb())
