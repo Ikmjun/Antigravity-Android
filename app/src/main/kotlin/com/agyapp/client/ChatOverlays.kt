@@ -66,7 +66,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.Icon
+import com.itos.coui.icon.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.runtime.Composable

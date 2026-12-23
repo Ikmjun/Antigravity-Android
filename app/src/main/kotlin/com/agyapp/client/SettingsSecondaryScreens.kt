@@ -1,5 +1,6 @@
 package com.agyapp.client
 
+import com.itos.coui.icon.Icon
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,6 +31,10 @@ import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Item
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu
+import com.itos.coui.menu.rememberCouiMenuAnchor
+import com.itos.coui.textfield.TextFieldSelector
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
@@ -268,7 +273,7 @@ internal fun CliChangelogScreen(
                             )
                         },
                         trailing = {
-                            androidx.compose.material3.Icon(
+                            com.itos.coui.icon.Icon(
                                 imageVector = CouiIcons.Outlined.Next,
                                 contentDescription = if (open) "收起" else "展开",
                                 tint = cs.onSurfaceVariant,
@@ -418,8 +423,40 @@ internal fun AddMcpScreen(
     val cs = CouiTheme.colorScheme
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    val connModes = listOf("SSE / HTTP 地址", "本地 stdio 命令")
+    var connModeIdx by remember { mutableStateOf(0) }
+    var connMenuOpen by remember { mutableStateOf(false) }
+    val connAnchor = rememberCouiMenuAnchor(16.dp)
 
     SettingsLazyList(pad) {
+        item {
+            Group(
+                title = "连接方式",
+                footer = "HTTP / SSE 填服务地址；stdio 填本地启动命令。",
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    TextFieldSelector(
+                        text = connModes[connModeIdx],
+                        expanded = connMenuOpen,
+                        onClick = { connMenuOpen = true },
+                    )
+                    Menu(
+                        expanded = connMenuOpen,
+                        onDismissRequest = { connMenuOpen = false },
+                        items = connModes.mapIndexed { idx, label -> CouiMenuItem(idx, label) },
+                        onItemClick = { item ->
+                            connModeIdx = item.value
+                            connMenuOpen = false
+                        },
+                        anchor = connAnchor,
+                    )
+                }
+            }
+        }
         item {
             Group(title = "服务名称") {
                 Box(

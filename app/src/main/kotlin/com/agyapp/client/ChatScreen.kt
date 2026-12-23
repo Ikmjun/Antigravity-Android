@@ -75,7 +75,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.Icon
+import com.itos.coui.icon.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -140,13 +140,12 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
-import com.itos.coui.topappbar.TopAppBarButton
-import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.floatingactionbutton.CouiFabDefaults
+import com.itos.coui.floatingactionbutton.Fab
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 
 @Composable
@@ -1112,20 +1111,15 @@ private fun ScrollToBottomButton(
     onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    // 蓝色底 + 白色箭头：底色交给 COUI 的浮动材质（CouiFabDefaults.material），
-    // 材质、边光、投影、按压回弹仍由库渲染，不是手绘圆盘
-    val baseStyle = CouiTopAppBarButtonDefaults.style(dark = dark)
-    val fabStyle = remember(baseStyle, dark, cs.accent) {
-        baseStyle.copy(
-            material = { CouiFabDefaults.material(cs.accent.copy(alpha = 0.92f), dark) },
-            contentColor = cs.onAccent,
-        )
-    }
+    // 蓝色底 + 白色箭头：底色交给 COUI 浮动按钮 Fab（CouiFabDefaults.material），
+    // 材质、边光、投影、按压回弹由库渲染
     if (Build.VERSION.SDK_INT >= 34) {
-        TopAppBarButton(
-            onClick = onClick,
+        Fab(
             backdrop = backdrop,
-            style = fabStyle,
+            onClick = onClick,
+            dark = dark,
+            material = CouiFabDefaults.material(cs.accent.copy(alpha = 0.92f), dark),
+            contentColor = cs.onAccent,
         ) {
             Icon(
                 imageVector = CouiIcons.Outlined.Next,

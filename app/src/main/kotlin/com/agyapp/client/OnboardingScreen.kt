@@ -23,8 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.Icon
+import com.itos.coui.icon.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +42,8 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -62,7 +65,8 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
-import com.itos.coui.topappbar.TopAppBar
+import com.itos.coui.topappbar.CollapsingTopAppBar
+import com.itos.coui.topappbar.rememberCouiCollapsingAppBarState
 
 /**
  * 新手首次启动引导页：严格遵循 COUI-Kit 规范（HomeTitle + Group + Item + Divider + Button + CouiIcons）。
@@ -151,21 +155,29 @@ fun OnboardingScreen(
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
 
+        val onboardingList = rememberLazyListState()
+        val collapsingBar = rememberCouiCollapsingAppBarState(onboardingList)
+        val density = LocalDensity.current
         Scaffold(
+            modifier = Modifier.nestedScroll(collapsingBar.nestedScrollConnection),
             topBar = {
-                TopAppBar(
+                CollapsingTopAppBar(
+                    state = collapsingBar,
+                    title = "初始化引导",
+                    dark = dark,
                     useCouiBlur = true,
-                    title = { ScreenTitle(text = "初始化引导") },
                 )
             },
         ) { pad ->
             Box(Modifier.fillMaxSize()) {
+            val contentPad = collapsingBar.contentPadding(pad, density)
             LazyColumn(
+                state = onboardingList,
                 modifier = Modifier.fillMaxSize(),
                 overscrollEffect = overscroll,
                 contentPadding = PaddingValues(
-                    top = pad.calculateTopPadding() + 12.dp,
-                    bottom = pad.calculateBottomPadding() + 148.dp,
+                    top = contentPad.calculateTopPadding() + 12.dp,
+                    bottom = contentPad.calculateBottomPadding() + 148.dp,
                 ),
             ) {
                 item {

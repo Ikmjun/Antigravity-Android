@@ -2,6 +2,7 @@ package com.agyapp.client
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
+import android.os.Build
 import android.view.Surface
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -35,6 +36,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
+import com.itos.coui.chip.ChipTabRow
+import com.itos.coui.chip.CouiChipTabItem
 import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.sheet.CouiSheetButton
 import com.itos.coui.shape.CouiShape
@@ -344,28 +347,40 @@ internal fun ModelPickerSheet(
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            ORCH_TIERS.forEachIndexed { idx, (label, _) ->
-                                val active = plannerTierIdx == idx
-                                val pillShape = CouiShape(10.dp, 3f)
-                                Text(
-                                    text = label,
-                                    kind = CouiTextKind.GroupFooter,
-                                    color = if (active) cs.accent else cs.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .clip(pillShape)
-                                        .background(if (active) cs.accent.copy(alpha = 0.14f) else cs.card)
-                                        .border(
-                                            width = if (active) 1.2.dp else 0.7.dp,
-                                            color = if (active) cs.accent else cs.outlineVariant.copy(alpha = 0.35f),
-                                            shape = pillShape,
-                                        )
-                                        .clickable { plannerTierIdx = idx }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            ChipTabRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                items = ORCH_TIERS.mapIndexed { idx, (label, _) -> CouiChipTabItem(idx, label) },
+                                selectedKey = plannerTierIdx,
+                                onSelectedKeyChange = { plannerTierIdx = it as Int },
+                                dark = CouiTheme.isDark,
+                                selectedColor = cs.accent,
+                                selectedContentColor = Color.White,
+                            )
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ORCH_TIERS.forEachIndexed { idx, (label, _) ->
+                                    val active = plannerTierIdx == idx
+                                    val pillShape = CouiShape(10.dp, 3f)
+                                    Text(
+                                        text = label,
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = if (active) cs.accent else cs.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .clip(pillShape)
+                                            .background(if (active) cs.accent.copy(alpha = 0.14f) else cs.card)
+                                            .border(
+                                                width = if (active) 1.2.dp else 0.7.dp,
+                                                color = if (active) cs.accent else cs.outlineVariant.copy(alpha = 0.35f),
+                                                shape = pillShape,
+                                            )
+                                            .clickable { plannerTierIdx = idx }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
                             }
                         }
 
@@ -402,28 +417,40 @@ internal fun ModelPickerSheet(
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            ORCH_TIERS.forEachIndexed { idx, (label, _) ->
-                                val active = executorTierIdx == idx
-                                val pillShape = CouiShape(10.dp, 3f)
-                                Text(
-                                    text = label,
-                                    kind = CouiTextKind.GroupFooter,
-                                    color = if (active) cs.accent else cs.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .clip(pillShape)
-                                        .background(if (active) cs.accent.copy(alpha = 0.14f) else cs.card)
-                                        .border(
-                                            width = if (active) 1.2.dp else 0.7.dp,
-                                            color = if (active) cs.accent else cs.outlineVariant.copy(alpha = 0.35f),
-                                            shape = pillShape,
-                                        )
-                                        .clickable { executorTierIdx = idx }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            ChipTabRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                items = ORCH_TIERS.mapIndexed { idx, (label, _) -> CouiChipTabItem(idx, label) },
+                                selectedKey = executorTierIdx,
+                                onSelectedKeyChange = { executorTierIdx = it as Int },
+                                dark = CouiTheme.isDark,
+                                selectedColor = cs.accent,
+                                selectedContentColor = Color.White,
+                            )
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ORCH_TIERS.forEachIndexed { idx, (label, _) ->
+                                    val active = executorTierIdx == idx
+                                    val pillShape = CouiShape(10.dp, 3f)
+                                    Text(
+                                        text = label,
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = if (active) cs.accent else cs.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .clip(pillShape)
+                                            .background(if (active) cs.accent.copy(alpha = 0.14f) else cs.card)
+                                            .border(
+                                                width = if (active) 1.2.dp else 0.7.dp,
+                                                color = if (active) cs.accent else cs.outlineVariant.copy(alpha = 0.35f),
+                                                shape = pillShape,
+                                            )
+                                            .clickable { executorTierIdx = idx }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
                             }
                         }
 

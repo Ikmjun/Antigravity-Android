@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.Icon
+import com.itos.coui.icon.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,7 +39,7 @@ import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
-import com.itos.coui.progressbar.ConicGlowProgressBar
+import com.itos.coui.progressbar.ProgressBar
 import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
@@ -626,7 +626,7 @@ internal fun RuntimePanel(
                         style = CouiButtonStyle.Primary,
                     )
                     if (s.initializing || s.downloadProgress != null) {
-                        ConicGlowProgressBar(
+                        ProgressBar(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(40.dp),

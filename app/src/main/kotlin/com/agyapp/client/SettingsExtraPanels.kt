@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
+import com.itos.coui.icon.Icon
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -275,7 +275,7 @@ fun AccountStatusAndPingCard(
                     modifier = Modifier.size(20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    androidx.compose.material3.Icon(
+                    com.itos.coui.icon.Icon(
                         imageVector = com.itos.coui.icons.CouiIcons.Outlined.Next,
                         contentDescription = null,
                         tint = cs.onSurfaceVariant,

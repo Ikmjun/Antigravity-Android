@@ -1,5 +1,8 @@
 package com.agyapp.client
 
+import com.itos.coui.chip.Chip
+import com.itos.coui.chip.CouiChipDefaults
+import com.itos.coui.icon.Icon
 import com.itos.coui.shape.CouiShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -233,18 +236,16 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                 ) {
                     categories.forEach { cat ->
                         val on = cat == selectedCategory
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (on) cs.accent else cs.onSurface.copy(alpha = 0.06f),
-                                )
-                                .clickable { selectedCategory = cat }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        Chip(
+                            onClick = { selectedCategory = cat },
+                            colors = CouiChipDefaults.colors().copy(
+                                container = if (on) cs.accent else cs.onSurface.copy(alpha = 0.06f),
+                                content = if (on) Color.White else cs.onSurfaceVariant,
+                            ),
                         ) {
                             Text(
                                 text = cat,
-                                kind = CouiTextKind.GroupFooter,
+                                kind = CouiTextKind.Chip,
                                 color = if (on) Color.White else cs.onSurfaceVariant,
                                 maxLines = 1,
                             )
@@ -629,7 +630,7 @@ private fun FeaturedCard(
                                 )
                                 Spacer(Modifier.width(6.dp))
                             } else if (!isInstalled) {
-                                androidx.compose.material3.Icon(
+                                com.itos.coui.icon.Icon(
                                     imageVector = CouiIcons.Outlined.Add,
                                     contentDescription = null,
                                     tint = Color.White,
@@ -702,7 +703,7 @@ private fun PluginCell(
                 kind = CouiTextKind.GroupFooter,
                 color = cs.accent.copy(alpha = 0.85f),
             )
-            else -> androidx.compose.material3.Icon(
+            else -> com.itos.coui.icon.Icon(
                 imageVector = CouiIcons.Outlined.Add,
                 contentDescription = "安装",
                 tint = cs.onSurfaceVariant,

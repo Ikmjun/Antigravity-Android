@@ -35,7 +35,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
+import com.itos.coui.icon.Icon
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
@@ -72,9 +72,9 @@ import com.itos.coui.dialog.CouiSingleChoiceItem
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.InputDialog
 import com.itos.coui.dialog.SingleChoiceDialog
-import com.itos.coui.progressbar.ConicGlowProgressBar
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Footer
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
 import com.itos.coui.layout.Scaffold
@@ -549,6 +549,7 @@ internal fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
                 }
             }
         }
+        Footer(text = "点击未就绪项可跳转到对应系统设置。")
     }
 }
 

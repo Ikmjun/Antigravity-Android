@@ -22,7 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.Icon
+import com.itos.coui.icon.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -41,6 +41,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
+import com.itos.coui.chip.Chip
+import com.itos.coui.chip.CouiChipDefaults
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
@@ -187,14 +189,19 @@ internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> 
                             typeOptions.forEach { tp ->
                                 val label = when (tp) { "" -> "全部"; "md" -> "原生卡片"; else -> aiTypeLabel(tp) }
                                 val on = filterType == tp
-                                Box(
-                                    Modifier
-                                        .clip(CouiShape(50.dp, 3f))
-                                        .background(if (on) cs.accent.copy(alpha = 0.14f) else cs.surface)
-                                        .clickable { filterType = tp }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                Chip(
+                                    onClick = { filterType = tp },
+                                    colors = CouiChipDefaults.colors().copy(
+                                        container = if (on) cs.accent.copy(alpha = 0.14f) else cs.surface,
+                                        content = if (on) cs.accent else cs.onSurfaceVariant,
+                                    ),
                                 ) {
-                                    Text(text = label, kind = CouiTextKind.GroupFooter, color = if (on) cs.accent else cs.onSurfaceVariant)
+                                    Text(
+                                        text = label,
+                                        kind = CouiTextKind.Chip,
+                                        color = if (on) cs.accent else cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
                                 }
                             }
                         }
