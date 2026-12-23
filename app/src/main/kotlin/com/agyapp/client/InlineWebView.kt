@@ -263,7 +263,7 @@ internal fun InlineWebViewBlock(
                                 fun probe(delayMs: Long) {
                                     w.postDelayed({
                                         if (!w.isAttachedToWindow) return@postDelayed
-                                        if (isDark) w.evaluateJavascript(DARK_LIFT_JS, null)
+                                        w.evaluateJavascript(if (isDark) DARK_LIFT_JS else LIGHT_DIM_JS, null)
                                         w.evaluateJavascript(MEASURE_HEIGHT_JS) { raw ->
                                             val px = raw?.trim('"')?.toFloatOrNull() ?: 0f
                                             if (px > 0f) {
@@ -333,6 +333,23 @@ internal const val DARK_LIFT_JS = """
     if(bg&&bg.a>0.05&&L(bg)>0.6){var q2=hsl(bg);el.style.setProperty('background-color','hsla('+q2[0].toFixed(0)+','+q2[1].toFixed(0)+'%,26%,0.5)','important');}
   });
   try{return Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);}catch(e){return 0;}
+})()
+"""
+
+/**
+ * 浅色模式色彩矫正：模型常写死淡色文字（淡青/淡灰），在浅色卡片背景上对比不足。
+ * 逐个元素看计算样式：把过浅的文字（亮度 > 0.68）按原色相压到 L=38%。
+ */
+internal const val LIGHT_DIM_JS = """
+(function(){
+  function p(s){var m=s&&s.match(/rgba?\(([^)]+)\)/);if(!m)return null;var a=m[1].split(',').map(parseFloat);return{r:a[0],g:a[1],b:a[2],a:a.length>3?a[3]:1};}
+  function L(c){return (0.2126*c.r+0.7152*c.g+0.0722*c.b)/255;}
+  function hsl(c){var r=c.r/255,g=c.g/255,b=c.b/255,mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2,h=0,s=0;if(mx!==mn){var d=mx-mn;s=l>0.5?d/(2-mx-mn):d/(mx+mn);if(mx===r)h=(g-b)/d+(g<b?6:0);else if(mx===g)h=(b-r)/d+2;else h=(r-g)/d+4;h*=60;}return[h,s*100,l*100];}
+  document.querySelectorAll('body,body *').forEach(function(el){
+    var cs=getComputedStyle(el);
+    var c=p(cs.color);
+    if(c&&c.a>0.05&&L(c)>0.68){var q=hsl(c);el.style.setProperty('color','hsl('+q[0].toFixed(0)+','+q[1].toFixed(0)+'%,38%)','important');}
+  });
 })()
 """
 

@@ -154,9 +154,13 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                     }
                 },
                 actions = {
-                    InlineCardButton(text = "A-", onClick = { textZoom = (textZoom - 10).coerceAtLeast(70) })
-                    InlineCardButton(text = "A+", onClick = { textZoom = (textZoom + 10).coerceAtMost(160) })
-                    InlineCardButton(text = "复制", onClick = { clipboard.setText(AnnotatedString(html)) })
+                    InlineCardMore(
+                        listOf(
+                            "字号 －" to { textZoom = (textZoom - 10).coerceAtLeast(70) },
+                            "字号 ＋" to { textZoom = (textZoom + 10).coerceAtMost(160) },
+                            "复制原文" to { clipboard.setText(AnnotatedString(html)) },
+                        ),
+                    )
                 },
             )
         },
@@ -265,7 +269,7 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                                     fun probe(delayMs: Long) {
                                         w.postDelayed({
                                             if (!w.isAttachedToWindow) return@postDelayed
-                                            if (isDark) w.evaluateJavascript(DARK_LIFT_JS, null)
+                                            w.evaluateJavascript(if (isDark) DARK_LIFT_JS else LIGHT_DIM_JS, null)
                                             w.evaluateJavascript(MEASURE_HEIGHT_JS) { raw ->
                                                 val px = raw?.trim('"')?.toFloatOrNull() ?: 0f
                                                 // CSS px == dp（viewport width=device-width）
