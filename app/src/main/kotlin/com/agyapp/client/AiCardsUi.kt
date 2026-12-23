@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -438,9 +439,21 @@ internal fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mo
         (card.type == "code" && card.data.aiStr("code").lines().size > 12)
     InlineCard(
         modifier.drawWithContent {
+            // 注意：不能在 graphicsLayer.record 块内拿块的 this(GraphicsLayerScope) 当 Density 调 createOutline，
+            // 否则会踩 CanvasDrawScope/LayoutNodeDrawScope 的 getDensity 无限递归 → StackOverflowError 闪退。
+            // 轮廓在录制块外用显式 Density 预先算好，失败则退回 drawRect 兜底。
+            val outline = try {
+                if (size.minDimension > 0f) {
+                    InlineCardShape.createOutline(size, layoutDirection, Density(density, fontScale))
+                } else {
+                    null
+                }
+            } catch (_: Throwable) {
+                null
+            }
             graphicsLayer.record {
                 // 按卡片圆角轮廓铺不透明底；不能 drawRect 整块（会把圆角外四角盖成直角）
-                drawOutline(InlineCardShape.createOutline(size, layoutDirection, this), shareBg)
+                if (outline != null) drawOutline(outline, shareBg) else drawRect(shareBg)
                 this@drawWithContent.drawContent()
             }
             drawLayer(graphicsLayer)
