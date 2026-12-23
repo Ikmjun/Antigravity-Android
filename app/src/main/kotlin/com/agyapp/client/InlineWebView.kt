@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -35,8 +37,11 @@ import kotlin.math.abs
 /** pointerInteropFilter 的手势状态：记录按下点与基线，判断纵向拖动何时交给聊天列表。 */
 private class WvGestureState {
     var downX = 0f
-    var downY = 0f
-    var lastY = 0f
+    /** 该 AndroidView 节点在 Compose 根坐标系里的 top（onGloballyPositioned 更新）。 */
+    var nodeTop = 0f
+    /** 上一帧手指的「屏幕 Y」= ev.y + nodeTop。 */
+    var lastFingerY = 0f
+    var downFingerY = 0f
     var downScrollY = 0
     var handedToScroll = false
     var vertical = false
@@ -135,14 +140,15 @@ internal fun InlineWebViewBlock(
                     // 卡片头用 rowPadding 16dp，内容也要跟它对齐；底部留 16dp，内容就不贴卡片下沿（圆角不会切到内容）
                     .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp)
                     .height(targetH.dp)
+                    .onGloballyPositioned { gesture.nodeTop = it.positionInRoot().y }
                     .pointerInteropFilter { ev ->
                         val w = wvRef.value ?: return@pointerInteropFilter false
                         when (ev.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
                                 gesture.downX = ev.x
-                                val rawY0 = if (ev.rawY.isFinite()) ev.rawY else ev.y
-                                gesture.downY = rawY0
-                                gesture.lastY = rawY0
+                                val fy0 = ev.y + gesture.nodeTop
+                                gesture.downFingerY = fy0
+                                gesture.lastFingerY = fy0
                                 gesture.downScrollY = w.scrollY
                                 gesture.handedToScroll = false
                                 gesture.vertical = false
@@ -152,10 +158,9 @@ internal fun InlineWebViewBlock(
                                 true
                             }
                             MotionEvent.ACTION_MOVE -> {
-                                // 用屏幕坐标 rawY 算位移（节点局部坐标会随列表滚动被"吃掉" → 一卡一卡，见 WebViewZoomScreen 注释）
-                                val rawY = if (ev.rawY.isFinite()) ev.rawY else ev.y
-                                val dyStep = rawY - gesture.lastY
-                                gesture.lastY = rawY
+                                val fingerY = ev.y + gesture.nodeTop
+                                val dyStep = fingerY - gesture.lastFingerY
+                                gesture.lastFingerY = fingerY
                                 val nowMs = ev.eventTime
                                 val dtMs = nowMs - gesture.lastTime
                                 if (dtMs > 0L) {
@@ -165,7 +170,7 @@ internal fun InlineWebViewBlock(
                                 gesture.lastTime = nowMs
                                 if (!gesture.vertical) {
                                     val dx = abs(ev.x - gesture.downX)
-                                    val dyAbs = abs(rawY - gesture.downY)
+                                    val dyAbs = abs(fingerY - gesture.downFingerY)
                                     if (dyAbs > touchSlop && dyAbs > dx * 1.2f) gesture.vertical = true
                                 }
                                 when {

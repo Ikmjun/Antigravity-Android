@@ -42,6 +42,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -60,8 +62,11 @@ import kotlin.math.abs
 /** pointerInteropFilter 的纵向手势状态（与 InlineWebView.kt 里同一套做法）。 */
 private class ZoomGestureState {
     var downX = 0f
-    var downY = 0f
-    var lastY = 0f
+    /** 该 AndroidView 节点在 Compose 根坐标系里的 top（onGloballyPositioned 更新），用来把局部 y 还原成稳定屏幕坐标。 */
+    var nodeTop = 0f
+    /** 上一帧手指的「屏幕 Y」= ev.y + nodeTop。 */
+    var lastFingerY = 0f
+    var downFingerY = 0f
     var handedToScroll = false
     var vertical = false
     var lastTime = 0L
@@ -181,14 +186,17 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(wvHeightDp.dp)
+                        .onGloballyPositioned { gesture.nodeTop = it.positionInRoot().y }
                         .pointerInteropFilter { ev ->
                             val w = wvRef.value ?: return@pointerInteropFilter false
                             when (ev.actionMasked) {
                                 MotionEvent.ACTION_DOWN -> {
                                     gesture.downX = ev.x
-                                    val rawY0 = if (ev.rawY.isFinite()) ev.rawY else ev.y
-                                    gesture.downY = rawY0
-                                    gesture.lastY = rawY0
+                                    // 注意：pointerInteropFilter 的 MotionEvent 是 Compose 从 PointerEvent 重构的，
+                                    // rawY == 局部 y（不是屏幕坐标）；必须用 nodeTop 把局部 y 还原成稳定的屏幕 Y。
+                                    val fy = ev.y + gesture.nodeTop
+                                    gesture.downFingerY = fy
+                                    gesture.lastFingerY = fy
                                     gesture.handedToScroll = false
                                     gesture.vertical = false
                                     gesture.lastTime = ev.eventTime
@@ -197,12 +205,9 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                                     true
                                 }
                                 MotionEvent.ACTION_MOVE -> {
-                                    // 用屏幕坐标 rawY 算手指位移：pointerInteropFilter 给的是节点局部坐标，列表滚走后节点自己
-                                    // 也会移动，局部差值会被"吃掉"（同帧多条 MOVE 时 carry 补偿也算不准 → 一卡一卡）。
-                                    // rawY 不受节点位置影响，永远是真手指位移。
-                                    val rawY = if (ev.rawY.isFinite()) ev.rawY else ev.y
-                                    val dyStep = rawY - gesture.lastY
-                                    gesture.lastY = rawY
+                                    val fingerY = ev.y + gesture.nodeTop
+                                    val dyStep = fingerY - gesture.lastFingerY
+                                    gesture.lastFingerY = fingerY
                                     val nowMs = ev.eventTime
                                     val dtMs = nowMs - gesture.lastTime
                                     if (dtMs > 0L) {
@@ -212,7 +217,7 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                                     gesture.lastTime = nowMs
                                     if (!gesture.vertical) {
                                         val dx = abs(ev.x - gesture.downX)
-                                        val dyAbs = abs(rawY - gesture.downY)
+                                        val dyAbs = abs(fingerY - gesture.downFingerY)
                                         if (dyAbs > touchSlop && dyAbs > dx * 1.2f) gesture.vertical = true
                                     }
                                     when {
