@@ -31,7 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
-import com.itos.coui.theme.CouiIcon as Icon
 import com.itos.coui.theme.CouiText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -89,6 +88,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.itos.coui.checkbox.Checkbox
 import com.itos.coui.effect.CouiStateProgress
 import com.itos.coui.effect.SpotlightDiagnostic
+import com.itos.coui.icon.Icon
 import com.itos.coui.input.isCouiTouchCancelled
 import com.itos.coui.motion.CouiTouchMotion
 import com.itos.coui.motion.couiTouchMotion
@@ -751,9 +751,9 @@ private fun <T> CouiMenuRow(
         }
         item.icon?.let { icon ->
             Icon(
+                modifier = Modifier.size(CouiMenuItemIconSize),
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(CouiMenuItemIconSize),
                 tint = if (item.enabled) item.iconTint ?: textColor else textColor
             )
             Spacer(modifier = Modifier.width(CouiMenuItemIconSpacing))
@@ -767,9 +767,9 @@ private fun <T> CouiMenuRow(
         if (item.children.isNotEmpty()) {
             Spacer(Modifier.width(CouiMenuItemIconSpacing))
             Icon(
+                modifier = Modifier.size(width = 14.dp, height = 24.dp),
                 painter = painterResource(com.itos.coui.R.drawable.coui_pop_up_next),
                 contentDescription = null,
-                modifier = Modifier.size(width = 14.dp, height = 24.dp),
                 tint = onSurfaceColor.copy(alpha = when {
                     !item.enabled -> 0.38f
                     subMenuExpanded -> 1f
@@ -781,9 +781,9 @@ private fun <T> CouiMenuRow(
             // 原厂选择器只在启用时绘制勾，禁用的选中项仍保留行尾空间。
             if (item.enabled) {
                 Icon(
+                    modifier = Modifier.size(24.dp),
                     painter = painterResource(com.itos.coui.R.drawable.coui_menu_selection_checkmark),
                     contentDescription = null,
-                    modifier = Modifier.size(24.dp),
                     tint = onSurfaceColor,
                 )
             } else {

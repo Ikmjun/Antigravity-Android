@@ -42,7 +42,7 @@ dependencies {
 - 仓库配置、工具链要求及完整上手示例见[快速开始](docs/guide/getting-started.md)。
 - 使用 Alpha 预览版或 JitPack 渠道时，按 [JitPack 接入说明](docs/guide/getting-started.md#jitpack)添加依赖。
 - 部分高阶材质、模糊与浮动组件需要更高 Android 版本，详见[兼容要求](docs/guide/compatibility.md#效果门槛)。
-- 通用图标建议优先考虑 Lucide Icons。底栏状态、ColorOS 特有图形和组件推荐图标见[图标选用与接入](docs/components/icons.md)。
+- `Icon` 由核心 `coui` 提供；通用图标建议优先考虑 Lucide Icons，底栏状态、ColorOS 特有图形和可选 `coui-icons` 预置图标见[图标](docs/components/icons.md)。
 
 ### 接入 Material 3
 
@@ -110,7 +110,7 @@ dependencies {
 | [快速开始](docs/guide/getting-started.md)                 | 依赖配置、第一个组件、背景源与常见问题                         |
 | [组件目录](docs/components/README.md)                     | 布局容器、顶栏/底栏、搜索、开关、滑条、弹窗、分段选择器与图标  |
 | [Nav3 页面转场](docs/components/predictive-back.md)       | 为现有返回栈选用 AOSP 或 ChatGPT 转场预设                      |
-| [图标选用与接入](docs/components/icons.md)                | 图标选用建议、`coui-icons` 接入、日夜资源与指定颜色            |
+| [图标](docs/components/icons.md)                          | `Icon` 用法、主题着色、尺寸与可选的 `coui-icons` 日夜资源      |
 | [效果目录](docs/effects/README.md)                        | 背景采样、模糊材质、轮廓光、跟手光、投影、融球与回弹           |
 | [外观与预设](docs/guide/appearance.md)                    | 原生主题、M3 角色映射、主题优先级、插槽与染色规则              |
 | [宿主页面接入](docs/guide/secondary-pages.md)             | 在 Material / 自有布局中组合 COUI、Padding/Insets 与采样源分层 |
@@ -122,6 +122,8 @@ dependencies {
 | [更新记录与版本映射](CHANGELOG.md)                        | 版本变更与旧版命名迁移                                         |
 
 ## 反馈与贡献
+
+Issue、评论和 PR 评审可用中文或英文，PR 标题和正文须用简体中文。Issues, comments, and PR reviews are welcome in Chinese or English. PR titles and descriptions must be in Simplified Chinese.
 
 - 遇到接入或效果问题可先排查[常见问题](docs/guide/getting-started.md#常见问题)。
 - 反馈问题时请附上库版本、Android 版本、复现步骤和相关日志；视觉问题请同时提供截图或录屏。

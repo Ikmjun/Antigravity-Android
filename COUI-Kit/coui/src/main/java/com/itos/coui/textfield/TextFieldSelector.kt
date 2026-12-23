@@ -31,7 +31,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.itos.coui.effect.couiButtonFeedback
-import com.itos.coui.theme.CouiIcon
+import com.itos.coui.icon.Icon
 import com.itos.coui.theme.CouiTheme
 
 private const val SelectorArrowDurationMillis = 400
@@ -116,7 +116,7 @@ fun TextFieldSelector(
                     .couiButtonFeedback(dark, source, enabled, hoverLocked = expanded),
                 contentAlignment = Alignment.Center,
             ) {
-                CouiIcon(
+                Icon(
                     modifier = Modifier
                         .size(24.dp)
                         .graphicsLayer { rotationZ = arrowRotation },

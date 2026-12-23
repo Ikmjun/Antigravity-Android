@@ -2,6 +2,7 @@ package com.itos.coui.motion
 
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -90,7 +91,15 @@ internal class CouiSpring(
             velocity = speed
             onFrame?.invoke(next)
             onUpdate()
+            // SpringAnimation 在 Choreographer.CALLBACK_ANIMATION 中直接写 Compose 状态，
+            // 同步刷出快照通知以免拖到下一帧 CALLBACK_TRAVERSAL 导致 120Hz 下隔帧刷新。
+            Snapshot.sendApplyNotifications()
         }
-        addEndListener { _, cancelled, _, _ -> if (!cancelled) onEnd?.invoke() }
+        addEndListener { _, cancelled, _, _ ->
+            if (!cancelled) {
+                onEnd?.invoke()
+                Snapshot.sendApplyNotifications()
+            }
+        }
     }
 }

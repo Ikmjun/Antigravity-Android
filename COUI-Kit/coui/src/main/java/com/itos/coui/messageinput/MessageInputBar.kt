@@ -70,9 +70,9 @@ import com.itos.coui.effect.CouiFloatingSurface
 import com.itos.coui.effect.LocalCouiContourGlowEnabled
 import com.itos.coui.effect.couiFloatingSurface
 import com.itos.coui.effect.rememberCouiMaterialSettings
+import com.itos.coui.icon.Icon
 import com.itos.coui.layout.ConfigureCouiImeWindow
 import com.itos.coui.shape.CouiShape
-import com.itos.coui.theme.CouiIcon
 import com.itos.coui.theme.CouiTheme
 
 /**
@@ -309,7 +309,7 @@ private fun MessageAction(modifier: Modifier, action: CouiMessageInputAction?, c
     else Modifier.clearAndSetSemantics {}
     val tint = if (!actionEnabled) color.copy(alpha = color.alpha * .38f) else if (pressed) pressedColor else color
     Box(modifier.then(interactionModifier), contentAlignment = Alignment.Center) {
-        CouiIcon(Modifier.size(CouiMessageInputBarDefaults.iconSize).graphicsLayer {
+        Icon(Modifier.size(CouiMessageInputBarDefaults.iconSize).graphicsLayer {
             alpha = presence
             scaleX = CouiMessageInputBarDefaults.hiddenIconScale + (1f - CouiMessageInputBarDefaults.hiddenIconScale) * presence
             scaleY = scaleX

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import com.itos.coui.theme.CouiIcon as Icon
 import com.itos.coui.theme.ProvideCouiContent
 import com.itos.coui.theme.LocalCouiContentColor as LocalContentColor
 import com.itos.coui.theme.LocalCouiTextStyle
@@ -79,6 +78,7 @@ import com.itos.coui.effect.CouiFloatingSurface
 import com.itos.coui.effect.SpotlightPreset
 import com.itos.coui.effect.couiFloatingSurface
 import com.itos.coui.effect.rememberCouiSpotlight
+import com.itos.coui.icon.Icon
 import com.itos.coui.input.CouiSearchRelocationBoundary
 import com.itos.coui.search.CouiSearchBarDefaults
 import com.itos.coui.search.CouiSearchIcon

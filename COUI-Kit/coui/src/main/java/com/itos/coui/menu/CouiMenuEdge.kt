@@ -32,7 +32,7 @@ internal fun rememberCouiMenuEdge(
                 blend = blend,
                 innerGlowAlpha = 0.6f * if (dark) 0.1f else 0.9f,
                 contourGlowEnabled = contourGlowEnabled,
-                lineAlpha = if (dark) 0.60f else 0.66f,
+                lineAlpha = if (dark) 0.50f else 0.66f,
                 themeTint = themeTint,
             ),
         )
@@ -46,7 +46,9 @@ internal class CouiMenuEdge(private val edge: CouiEdge) {
     private var cachedEffect: androidx.compose.ui.graphics.RenderEffect? = null
 
     fun renderEffect(size: Size, density: Float): androidx.compose.ui.graphics.RenderEffect {
-        val effect = edge.renderEffect(size, density, slightDither = true)
+        val effect = edge.renderEffect(
+            size, density, menuSurface = true, innerGlowScale = 0.55f, bottomLineScale = 1.25f,
+        )
         cachedEffect?.let { if (lastEdge === effect) return it }
         return effect.asComposeRenderEffect().also {
             lastEdge = effect

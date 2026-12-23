@@ -60,6 +60,8 @@ import com.itos.coui.effect.rememberCouiSpotlight
 import com.itos.coui.motion.couiPressMotion
 import com.itos.coui.motion.rememberCouiPressMotion
 import com.itos.coui.shape.CouiCapsuleShape
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.rememberCouiTextStyle
 import kotlin.math.PI
 
 /**
@@ -81,7 +83,7 @@ fun ChipTab(
     enabled: Boolean = true,
     icon: (@Composable () -> Unit)? = null,
     contentColor: Color = CouiChipTabDefaults.contentColor(dark, enabled),
-    textStyle: TextStyle = CouiChipTabDefaults.themeTextStyle(),
+    textStyle: TextStyle = rememberCouiTextStyle(CouiTextKind.Chip),
     contourGlowEnabled: Boolean = LocalCouiContourGlowEnabled.current,
     renderer: CouiFloatingRenderer = remember { CouiFloatingRenderer.standalone() },
     selectedColor: Color? = null,
@@ -263,6 +265,9 @@ private class ChipSelectionAlpha(selected: Boolean) {
         addUpdateListener { _, position, _ -> value = position }
     }
 
-    fun select(selected: Boolean) { animation.animateToFinalPosition(if (selected) 1f else 0f) }
+    fun select(selected: Boolean) {
+        val target = if (selected) 1f else 0f
+        if (animation.isRunning || value != target) animation.animateToFinalPosition(target)
+    }
     fun dispose() { animation.cancel() }
 }

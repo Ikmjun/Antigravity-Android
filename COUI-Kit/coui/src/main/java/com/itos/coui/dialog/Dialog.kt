@@ -38,6 +38,9 @@ import com.itos.coui.button.ButtonContent
 import com.itos.coui.button.CouiButtonColors
 import com.itos.coui.button.CouiButtonDefaults
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
+import com.itos.coui.text.rememberCouiTextStyle
 
 /** 弹窗操作层级，与 [CouiButtonStyle] 为同一类型。 */
 typealias CouiDialogActionStyle = CouiButtonStyle
@@ -195,7 +198,7 @@ internal fun DialogActions(
     onMultipleRows: (Boolean) -> Unit = {},
 ) {
     val density = LocalDensity.current
-    val textStyle = rememberDialogTextStyle(DialogTextKind.Button)
+    val textStyle = rememberCouiTextStyle(CouiTextKind.Button)
     val measurer = rememberTextMeasurer()
     val scroll = rememberScrollState()
     val secondaryColors = CouiButtonDefaults.dialogSecondaryColors(colors.action, colors.disabledAction, dark, material, themeTint)
@@ -283,7 +286,6 @@ private fun DialogActionButton(action: CouiDialogAction, colors: CouiDialogActio
     ButtonContent(
         modifier = modifier.heightIn(min = if (multiline) CouiDialogDefaults.multilineButtonHeight
             else CouiDialogDefaults.buttonHeight),
-        text = action.text,
         onClick = { if (interactive && action.enabled) action.onClick() },
         enabled = action.enabled,
         dark = dark,
@@ -291,5 +293,11 @@ private fun DialogActionButton(action: CouiDialogAction, colors: CouiDialogActio
         material = material,
         colors = colors,
         consumeDrag = !scrollable,
-    )
+    ) {
+        Text(
+            text = action.text,
+            kind = CouiTextKind.Button,
+            color = if (action.enabled) colors.content else colors.disabledContent,
+        )
+    }
 }

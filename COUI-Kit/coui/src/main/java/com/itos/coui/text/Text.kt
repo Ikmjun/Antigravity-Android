@@ -12,7 +12,9 @@ import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,14 +51,35 @@ enum class CouiTextKind(internal val size: Float, internal val family: String, i
 
     /** 底部面板的居中标题，默认单行省略。 */
     SheetTitle(18f, "sans-serif-medium", 550),
+
+    /** 胶囊按钮与弹窗操作文案，默认居中且最多两行省略，字号按原厂规则限幅至 1.35x。 */
+    Button(16f, "sans-serif-medium", 500),
+
+    /** Chip 与 ChipTab 的单行标签，默认居中，超宽时在末尾省略。 */
+    Chip(14f, "sans-serif", 500),
 }
+
+// 标签沿用 ChipTab 的自然行高，保留 Compose 字体族和原始 sp 字号。
+internal val ChipLabelTextStyle = TextStyle(
+    fontFamily = FontFamily.SansSerif,
+    fontWeight = FontWeight(CouiTextKind.Chip.weight),
+    fontSize = CouiTextKind.Chip.size.sp,
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+)
 
 /** 系统资源决定排版；列表项标题和说明文字默认起始对齐。 */
 @Composable
 fun Text(modifier: Modifier = Modifier, text: String, kind: CouiTextKind, color: Color = Color.Unspecified,
     onLineCount: (Int) -> Unit = {}, textAlign: TextAlign? = null,
-    maxLines: Int = if (kind == CouiTextKind.SheetTitle) 1 else Int.MAX_VALUE,
-    overflow: TextOverflow = if (kind == CouiTextKind.SheetTitle) TextOverflow.Ellipsis else TextOverflow.Clip) {
+    maxLines: Int = when (kind) {
+        CouiTextKind.SheetTitle, CouiTextKind.Chip -> 1
+        CouiTextKind.Button -> 2
+        else -> Int.MAX_VALUE
+    },
+    overflow: TextOverflow = when (kind) {
+        CouiTextKind.SheetTitle, CouiTextKind.Button, CouiTextKind.Chip -> TextOverflow.Ellipsis
+        else -> TextOverflow.Clip
+    }) {
     val style = rememberCouiTextStyle(kind)
     BasicText(text, modifier,
         style = style.copy(color = color.takeOrElse { CouiTheme.contentColor },
@@ -69,7 +92,13 @@ fun Text(modifier: Modifier = Modifier, text: String, kind: CouiTextKind, color:
 }
 
 @Composable
-fun rememberCouiTextStyle(kind: CouiTextKind): TextStyle = rememberCouiTextStyle(kind, kind.weight)
+fun rememberCouiTextStyle(kind: CouiTextKind): TextStyle {
+    if (kind == CouiTextKind.Chip) {
+        val family = CouiTheme.typography.chipLabelFontFamily ?: return ChipLabelTextStyle
+        return remember(family) { ChipLabelTextStyle.copy(fontFamily = family) }
+    }
+    return rememberCouiTextStyle(kind, kind.weight)
+}
 
 @Composable
 internal fun rememberCouiSystemTextStyle(kind: CouiTextKind, size: Float = kind.size): TextStyle {
@@ -85,14 +114,25 @@ internal fun rememberCouiSystemTextStyle(kind: CouiTextKind, size: Float = kind.
 private fun rememberCouiTextStyle(kind: CouiTextKind, weight: Int, size: Float = kind.size): TextStyle {
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
-    val family = if (kind == CouiTextKind.SheetTitle) CouiTheme.typography.dialogTitleFontFamily else null
+    val family = when (kind) {
+        CouiTextKind.SheetTitle -> CouiTheme.typography.dialogTitleFontFamily
+        CouiTextKind.Button -> CouiTheme.typography.dialogButtonFontFamily
+        else -> null
+    }
     val themedTypeface = family?.let {
-        LocalFontFamilyResolver.current.resolve(it, FontWeight(weight), fontSynthesis = FontSynthesis.None).value as Typeface
+        LocalFontFamilyResolver.current.resolve(it, FontWeight(weight), fontSynthesis = FontSynthesis.None).value as? Typeface
     }
     return remember(kind, weight, size, configuration, density, themedTypeface) {
         val typeface = themedTypeface ?: Typeface.create(Typeface.create(kind.family, Typeface.NORMAL), weight, false)
-        val pixels = if (kind == CouiTextKind.ItemValue) size * density.density
-            else with(density) { size.sp.toPx().roundToInt().toFloat() }
+        val pixels = when (kind) {
+            CouiTextKind.ItemValue -> size * density.density
+            CouiTextKind.Button -> couiAdaptFontSize(
+                with(density) { size.sp.toPx() }.roundToInt().toFloat(),
+                configuration,
+                1.35f,
+            )
+            else -> with(density) { size.sp.toPx().roundToInt().toFloat() }
+        }
         val style = couiTextStyle(typeface, weight, pixels, couiLineSpacing(kind),
             includeFontPadding = kind != CouiTextKind.TopBar && kind != CouiTextKind.HomeTitle,
             density = density)
@@ -105,8 +145,9 @@ internal fun couiLineSpacing(kind: CouiTextKind): Float = when (kind) {
     CouiTextKind.GroupFooter -> if (Build.VERSION.SDK_INT >= 35) 1.143f else 1f
     CouiTextKind.ItemTitle -> if (Build.VERSION.SDK_INT >= 35) 1.158f else 1.05f
     CouiTextKind.TopBar, CouiTextKind.SheetTitle -> if (Build.VERSION.SDK_INT >= 35) 1.1429f else 1.15f
+    CouiTextKind.Button -> if (Build.VERSION.SDK_INT >= 35) 1.1579f else 1.2f
     CouiTextKind.ItemSummary -> if (Build.VERSION.SDK_INT >= 35) 1.1739f else 1.1f
-    CouiTextKind.HomeTitle -> 1f
+    CouiTextKind.HomeTitle, CouiTextKind.Chip -> 1f
     CouiTextKind.Search -> if (Build.VERSION.SDK_INT >= 35) 1.1321f else 1.1f
     CouiTextKind.ItemValue -> if (Build.VERSION.SDK_INT >= 35) 1.2245f else 1.1f
 }

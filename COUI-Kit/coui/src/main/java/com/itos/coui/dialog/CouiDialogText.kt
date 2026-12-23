@@ -18,10 +18,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
-import com.itos.coui.text.couiAdaptFontSize
 import com.itos.coui.text.couiTextStyle
 import com.itos.coui.theme.CouiTheme
 
@@ -30,7 +28,6 @@ internal enum class DialogTextKind(internal val size: Float, internal val family
     Title(18f, "sans-serif-semibold", 550),
     Message(13f, "sans-serif", 400),
     Loading(14f, "sans-serif", 400),
-    Button(16f, "sans-serif-medium", 500),
     Input(15f, "sans-serif", 400),
     Counter(10f, "sans-serif", 400),
 }
@@ -44,8 +41,6 @@ internal fun DialogText(modifier: Modifier = Modifier, text: String, kind: Dialo
     BasicText(text, modifier.then(if (kind == DialogTextKind.Title) Modifier.semantics { heading() } else Modifier),
         style = style.copy(color = color,
             textAlign = textAlign ?: if ((lines?.intValue ?: 1) > 1) TextAlign.Start else TextAlign.Center),
-        maxLines = if (kind == DialogTextKind.Button) 2 else Int.MAX_VALUE,
-        overflow = if (kind == DialogTextKind.Button) TextOverflow.Ellipsis else TextOverflow.Clip,
         onTextLayout = {
             if (lines != null) lines.intValue = it.lineCount
             onLineCount(it.lineCount)
@@ -60,7 +55,6 @@ internal fun rememberDialogTextStyle(kind: DialogTextKind): TextStyle {
     val family = when (kind) {
         DialogTextKind.Title -> typography.dialogTitleFontFamily
         DialogTextKind.Message, DialogTextKind.Loading -> typography.dialogMessageFontFamily
-        DialogTextKind.Button -> typography.dialogButtonFontFamily
         DialogTextKind.Input -> typography.dialogInputFontFamily
         DialogTextKind.Counter -> typography.dialogCounterFontFamily
     }
@@ -70,15 +64,10 @@ internal fun rememberDialogTextStyle(kind: DialogTextKind): TextStyle {
     }
     return remember(kind, configuration, density, themedTypeface) {
         val typeface = themedTypeface ?: Typeface.create(Typeface.create(kind.family, Typeface.NORMAL), kind.weight, false)
-        val pixels = couiTextSize(kind, configuration) { with(density) { it.sp.toPx() } }
+        val pixels = with(density) { kind.size.sp.toPx() }.roundToInt().toFloat()
         couiTextStyle(typeface, kind.weight, pixels, couiLineSpacing(kind, configuration),
             includeFontPadding = true, density = density)
     }
-}
-
-private fun couiTextSize(kind: DialogTextKind, configuration: Configuration, spToPx: (Float) -> Float): Float {
-    val pixels = spToPx(kind.size).roundToInt().toFloat()
-    return if (kind == DialogTextKind.Button) couiAdaptFontSize(pixels, configuration, 1.35f) else pixels
 }
 
 private fun couiLineSpacing(kind: DialogTextKind, configuration: Configuration): Float = when (kind) {
@@ -86,7 +75,6 @@ private fun couiLineSpacing(kind: DialogTextKind, configuration: Configuration):
         1.2f else if (Build.VERSION.SDK_INT >= 35) 1.1429f else 1.15f
     DialogTextKind.Message -> if (Build.VERSION.SDK_INT >= 35) 1.1739f else 1.1f
     DialogTextKind.Loading -> if (Build.VERSION.SDK_INT >= 35) 1.2245f else 1.1f
-    DialogTextKind.Button -> if (Build.VERSION.SDK_INT >= 35) 1.1579f else 1.2f
     DialogTextKind.Input -> if (Build.VERSION.SDK_INT >= 35) 1.1321f else 1.1f
     DialogTextKind.Counter -> 1f
 }

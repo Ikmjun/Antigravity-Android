@@ -1,5 +1,6 @@
 package com.itos.coui.topappbar
 
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.Composable
@@ -8,6 +9,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
@@ -54,6 +56,9 @@ class CouiCollapsingAppBarState internal constructor(rangePx: Float, initialFrac
     private var logicalOffset = offsetPx
     internal var searchLocked = false
     internal var canScroll: () -> Boolean = { true }
+    internal var canScrollBackward: () -> Boolean = { false }
+    internal var keepCollapsedOnSearchExit by mutableStateOf(false)
+        private set
     private var snap: SpringAnimation? = null
     private var contentSnap: SpringAnimation? = null
     private var searching = initialSearching
@@ -83,7 +88,15 @@ class CouiCollapsingAppBarState internal constructor(rangePx: Float, initialFrac
             return Offset(0f, consume(available.y))
         }
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (searchLocked || available.y <= 0f) return Offset.Zero
+            if (searchLocked) {
+                // 搜索退场期间若直接筛选的原正文已向下滚离顶部，立刻折回折叠态，避免展开标题压住内容并丢失渐进模糊。
+                if (!searching && logicalOffset < rangePx && canScrollBackward()) {
+                    keepCollapsedOnSearchExit = true
+                    animateOffset(rangePx, animateContent = true)
+                }
+                return Offset.Zero
+            }
+            if (available.y <= 0f) return Offset.Zero
             return Offset(0f, consume(available.y))
         }
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
@@ -143,10 +156,18 @@ class CouiCollapsingAppBarState internal constructor(rangePx: Float, initialFrac
 
     internal fun updateSearch(expanded: Boolean, locked: Boolean) {
         searchLocked = locked
+        if (!locked) keepCollapsedOnSearchExit = false
         if (searching == expanded) return
         searching = expanded
-        if (expanded) restoreOffset = if (offsetPx >= rangePx) rangePx else 0f
-        animateOffset(if (expanded) rangePx else restoreOffset, animateContent = true)
+        if (expanded) {
+            keepCollapsedOnSearchExit = false
+            restoreOffset = if (offsetPx >= rangePx) rangePx else 0f
+            animateOffset(rangePx, animateContent = true)
+        } else {
+            val keepCollapsed = restoreOffset >= rangePx || canScrollBackward()
+            keepCollapsedOnSearchExit = locked && keepCollapsed
+            animateOffset(if (keepCollapsed) rangePx else restoreOffset, animateContent = true)
+        }
     }
 
     internal fun updateRange(density: Density, hasSearchBar: Boolean = this.hasSearchBar,
@@ -161,7 +182,7 @@ class CouiCollapsingAppBarState internal constructor(rangePx: Float, initialFrac
         if (range == rangePx) return
         val fraction = logicalOffset / rangePx
         val restore = restoreOffset / rangePx
-        dispose()
+        cancelAnimations()
         rangePx = range
         // 配置重测后采用已接受的逻辑位置，不能保留已取消弹簧的中间坐标。
         offsetPx = fraction * range
@@ -170,17 +191,44 @@ class CouiCollapsingAppBarState internal constructor(rangePx: Float, initialFrac
         restoreOffset = restore * range
     }
     internal fun saveState() = listOf(logicalOffset / rangePx, restoreOffset / rangePx, if (searching) 1f else 0f)
-    internal fun dispose() { snap?.cancel(); snap = null; contentSnap?.cancel(); contentSnap = null }
+    private fun cancelAnimations() { snap?.cancel(); snap = null; contentSnap?.cancel(); contentSnap = null }
+    internal fun dispose() {
+        cancelAnimations()
+        keepCollapsedOnSearchExit = false
+    }
 }
 
 @Composable
-fun rememberCouiCollapsingAppBarState(canScroll: () -> Boolean = { true }): CouiCollapsingAppBarState {
+fun rememberCouiCollapsingAppBarState(canScroll: () -> Boolean = { true }): CouiCollapsingAppBarState =
+    rememberCouiCollapsingAppBarState(canScroll = canScroll, canScrollBackward = { false })
+
+/**
+ * 绑定标准滚动状态，同时读取可滚动范围与是否已滚离顶部。
+ * 搜索期间允许直接滚动原正文时应使用此入口，避免退出搜索后误恢复展开态。
+ * 依赖 [scrollState] 准确上报 `canScrollForward` 与 `canScrollBackward`（标准 `ScrollState`、`LazyListState` 等均满足）。
+ */
+@Composable
+fun rememberCouiCollapsingAppBarState(scrollState: ScrollableState): CouiCollapsingAppBarState =
+    rememberCouiCollapsingAppBarState(
+        canScroll = { scrollState.canScrollForward || scrollState.canScrollBackward },
+        canScrollBackward = { scrollState.canScrollBackward },
+    )
+
+@Composable
+private fun rememberCouiCollapsingAppBarState(
+    canScroll: () -> Boolean,
+    canScrollBackward: () -> Boolean,
+): CouiCollapsingAppBarState {
     val density = LocalDensity.current
     val range = with(density) { CouiCollapsingAppBarDefaults.titleHeight.roundToPx().toFloat() }
     val saver = listSaver<CouiCollapsingAppBarState, Float>(save = { it.saveState() },
         restore = { CouiCollapsingAppBarState(range, it[0], it[1], it[2] > 0f) })
     val state = rememberSaveable(saver = saver) { CouiCollapsingAppBarState(range, 0f) }
-    SideEffect { state.updateRange(density); state.canScroll = canScroll }
+    SideEffect {
+        state.updateRange(density)
+        state.canScroll = canScroll
+        state.canScrollBackward = canScrollBackward
+    }
     DisposableEffect(state) { onDispose { state.dispose() } }
     return state
 }

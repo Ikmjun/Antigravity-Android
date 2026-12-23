@@ -2,11 +2,15 @@ package com.itos.coui.button
 
 import android.graphics.BlendMode
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -14,13 +18,15 @@ import com.itos.coui.effect.CouiFloatingMaterial
 import com.itos.coui.effect.resolveCouiThemeTint
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.shape.CouiShape
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.rememberCouiTextStyle
 import com.itos.coui.theme.CouiTheme
 
 /** COUI 胶囊操作按钮的视觉层级，对应原厂 `COUIButton.ButtonType` 的主、次与透明三档。 */
 enum class CouiButtonStyle { Secondary, Primary, Transparent }
 
 /**
- * [Button] 的表面与文字配色角色。
+ * [Button] 的表面与内容配色角色。
  * 省略颜色覆盖时由 [CouiButtonDefaults.primaryColors]、[CouiButtonDefaults.secondaryColors]
  * 或 [CouiButtonDefaults.transparentColors] 按主题解析。
  */
@@ -32,13 +38,23 @@ data class CouiButtonColors(
     val disabledContent: Color,
 )
 
-/** [Button] 的固定度量、形状与主题配色预设。 */
+/** [Button] 的固定度量、形状、默认排版与主题配色预设。 */
 object CouiButtonDefaults {
     /** 单行按钮的默认最小宽高。 */
     val minHeight = 44.dp
 
-    /** 按钮文字两侧的水平内边距。 */
+    /** 按钮文字两侧的默认水平内边距。 */
     val horizontalPadding = 12.dp
+
+    /** 按钮默认内容内边距（水平 `12.dp`、垂直 `4.dp`）；纯图标正圆按钮可传入 `PaddingValues(0.dp)`。 */
+    val contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 4.dp)
+
+    /** 按钮内容槽默认排版，与 [CouiTextKind.Button] 同源并默认居中对齐。 */
+    @Composable
+    fun textStyle(): TextStyle {
+        val base = rememberCouiTextStyle(CouiTextKind.Button)
+        return remember(base) { base.copy(textAlign = TextAlign.Center) }
+    }
 
     /** COUIButton 自动圆角：等宽高为圆，其他尺寸采用项目平滑胶囊。 */
     val shape: Shape = object : Shape {

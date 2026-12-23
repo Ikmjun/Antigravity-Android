@@ -1,5 +1,6 @@
 package com.itos.coui.effect
 
+import android.graphics.Paint
 import android.graphics.RuntimeShader
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.geometry.Size
@@ -7,6 +8,28 @@ import androidx.compose.ui.graphics.Color
 
 /** 独立轮廓预设；Button / CircleButton 分别使用胶囊 / 圆形 Drawable，Panel 使用面板预设。 */
 enum class CouiContourStyle { Menu, Dialog, Button, Panel, CircleButton }
+
+/** 固定轮廓在布局或材质变化时更新。每个绘制节点持有独立的画笔和着色器输入快照。 */
+@RequiresApi(33)
+internal class CouiDrawableContour(private val style: CouiContourStyle) {
+    private val input = RuntimeShader("uniform shader contour; half4 main(float2 p) { return contour.eval(p); }")
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = input }
+
+    fun update(size: Size, density: Float, radiusPx: Float, cornerWeight: Float,
+        innerGlowAlpha: Float, lineAlpha: Float, lineWidthPx: Float,
+        bottomRadiusPx: Float = radiusPx, innerGlowScale: Float = 1f) {
+        synchronized(programs) {
+            val program = programs.getOrPut(style) { CouiContour(style = style) }
+            // setInputShader 绑定此刻的 native shader；其他节点更新同一程序不会改写已绑定的 uniform。
+            input.setInputShader("contour", program.shader(size, density, radiusPx, cornerWeight,
+                Color.Transparent, innerGlowAlpha, lineAlpha, 1f, lineWidthPx, bottomRadiusPx, innerGlowScale))
+        }
+    }
+
+    private companion object {
+        val programs = mutableMapOf<CouiContourStyle, CouiContour>()
+    }
+}
 
 /**
  * 在实际半透明表面上绘制轮廓与内晕, 不采样系统 Window 背景。
@@ -132,18 +155,14 @@ private const val CouiContourShader = CouiMaterialShaderFunctions + CouiContourS
             float innerCorner = rectData.pos.y - u_shadowArray[8] < 0.0 ? uBottomRadius : u_commonArray[6];
             half4 color = half4(blendMenuInnerGlow(rectData, surface, d, fragCoord, innerCorner));
             if (dot(rectData.pos, rectData.pos) >= EPS) {
-                color = blendEdge(rectData, color, half4(1.0), d, 1.0);
+                color = blendEdge(rectData, color, half4(1.0), d, 0.0);
             }
             return mix(surface, color, uEffectAlpha) * coverage;
         }
         half4 color = half4(blendMenuInnerGlow(rectData, surface, d, fragCoord));
         // 小尺寸窗口中心可能进入描边带, 此处没有周长方向, 避免原公式 normalize(0)。
         if (dot(rectData.pos, rectData.pos) >= EPS) {
-            // 直边保留菜单原有描边分布, 仅在最外侧圆角段淡出, 不从中心重复衰减。
-            // 零圆角也保留一个像素的淡出带, 避免 smoothstep 的两端重合。
-            float fadeStart = max(rectData.halfSize.x - max(rectData.coner, 1.0), rectData.halfSize.x * 0.5);
-            float lineFade = smoothstep(rectData.halfSize.x, fadeStart, abs(rectData.pos.x));
-            color = blendEdge(rectData, color, surface, d, lineFade);
+            color = blendEdge(rectData, color, surface, d, max(rectData.coner, 1.0));
         }
         // 将提亮量装入白光 SrcOver 覆盖率, 避免亮后景暗边或白色半透明表面的描边被限幅吃掉。
         float3 light = max(color.rgb - surface.rgb, float3(0.0)) / max(float3(1.0) - surface.rgb, float3(EPS));

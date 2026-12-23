@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 
 object CouiSliderDefaults {
     fun colors(primary: Color, dark: Boolean, enabled: Boolean = true): CouiSliderColors {
-        val inactive = Color(if (dark) 0x33ffffff else 0x1f000000)
+        val inactive = inactiveTrackColor(dark)
         return CouiSliderColors(
             activeTrack = if (enabled) primary else inactive,
             inactiveTrack = inactive,
@@ -14,4 +14,6 @@ object CouiSliderDefaults {
             thumbShadow = Color(if (dark) 0x40000000 else 0x1a000000),
         )
     }
+
+    internal fun inactiveTrackColor(dark: Boolean): Color = Color(if (dark) 0x33FFFFFF else 0x1F000000)
 }

@@ -19,7 +19,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import com.itos.coui.theme.CouiIcon as Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -73,6 +72,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.inset
 import com.itos.coui.effect.couiFloatingPair
 import com.itos.coui.effect.couiToolbarFeedback
+import com.itos.coui.icon.Icon
 import com.itos.coui.input.CouiSearchRelocationBoundary
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.motion.rememberCouiPressMotion
@@ -189,20 +189,22 @@ fun SearchBar(
             alpha = (f / .2f).coerceIn(0f, 1f), visible = state.active)
     }
     val contour = LocalCouiContourGlowEnabled.current
+    val retainExitShadow = state.active && !state.expanded && state.retainScrollShadow() && shadowProgress > .5f
     var normalShadow by remember { mutableFloatStateOf(shadowProgress) }
-    if (!state.active) SideEffect { normalShadow = shadowProgress }
+    if (!state.active || retainExitShadow) SideEffect { normalShadow = shadowProgress }
     // 首页在搜索弹簧期间暂停滚动投影回调；不能用搜索主动折叠产生的 offset 提前点亮投影。
-    val retainedShadow = if (state.active) normalShadow else shadowProgress
-    val keepScrollShadow = if (state.active) retainedShadow >= 1f || (state.expanded && retainedShadow > .5f)
-        else retainedShadow > .5f
+    val retainedShadow = if (state.active && !retainExitShadow) normalShadow else shadowProgress
+    val keepScrollShadow = if (state.active) {
+        retainExitShadow || retainedShadow >= 1f || (state.expanded && retainedShadow > .5f)
+    } else retainedShadow > .5f
     val drop = if (keepScrollShadow) retainedShadow.coerceIn(0f, 1f)
         else ((state.widthProgress - .8f) / .2f).coerceIn(0f, 1f)
     val baseShadow = CouiTopAppBarButtonDefaults.shadow(dark, true, density.density, contour, search = true, alphaScale = drop)
     val shadow = baseShadow.copy(causticColor = baseShadow.causticColor.copy(alpha = baseShadow.causticColor.alpha * drop))
     val surfaceModifier = if (Build.VERSION.SDK_INT >= 34 && renderer != null) {
-        val material = CouiTopAppBarButtonDefaults.systemMaterial(dark, true).copy(
-            extension = with(density) { 4.dp.roundToPx() }, themeTint = themeTint,
-        )
+        val material = CouiTopAppBarButtonDefaults.themedMaterial(
+            dark, true, CouiTheme.colorSchemeFor(dark).barMaterialBase, themeTint,
+        ).copy(extension = with(density) { 4.dp.roundToPx() })
         Modifier.couiFloatingPair(
             backdrop, renderer, listOf(material.copy(index = 1), material),
             listOf(shadow, shadow), listOf(shape, shape), listOf(bodyLayer, cancelLayer), contour,

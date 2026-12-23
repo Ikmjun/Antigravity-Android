@@ -5,7 +5,11 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -30,10 +34,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import com.itos.coui.backdrop.CouiBackdrop
-import com.itos.coui.dialog.DialogText
-import com.itos.coui.dialog.DialogTextKind
 import com.itos.coui.effect.CouiContour
 import com.itos.coui.effect.CouiContourStyle
 import com.itos.coui.effect.CouiFloatingRenderer
@@ -48,19 +49,81 @@ import com.itos.coui.motion.couiPressMotion
 import com.itos.coui.motion.couiTouchMotion
 import com.itos.coui.motion.rememberCouiPressMotion
 import com.itos.coui.motion.rememberCouiTouchMotion
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
+import com.itos.coui.theme.ProvideCouiContent
 
 /**
- * 可在页面中直接使用的 COUI 胶囊文字按钮，点击时调用 [onClick]。
- * 复用项目平滑胶囊、按压形变、轮廓光与跟手光；[text] 不能为空白，否则在入口抛出 `IllegalArgumentException`。
+ * 可在页面中直接使用的 COUI 胶囊操作按钮，点击时调用 [onClick]。
+ * 复用项目平滑胶囊（等宽高呈正圆）、按压形变、轮廓光与跟手光；内容槽 [content] 位于居中对齐的 `RowScope` 中，
+ * 自动提供当前启用/禁用态内容色与 [CouiButtonDefaults.textStyle] 按钮排版（原生与 Material 3 主题均可直接放置
+ * `com.itos.coui.icon.Icon`，文字可使用 `com.itos.coui.text.Text(text = ..., kind = CouiTextKind.Button)` 或读取
+ * `LocalCouiContentColor`/`LocalCouiTextStyle`；启用 Material 3 适配时也可直接放置 Material 3 `Text`/`Icon`）。
+ * 纯图标按钮请为内部图标提供无障碍描述，并可传 `contentPadding = PaddingValues(0.dp)` 以保持等宽高正圆且不挤压图标。
+ *
  * 拖动位移越过系统触摸阈值后，按钮会主动接管移动以完成形变并阻止父级页面跟随滚动，同时取消本次点击；
  * 阈值内的轻触正常触发 [onClick]，按钮外空白区域仍可正常滚动页面。
  *
  * [backdrop] 为空时使用普通填色（API 31+，API 33+ 叠加轮廓光与跟手光）；
  * 传入不含本按钮的不透明兄弟背景源 [backdrop] 时，按钮自身启用原厂实时背景模糊材质（要求 API 34+，低版本抛出 `IllegalStateException`）：
  * `Primary` 按 [colors] 的表面色叠加强调模糊，`Secondary` 与 `Transparent` 使用原厂中性玻璃预设并按 [themeTint] 染色
- * （[themeTint] 传 `Color.Transparent` 可关闭染色，`Primary` 与无 [backdrop] 模式忽略），文字色始终由 [colors] 控制。
+ * （[themeTint] 传 `Color.Transparent` 可关闭染色，`Primary` 与无 [backdrop] 模式忽略），内容色始终由 [colors] 控制。
  */
+@Composable
+fun Button(
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    backdrop: CouiBackdrop? = null,
+    dark: Boolean = CouiTheme.isDark,
+    style: CouiButtonStyle = CouiButtonStyle.Secondary,
+    themeTint: Color = CouiTheme.materialTintFor(dark),
+    colors: CouiButtonColors = when (style) {
+        CouiButtonStyle.Primary -> CouiButtonDefaults.primaryColors(dark)
+        CouiButtonStyle.Secondary -> CouiButtonDefaults.secondaryColors(dark)
+        CouiButtonStyle.Transparent -> CouiButtonDefaults.transparentColors(dark)
+    },
+    contentPadding: PaddingValues = CouiButtonDefaults.contentPadding,
+    content: @Composable RowScope.() -> Unit,
+) {
+    check(backdrop == null || Build.VERSION.SDK_INT >= 34) { "按钮背景模糊材质要求 Android 14 或更高版本" }
+    if (backdrop != null && Build.VERSION.SDK_INT >= 34) {
+        BackdropButtonContent(
+            modifier = modifier,
+            onClick = onClick,
+            enabled = enabled,
+            backdrop = backdrop,
+            dark = dark,
+            style = style,
+            themeTint = themeTint,
+            colors = colors,
+            contentPadding = contentPadding,
+            content = content,
+        )
+    } else {
+        ButtonContent(
+            modifier = modifier,
+            onClick = onClick,
+            enabled = enabled,
+            dark = dark,
+            style = style,
+            material = false,
+            colors = colors,
+            consumeDrag = true,
+            contentPadding = contentPadding,
+            content = content,
+        )
+    }
+}
+
+/**
+ * 胶囊文字按钮过渡重载；请改用带尾随 `content` 槽位的 [Button]。
+ * [text] 不能为空白，否则在入口抛出 `IllegalArgumentException`。
+ */
+@Deprecated(
+    message = "请改用带尾随 content 槽位的 Button；纯文字可在槽位中使用 com.itos.coui.text.Text(text = ..., kind = CouiTextKind.Button) 或 Material 3 Text。",
+)
 @Composable
 fun Button(
     modifier: Modifier = Modifier,
@@ -78,30 +141,20 @@ fun Button(
     },
 ) {
     require(text.isNotBlank()) { "按钮文案不能为空" }
-    check(backdrop == null || Build.VERSION.SDK_INT >= 34) { "按钮背景模糊材质要求 Android 14 或更高版本" }
-    if (backdrop != null && Build.VERSION.SDK_INT >= 34) {
-        BackdropButtonContent(
-            modifier = modifier,
+    Button(
+        modifier = modifier,
+        onClick = onClick,
+        enabled = enabled,
+        backdrop = backdrop,
+        dark = dark,
+        style = style,
+        themeTint = themeTint,
+        colors = colors,
+    ) {
+        Text(
             text = text,
-            onClick = onClick,
-            enabled = enabled,
-            backdrop = backdrop,
-            dark = dark,
-            style = style,
-            themeTint = themeTint,
-            colors = colors,
-        )
-    } else {
-        ButtonContent(
-            modifier = modifier,
-            text = text,
-            onClick = onClick,
-            enabled = enabled,
-            dark = dark,
-            style = style,
-            material = false,
-            colors = colors,
-            consumeDrag = true,
+            kind = CouiTextKind.Button,
+            color = if (enabled) colors.content else colors.disabledContent,
         )
     }
 }
@@ -111,7 +164,6 @@ fun Button(
 @Composable
 private fun BackdropButtonContent(
     modifier: Modifier,
-    text: String,
     onClick: () -> Unit,
     enabled: Boolean,
     backdrop: CouiBackdrop,
@@ -119,6 +171,8 @@ private fun BackdropButtonContent(
     style: CouiButtonStyle,
     themeTint: Color,
     colors: CouiButtonColors,
+    contentPadding: PaddingValues,
+    content: @Composable RowScope.() -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
     val motion = rememberCouiTouchMotion(enabled)
@@ -185,18 +239,20 @@ private fun BackdropButtonContent(
         contentAlignment = Alignment.Center,
         propagateMinConstraints = true,
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .drawWithContent { contentLayer.record { this@drawWithContent.drawContent() } }
                 .couiButtonFeedback(dark, source, enabled, pressFeedback = false)
-                .padding(horizontal = CouiButtonDefaults.horizontalPadding, vertical = 4.dp),
-            contentAlignment = Alignment.Center,
+                .padding(contentPadding),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            DialogText(
-                text = text,
-                kind = DialogTextKind.Button,
+            ProvideCouiContent(
                 color = if (enabled) colors.content else colors.disabledContent,
-            )
+                textStyle = CouiButtonDefaults.textStyle(),
+            ) {
+                content()
+            }
         }
     }
 }
@@ -209,7 +265,6 @@ private fun BackdropButtonContent(
 @Composable
 internal fun ButtonContent(
     modifier: Modifier,
-    text: String,
     onClick: () -> Unit,
     enabled: Boolean,
     dark: Boolean,
@@ -217,8 +272,9 @@ internal fun ButtonContent(
     material: Boolean,
     colors: CouiButtonColors,
     consumeDrag: Boolean,
+    contentPadding: PaddingValues = CouiButtonDefaults.contentPadding,
+    content: @Composable RowScope.() -> Unit,
 ) {
-    require(text.isNotBlank()) { "按钮文案不能为空" }
     check(!material || Build.VERSION.SDK_INT >= 33) { "按钮模糊背景材质要求 Android 13 或更高版本" }
     val source = remember { MutableInteractionSource() }
     val motion = rememberCouiTouchMotion(enabled)
@@ -230,7 +286,7 @@ internal fun ButtonContent(
         preset = buttonSpotlightPreset(style),
         cancelOnConsumedMove = yieldToParentScroll,
     )
-    Box(
+    Row(
         modifier = modifier
             .defaultMinSize(minWidth = CouiButtonDefaults.minHeight, minHeight = CouiButtonDefaults.minHeight)
             .graphicsLayer {
@@ -250,14 +306,16 @@ internal fun ButtonContent(
             .buttonSurface(dark, enabled, if (enabled) colors.surface else colors.disabledSurface, style)
             .couiButtonFeedback(dark, source, enabled, pressFeedback = !material)
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = CouiButtonDefaults.horizontalPadding, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
+            .padding(contentPadding),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        DialogText(
-            text = text,
-            kind = DialogTextKind.Button,
+        ProvideCouiContent(
             color = if (enabled) colors.content else colors.disabledContent,
-        )
+            textStyle = CouiButtonDefaults.textStyle(),
+        ) {
+            content()
+        }
     }
 }
 

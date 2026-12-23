@@ -1,6 +1,5 @@
 package com.itos.coui.topappbar
 
-import android.graphics.Paint
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,7 +45,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.LocalCouiBackdrop
-import com.itos.coui.effect.CouiContour
+import com.itos.coui.effect.CouiDrawableContour
 import com.itos.coui.effect.CouiContourStyle
 import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.effect.CouiFloatingSurface
@@ -114,9 +113,8 @@ fun TopAppBarButton(
     val contourStyle = remember(style, capsule) { style.contourStyle?.invoke(capsule) }
     require(contourStyle != CouiContourStyle.Menu) { "顶栏 Drawable 轮廓不可使用菜单组合预设" }
     val drawableContour = remember(contour, contourStyle) {
-        if (contour && contourStyle != null) CouiContour(style = contourStyle) else null
+        if (contour && contourStyle != null) CouiDrawableContour(contourStyle) else null
     }
-    val contourPaint = remember(drawableContour) { drawableContour?.let { Paint(Paint.ANTI_ALIAS_FLAG) } }
     val surfaceMaterial = remember(material, contourStyle) {
         if (contourStyle != null) material.copy(edgeAlpha = 0f, innerGlowAlpha = 0f) else material
     }
@@ -138,6 +136,9 @@ fun TopAppBarButton(
             .onSizeChanged { boundsSize = it }
             .drawWithCache {
                 val lightClip = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+                drawableContour?.update(size, density, size.minDimension / 2f, if (capsule) 1f else 2f,
+                    material.innerGlowAlpha, material.edgeAlpha, material.edgeWidthDp * density,
+                    innerGlowScale = material.innerGlowScale)
                 onDrawWithContent {
                     drawContent()
                     // 原厂直接混合已绘制的按钮表面, 不能先混入透明内容层再 SrcOver。
@@ -160,17 +161,14 @@ fun TopAppBarButton(
                 contentLayer = contentLayer,
                 contourGlowEnabled = contour,
                 foregroundComposition = true,
-                beforeContent = if (drawableContour != null && contourPaint != null) { clip ->
-                    contourPaint.shader = drawableContour.shader(size, density, size.minDimension / 2f,
-                        if (capsule) 1f else 2f, Color.Transparent, material.innerGlowAlpha,
-                        material.edgeAlpha, 1f, material.edgeWidthDp * density, innerGlowScale = material.innerGlowScale)
+                beforeContent = if (drawableContour != null) { clip ->
                     withTransform({
                         translate(motion.translationX.value, motion.translationY.value)
                         scale(motion.scaleX.value + press.scale.value - 1f, motion.scaleY.value + press.scale.value - 1f, center)
                     }) {
                         clipPath(clip) {
                             drawIntoCanvas { canvas ->
-                                canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, contourPaint)
+                                canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, drawableContour.paint)
                             }
                         }
                     }

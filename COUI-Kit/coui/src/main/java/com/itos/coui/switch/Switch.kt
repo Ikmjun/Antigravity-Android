@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import com.itos.coui.effect.couiSwitchFeedback
-import com.itos.coui.effect.couiSwitchFocusOutline
+import com.itos.coui.effect.couiFocusOutline
 import com.itos.coui.shape.CouiCapsuleShape
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -133,7 +133,13 @@ fun Switch(
         withFrameNanos { }
         state.reconcile(currentChecked)
     }
-    val thumbPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val thumbColor = if (enabled) colors.thumb else colors.disabledThumb
+    val thumbPaint = remember(enabled, thumbColor) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = thumbColor.toArgb()
+            if (enabled) setShadowLayer(8f, 0f, 4f, android.graphics.Color.argb(25, 0, 0, 0))
+        }
+    }
     val thumbOutline = remember { ThumbOutlineCache() }
     val resources = LocalContext.current.resources
     val configuration = LocalConfiguration.current
@@ -178,7 +184,10 @@ fun Switch(
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (change.isConsumed) break
                         val point = rawPosition(event, change.position) ?: break
-                        if (accepted && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) dragging = true
+                        if (accepted && !dragging) {
+                            val distance = (change.position - down.position).getDistance()
+                            dragging = distance > 0f && distance >= viewConfiguration.touchSlop
+                        }
                         if (dragging) {
                             change.consume()
                             if (change.pressed) {
@@ -217,7 +226,7 @@ fun Switch(
     }.onGloballyPositioned { coordinates = it }
         .wrapContentSize(Alignment.Center).requiredSize(CouiSwitchDefaults.width, CouiSwitchDefaults.height)
         // 焦点位于轨道外侧，必须在轨道自身的裁剪层之外绘制。
-        .couiSwitchFocusOutline(source, enabled, colors.focusOutline, CouiSwitchDefaults.shape)
+        .couiFocusOutline(source, enabled, colors.focusOutline, CouiSwitchDefaults.shape)
         .clip(CouiSwitchDefaults.shape).drawBehind {
             // 与滑块在绘制阶段读取同一帧，避免颜色先经重组、位置直接绘制造成错帧。
             val track = if (enabled) Color(ColorUtils.blendARGB(
@@ -226,9 +235,6 @@ fun Switch(
             drawRect(track)
         }.couiSwitchFeedback(dark, source, enabled, touchPressed)) {
         Canvas(Modifier.requiredSize(CouiSwitchDefaults.width, CouiSwitchDefaults.height)) {
-            thumbPaint.color = (if (enabled) colors.thumb else colors.disabledThumb).toArgb()
-            if (enabled) thumbPaint.setShadowLayer(8f, 0f, 4f, android.graphics.Color.argb(25, 0, 0, 0))
-            else thumbPaint.clearShadowLayer()
             val stretch = state.stretch
             val x = paddingPx + state.translation
             val y = (size.height - thumbPx) / 2f

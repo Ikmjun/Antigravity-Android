@@ -9,7 +9,7 @@ import com.itos.coui.R as CouiR
 
 /**
  * COUI 的矢量与位图图标，来源见 ICON_SOURCES.md。
- * 使用 M3 Icon 保留图标原色时，需传入 Color.Unspecified。
+ * 使用 [com.itos.coui.icon.Icon] 显示，传入 `tint = Color.Unspecified` 可保留图标原色。
  */
 object CouiIcons {
 

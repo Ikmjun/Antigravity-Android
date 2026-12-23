@@ -30,7 +30,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicText
-import com.itos.coui.theme.CouiIcon as Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -76,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.R
+import com.itos.coui.icon.Icon
 import com.itos.coui.shape.CouiCapsuleShape
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

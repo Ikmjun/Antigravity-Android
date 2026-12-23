@@ -25,6 +25,8 @@ class CouiSearchBarState internal constructor(expanded: Boolean) {
     internal val pageProgress: Float get() = page.value / 1000f
     internal var running by mutableStateOf(false)
         private set
+    /** 折叠顶栏在搜索退场时决定保持折叠态（例如底层正文已滚离顶部），供 SearchBar 延续滚动投影。 */
+    internal var retainScrollShadow: () -> Boolean = { false }
     /**
      * 搜索覆盖层与退场过渡是否在场；供结果层挂载、底层正文交互/滚动门控与折叠顶栏滚动锁共用。
      * 收起时仅在结果层淡出、取消胶囊归零且页面回落至阈值内后单向结束，不等待胶囊欠阻尼回弹尾声。
@@ -57,6 +59,7 @@ class CouiSearchBarState internal constructor(expanded: Boolean) {
         results.snapTo(end)
         running = false
         active = expanded
+        retainScrollShadow = { false }
     }
 
     private fun updateMotionState() {
