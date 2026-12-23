@@ -27,7 +27,7 @@ internal object PromptPolicy {
         val card = CARD_WORDS.any { low.contains(it) }
         val chart = CHART_WORDS.any { low.contains(it) }
         val sb = StringBuilder()
-        sb.append("[可视化] 需要直观展示时直接在回复正文用围栏输出（不写文件、不给链接、不调工具）：图表用 ```webview 高度 [标题] 围栏包 HTML（透明背景）；结构化内容用 ```ui 围栏输出 JSON（type/title/data）；结论卡 ```callout、对比 ```compare、来源 ```sources。")
+        sb.append("[可视化] 需要直观展示时直接在回复正文用围栏输出（不写文件、不给链接、不调工具）：图表用 ```webview 高度 [标题] 围栏包 HTML（透明背景）；结构化内容用 ```ui 围栏输出 JSON（type/title/data，有 render_cards 工具时优先调工具）；结论卡 ```callout、对比 ```compare、来源 ```sources。")
         if (time) sb.append("\n- ").append(TIMELINE_PREFERENCE)
         if (card) sb.append("\n- ").append(UI_CARD_RULES)
         if (chart) {

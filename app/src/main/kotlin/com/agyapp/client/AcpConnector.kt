@@ -535,10 +535,24 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         // #7 按需挂载 MCP：session/new 时每个远程 MCP 都要握手（网络慢时白白几秒），
         //    所以只把当前 prompt 可能用到的服务器传进去；无 prompt（预热/恢复）或提到「插件/MCP」时全量。
         //    MCP 是 agy 的插件体系，只有声明了 mcp 能力的后端才带。
+        // 本机卡片工具 render_cards：有 mcp 能力的后端（目前只有 agy）追加一个回环 MCP 服务；
+        // 复制一份数组再改，别动 McpPluginBridge 的缓存。
+        val mcpArray = JSONArray()
+        if (spec.cap(Backends.CAP_MCP)) {
+            val baseArr = McpPluginBridge.serversForPrompt(promptHint)
+            for (i in 0 until baseArr.length()) baseArr.opt(i)?.let { mcpArray.put(it) }
+            val mcpPort = LocalMcpServer.ensureStarted()
+            if (mcpPort > 0) {
+                mcpArray.put(JSONObject()
+                    .put("name", "agyapp-cards")
+                    .put("url", "http://127.0.0.1:" + mcpPort + "/mcp")
+                    .put("type", "http"))
+            }
+        }
         val base = JSONObject()
             .put("cwd", cwdPath)
             .put("additionalDirectories", extra)
-            .put("mcpServers", if (spec.cap(Backends.CAP_MCP)) McpPluginBridge.serversForPrompt(promptHint) else JSONArray())
+            .put("mcpServers", mcpArray)
         // 这个 ACP 会话是否被另一个 App 实例（主版 / 自改版）占着：占着就别去 load，直接新建
         var sidCandidate = storedSid
         if (sidCandidate != null && SessionLease.heldByOther(spec.id, sidCandidate)) {

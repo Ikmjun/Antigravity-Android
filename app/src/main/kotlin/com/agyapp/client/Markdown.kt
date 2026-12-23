@@ -118,7 +118,7 @@ fun parseMarkdown(src: String, cacheable: Boolean = true): List<MdBlock> {
  * 标准化 ``` 围栏：模型有时把围栏语言粘在正文行尾（如「…文字。```callout」），
  * 或把闭合 ``` 粘在正文行尾。这里把行内的 ``` 拆成独立行，避免围栏奇偶错位。
  */
-private fun normalizeFences(src: String): String {
+internal fun normalizeFences(src: String): String {
     if (!src.contains("```")) return src
     val langRe = Regex("""^[A-Za-z0-9_:=\- ]{0,24}$""")
     val sb = StringBuilder()
@@ -157,7 +157,7 @@ private fun normalizeFences(src: String): String {
 }
 
 /** 把正文里「围栏外」的裸 HTML 文档自动包上 webview 围栏（围栏感知：只处理不在 ``` 内的 HTML）。 */
-private fun wrapLooseHtml(src: String): String {
+internal fun wrapLooseHtml(src: String): String {
     val openRe = Regex("""<(!doctype\s+html|html[\s>])""", RegexOption.IGNORE_CASE)
     if (!openRe.containsMatchIn(src)) return src
     val closeRe = Regex("""</html\s*>""", RegexOption.IGNORE_CASE)
