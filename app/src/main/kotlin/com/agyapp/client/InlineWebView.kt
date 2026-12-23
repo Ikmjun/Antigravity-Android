@@ -59,12 +59,12 @@ internal fun InlineWebViewBlock(
     accent: Color,
     onCopy: () -> Unit,
 ) {
-    var expanded by remember(html) { mutableStateOf(false) }
     var reloadKey by remember(html) { mutableStateOf(0) }
     val wvRef = remember { mutableStateOf<WebView?>(null) }
     val gesture = remember { WvGestureState() }
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val chatScrollBy = LocalChatScrollBy.current
+    val openZoom = LocalWebViewZoom.current
     val isDark = com.itos.coui.theme.CouiTheme.isDark
     // 卡片标题：围栏里给的 title > HTML 的 <title> > 兜底「可视化图表」
     val displayTitle = remember(title, html) {
@@ -77,15 +77,7 @@ internal fun InlineWebViewBlock(
     val htmlKey = remember(html, isDark) { html.hashCode() }
     val htmlWithViewport = remember(html, isDark) { ensureViewport(adaptHtmlForTheme(html, isDark)) }
 
-    val density = LocalDensity.current
-    var contentHeightDp by remember(html) { mutableStateOf(0) }
-    val screenHeight = LocalConfiguration.current.screenHeightDp
-    val collapsedH = heightDp.coerceIn(120, 900)
-    // 展开高度 = 实测内容高度（上限 2600dp）；还没测到就回退到 0.72 屏高
-    val expandedFallback = (screenHeight * 0.72f).toInt().coerceIn(320, 1100)
-    val fullH = if (contentHeightDp > 0) contentHeightDp.coerceIn(120, 2600) else maxOf(collapsedH, expandedFallback)
-    val canExpand = fullH > collapsedH + 16
-    val targetH = if (expanded) fullH else collapsedH
+    val targetH = heightDp.coerceIn(120, 900)
 
     DisposableEffect(html) {
         onDispose {
@@ -109,8 +101,8 @@ internal fun InlineWebViewBlock(
             InlineCardHeader(
                 title = displayTitle,
                 actions = {
-                    if (canExpand) InlineCardButton(text = if (expanded) "收起" else "放大") { expanded = !expanded }
-                    InlineCardButton(text = "刷新") { contentHeightDp = 0; reloadKey++ }
+                    if (openZoom != null) InlineCardButton(text = "放大") { openZoom(WebViewZoomRequest(html, displayTitle)) }
+                    InlineCardButton(text = "刷新") { reloadKey++ }
                     InlineCardButton(text = "复制") { onCopy() }
                 },
             )
@@ -209,21 +201,11 @@ internal fun InlineWebViewBlock(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 val w = view ?: return
-                                fun runMeasure(delayMs: Long) {
+                                if (isDark) {
                                     w.postDelayed({
-                                        if (!w.isAttachedToWindow) return@postDelayed
-                                        w.evaluateJavascript(if (isDark) DARK_LIFT_JS else MEASURE_HEIGHT_JS) { raw ->
-                                            val px = raw?.trim('"')?.toFloatOrNull() ?: 0f
-                                            if (px > 0f) {
-                                                val dp = (px / density.density).toInt()
-                                                if (dp >= 60) contentHeightDp = dp
-                                            }
-                                        }
-                                    }, delayMs)
+                                        if (w.isAttachedToWindow) w.evaluateJavascript(DARK_LIFT_JS, null)
+                                    }, 120)
                                 }
-                                // 首次量一次；图表/字体可能晚一点才撑开高度，再量一次
-                                runMeasure(120)
-                                runMeasure(700)
                             }
                         }
                         wvRef.value = this
@@ -233,7 +215,6 @@ internal fun InlineWebViewBlock(
                     val key = "$reloadKey#$htmlKey"
                     if (w.tag != key) {
                         w.tag = key
-                        contentHeightDp = 0
                         w.loadDataWithBaseURL(null, htmlWithViewport, "text/html", "utf-8", null)
                     }
                 },
@@ -251,7 +232,7 @@ private const val MEASURE_HEIGHT_JS =
  * 逐个元素看计算样式：把暗色文字按原色相提亮到 L>=72%，把亮色背景换成同色相 26% 亮度的深色半透明。
  * 最后 return 文档 scrollHeight，一并用于测高。
  */
-private const val DARK_LIFT_JS = """
+internal const val DARK_LIFT_JS = """
 (function(){
   function p(s){var m=s&&s.match(/rgba?\(([^)]+)\)/);if(!m)return null;var a=m[1].split(',').map(parseFloat);return{r:a[0],g:a[1],b:a[2],a:a.length>3?a[3]:1};}
   function L(c){return (0.2126*c.r+0.7152*c.g+0.0722*c.b)/255;}

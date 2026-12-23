@@ -4,3 +4,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 
 /** 由聊天页提供：把像素增量直接滚到消息列表（LazyListState.dispatchRawDelta）。 */
 internal val LocalChatScrollBy = staticCompositionLocalOf<((Float) -> Unit)?> { null }
+
+/** 放大查看 WebView 卡片：请求在二级页面全屏打开。 */
+internal data class WebViewZoomRequest(val html: String, val title: String)
+
+/** 由聊天页提供：点击 WebView 卡片「放大」时调用，把卡片开成二级页面。 */
+internal val LocalWebViewZoom = staticCompositionLocalOf<((WebViewZoomRequest) -> Unit)?> { null }

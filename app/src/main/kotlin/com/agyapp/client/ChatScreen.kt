@@ -173,6 +173,7 @@ fun AgyScreen(
 
         var drawerOpen by remember { mutableStateOf(false) }
         var subPage by remember { mutableStateOf<String?>(null) }
+        var webZoom by remember { mutableStateOf<WebViewZoomRequest?>(null) }
         var showTopMenu by remember { mutableStateOf(false) }
         val modelPickerState = remember { mutableStateOf(false) }
         var modelPicker by modelPickerState
@@ -895,7 +896,16 @@ fun AgyScreen(
                         val chatScrollBy = remember(listState) {
                             { dy: Float -> listState.dispatchRawDelta(dy); Unit }
                         }
-                        CompositionLocalProvider(LocalChatScrollBy provides chatScrollBy) {
+                        val openWebZoom: (WebViewZoomRequest) -> Unit = remember {
+                            { req ->
+                                webZoom = req
+                                subPage = "webzoom"
+                            }
+                        }
+                        CompositionLocalProvider(
+                            LocalChatScrollBy provides chatScrollBy,
+                            LocalWebViewZoom provides openWebZoom,
+                        ) {
                         LazyColumn(
                             state = listState,
                             overscrollEffect = overscroll,
@@ -1036,6 +1046,9 @@ fun AgyScreen(
                     "terminal" -> TerminalScreen(onBack = { subPage = null })
                     "browser" -> BrowserScreen(onBack = { subPage = null })
                     "favcards" -> CardFavoritesScreen(onBack = { subPage = null })
+                    "webzoom" -> webZoom?.let { req ->
+                        WebViewZoomScreen(html = req.html, title = req.title, onBack = { subPage = null })
+                    }
                     else -> Unit
                 }
             }
