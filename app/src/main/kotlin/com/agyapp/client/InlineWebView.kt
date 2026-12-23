@@ -223,10 +223,6 @@ internal fun InlineWebViewBlock(
     }
 }
 
-/** 只量内容高度（不改装样式）。 */
-private const val MEASURE_HEIGHT_JS =
-    "(function(){try{return Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);}catch(e){return 0;}})()"
-
 /**
  * 深色模式色彩矫正：模型常写死浅色底+深色字（如 #1f2937），在深色卡片上完全看不清。
  * 逐个元素看计算样式：把暗色文字按原色相提亮到 L>=72%，把亮色背景换成同色相 26% 亮度的深色半透明。

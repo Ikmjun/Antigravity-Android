@@ -191,6 +191,13 @@ fun AgyScreen(
         val promptTemplates = remember { PromptTemplateStore.load(ctx) }
 
 
+        LaunchedEffect(Unit) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    s.workspaces.map { it.host }.distinct().forEach { h -> s.ensureWorkspaceDocs(h) }
+                }
+            }
+        }
         LaunchedEffect(s.currentId) {
             val sid = s.currentId ?: return@LaunchedEffect
             val saved = AppPrefs.loadDraft(ctx, sid)

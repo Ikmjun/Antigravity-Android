@@ -35,10 +35,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.FileOutputStream
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -176,13 +187,196 @@ internal fun JSONObject.aiObj(key: String): JSONObject? = optJSONObject(key)
 
 internal fun aiCardToText(c: AiCardSpec): String {
     val sb = StringBuilder()
-    if (c.title.isNotBlank()) sb.append(c.title).append('\n')
-    if (c.description.isNotBlank()) sb.append(c.description).append('\n')
-    sb.append(c.raw)
+    val d = c.data
+    val title = c.title.ifBlank { aiTypeLabel(c.type) }
+    sb.append(title)
+    if (c.description.isNotBlank()) sb.append('\n').append(c.description)
+    fun line(s: String) { if (s.isNotBlank()) sb.append('\n').append(s) }
+    fun bullet(s: String) { if (s.isNotBlank()) sb.append('\n').append("· ").append(s) }
+    fun strItems(a: JSONArray?): List<String> {
+        if (a == null) return emptyList()
+        val out = ArrayList<String>()
+        for (i in 0 until a.length()) {
+            when (val v = a.opt(i)) {
+                is String -> if (v.isNotBlank()) out.add(v.trim())
+                is JSONObject -> {
+                    val t = v.aiStr("text").ifBlank { v.aiStr("title") }.ifBlank { v.aiStr("name") }
+                    if (t.isNotBlank()) out.add(t)
+                }
+            }
+        }
+        return out
+    }
+    when (c.type) {
+        "hero" -> {
+            line((d.aiStr("value") + d.aiStr("unit")).trim())
+            line(d.aiStr("tag"))
+            line(d.aiStr("note"))
+        }
+        "statistic", "dashboard" -> {
+            val arr = d.aiArr(if (c.type == "dashboard") "metrics" else "items")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val label = o.aiStr("label").ifBlank { o.aiStr("name") }
+                val value = (o.aiStr("value") + o.aiStr("unit")).trim()
+                val delta = o.aiStr("delta")
+                bullet(listOf(label, value, if (delta.isNotBlank()) "($delta)" else "").filter { it.isNotBlank() }.joinToString(" "))
+            }
+            line(d.aiStr("note"))
+        }
+        "comparison" -> {
+            val arr = d.aiArr("items")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val score = if (o.has("score") && !o.isNull("score")) o.optString("score") else ""
+                bullet(listOf(o.aiStr("name"), score, o.aiStr("tag"), o.aiStr("summary")).filter { it.isNotBlank() }.joinToString(" — "))
+                strItems(o.aiArr("pros")).forEach { sb.append("\n  + ").append(it) }
+                strItems(o.aiArr("cons")).forEach { sb.append("\n  - ").append(it) }
+            }
+        }
+        "ranking" -> {
+            val arr = d.aiArr("items")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val rank = o.optString("rank").ifBlank { (i + 1).toString() }
+                bullet(listOf("$rank.", o.aiStr("name"), (o.aiStr("score") + o.aiStr("unit")).trim(), o.aiStr("delta")).filter { it.isNotBlank() }.joinToString(" "))
+            }
+        }
+        "table" -> {
+            val cols = strItems(d.aiArr("columns"))
+            if (cols.isNotEmpty()) sb.append('\n').append(cols.joinToString(" | "))
+            val rows = d.aiArr("rows")
+            if (rows != null) for (i in 0 until rows.length()) {
+                when (val r = rows.opt(i)) {
+                    is JSONArray -> {
+                        val cells = ArrayList<String>()
+                        for (j in 0 until r.length()) cells.add(r.optString(j))
+                        sb.append('\n').append(cells.joinToString(" | "))
+                    }
+                    is JSONObject -> sb.append('\n').append(cols.joinToString(" | ") { r.optString(it) })
+                }
+            }
+        }
+        "chart" -> {
+            val labels = strItems(d.aiArr("labels"))
+            val unit = d.aiStr("unit")
+            val arr = d.aiArr("series")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.aiStr("name").ifBlank { "数据${i + 1}" }
+                val vals = o.optJSONArray("values")
+                val list = ArrayList<String>()
+                if (vals != null) for (j in 0 until vals.length()) list.add(vals.optString(j))
+                if (list.isNotEmpty()) {
+                    sb.append('\n').append(name).append("：")
+                    sb.append(labels.indices.joinToString("，") { idx ->
+                        val l = labels.getOrNull(idx).orEmpty().ifBlank { "#${idx + 1}" }
+                        val v = list.getOrNull(idx).orEmpty()
+                        if (unit.isNotBlank()) "$l $v$unit" else "$l $v"
+                    })
+                }
+            }
+        }
+        "timeline" -> {
+            val arr = d.aiArr("items")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val st = when (o.aiStr("status").lowercase()) { "done" -> "（已完成）"; "active" -> "（进行中）"; "pending" -> "（待完成）"; else -> "" }
+                bullet(listOf(o.aiStr("time"), o.aiStr("title")).filter { it.isNotBlank() }.joinToString(" · ") + st)
+                line(o.aiStr("detail"))
+            }
+        }
+        "workflow" -> {
+            val arr = d.aiArr("steps")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                bullet("${i + 1}. " + o.aiStr("title"))
+                line(o.aiStr("description").ifBlank { o.aiStr("desc") })
+            }
+        }
+        "progress" -> {
+            val pct = d.optString("percent")
+            if (pct.isNotBlank()) line("进度：$pct%")
+            line(d.aiStr("label"))
+            val arr = d.aiArr("stages")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                bullet(o.aiStr("name") + "（" + o.aiStr("status") + "）")
+            }
+            line(d.aiStr("note"))
+        }
+        "warning" -> {
+            val lvl = d.aiStr("level")
+            if (lvl.isNotBlank()) line("风险等级：$lvl")
+            val rs = strItems(d.aiArr("reasons"))
+            if (rs.isNotEmpty()) { line("原因："); rs.forEach { bullet(it) } }
+            line(d.aiStr("impact").let { if (it.isNotBlank()) "影响：$it" else "" })
+            val sg = strItems(d.aiArr("suggestions"))
+            if (sg.isNotEmpty()) { line("建议："); sg.forEach { bullet(it) } }
+        }
+        "summary" -> {
+            strItems(d.aiArr("points")).forEach { bullet(it) }
+            line(d.aiStr("conclusion"))
+            line(d.aiStr("advice"))
+        }
+        "prediction" -> {
+            line(d.aiStr("range").ifBlank { d.aiStr("period") })
+            val parts = listOf(
+                d.aiStr("probability").let { if (it.isNotBlank()) "概率 $it" else "" },
+                d.aiStr("confidence").let { if (it.isNotBlank()) "置信度 $it" else "" },
+                d.aiStr("horizon").let { if (it.isNotBlank()) "时间范围 $it" else "" },
+            ).filter { it.isNotBlank() }
+            if (parts.isNotEmpty()) line(parts.joinToString(" · "))
+            line(d.aiStr("basis").let { if (it.isNotBlank()) "依据：$it" else "" })
+            line(d.aiStr("note"))
+        }
+        "research" -> {
+            line(d.aiStr("abstract"))
+            val fs = strItems(d.aiArr("findings"))
+            if (fs.isNotEmpty()) { line("关键发现："); fs.forEach { bullet(it) } }
+        }
+        "proscons" -> {
+            val pros = strItems(d.aiArr("pros"))
+            if (pros.isNotEmpty()) { line("优点："); pros.forEach { sb.append("\n+ ").append(it) } }
+            val cons = strItems(d.aiArr("cons"))
+            if (cons.isNotEmpty()) { line("缺点："); cons.forEach { sb.append("\n- ").append(it) } }
+        }
+        "evidence" -> {
+            line(d.aiStr("claim").let { if (it.isNotBlank()) "命题：$it" else "" })
+            val arr = d.aiArr("items")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                bullet(o.aiStr("text").ifBlank { o.aiStr("fact") })
+            }
+            line(d.aiStr("verdict").let { if (it.isNotBlank()) "结论：$it" else "" })
+        }
+        "decision" -> {
+            line(d.aiStr("question"))
+            val arr = d.aiArr("options")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                bullet(o.aiStr("name") + (if (o.optBoolean("recommended")) "（推荐）" else ""))
+            }
+            line(d.aiStr("recommendation").let { if (it.isNotBlank()) "建议：$it" else "" })
+            line(d.aiStr("reason"))
+        }
+        "expandable" -> {
+            line(d.aiStr("summary"))
+            val arr = d.aiArr("details")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                line(o.aiStr("title"))
+                line(o.aiStr("body"))
+            }
+        }
+        else -> {
+            if (sb.length <= title.length) sb.append('\n').append(c.raw.take(600))
+        }
+    }
     if (c.sources.isNotEmpty()) {
-        sb.append("\n来源:\n")
+        sb.append("\n\n来源：\n")
         c.sources.forEachIndexed { i, s ->
-            sb.append("${i + 1}. ${s.title}${if (s.url.isNotBlank()) " " + s.url else ""}\n")
+            sb.append("${i + 1}. ${s.title}${if (s.host.isNotBlank() && s.host != s.title) "（${s.host}）" else ""}${if (s.url.isNotBlank()) " " + s.url else ""}\n")
         }
     }
     return sb.toString().trim()
@@ -316,6 +510,7 @@ private fun AiCardHead(
     expanded: Boolean,
     canExpand: Boolean,
     favorite: Boolean,
+    showActions: Boolean = true,
     onToggle: () -> Unit,
     onFavorite: () -> Unit,
     onCopy: () -> Unit,
@@ -334,10 +529,12 @@ private fun AiCardHead(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        AiAction(if (favorite) "已收藏" else "收藏", onFavorite)
-        AiAction("复制", onCopy)
-        AiAction("分享", onShare)
-        if (canExpand) AiAction(if (expanded) "收起" else "展开", onToggle)
+        if (showActions) {
+            AiAction(if (favorite) "已收藏" else "收藏", onFavorite)
+            AiAction("复制", onCopy)
+            AiAction("分享", onShare)
+            if (canExpand) AiAction(if (expanded) "收起" else "展开", onToggle)
+        }
     }
     Divider()
 }
@@ -500,7 +697,11 @@ private fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mod
     val ctx = LocalContext.current
     var favorite by remember(card.raw, CardFavorites.version) { mutableStateOf(CardFavorites.isFavorite(ctx, card)) }
     var expanded by remember(card.raw) { mutableStateOf(false) }
-    val share = {
+    val graphicsLayer = rememberGraphicsLayer()
+    var capturing by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val shareCardText: () -> Unit = {
         runCatching {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -509,6 +710,46 @@ private fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mod
             ctx.startActivity(Intent.createChooser(send, "分享卡片").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         Unit
+    }
+    val share: () -> Unit = {
+        if (!sharing) {
+            sharing = true
+            scope.launch {
+                capturing = true
+                var bmp: android.graphics.Bitmap? = null
+                try {
+                    // 等两帧：capturing=true 让卡片头隐藏动作按钮，下一帧绘制录进 graphicsLayer
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    bmp = graphicsLayer.toImageBitmap().asAndroidBitmap()
+                } catch (_: Throwable) {
+                    bmp = null
+                }
+                capturing = false
+                sharing = false
+                val shared = bmp?.let { b ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dir = File(ctx.cacheDir, "card_share").apply { mkdirs() }
+                            val f = File(dir, "card_" + System.currentTimeMillis() + ".png")
+                            FileOutputStream(f).use { outs ->
+                                b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, outs)
+                            }
+                            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", f)
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_TEXT, card.title.ifBlank { aiTypeLabel(card.type) })
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            ctx.startActivity(Intent.createChooser(send, "分享卡片").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            true
+                        }.getOrDefault(false)
+                    }
+                } ?: false
+                if (!shared) shareCardText()
+            }
+        }
     }
     when (card.status) {
         "loading" -> {
@@ -545,12 +786,18 @@ private fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mod
     val canExpand = (card.type == "expandable" && (card.data.aiArr("details")?.length() ?: 0) > 0) ||
         (card.type == "research" && (card.data.aiArr("sections")?.length() ?: 0) > 0) ||
         (card.type == "code" && card.data.aiStr("code").lines().size > 12)
-    InlineCard(modifier) {
+    InlineCard(
+        modifier.drawWithContent {
+            graphicsLayer.record { this@drawWithContent.drawContent() }
+            drawLayer(graphicsLayer)
+        },
+    ) {
         AiCardHead(
             card,
             expanded,
             canExpand,
             favorite,
+            showActions = !capturing,
             onToggle = { expanded = !expanded },
             onFavorite = {
                 val next = !favorite
@@ -1225,7 +1472,10 @@ private fun AiSourcesBody(card: AiCardSpec) {
                 .fillMaxWidth()
                 .then(
                     if (s.url.isNotBlank()) Modifier.clickable {
-                        runCatching { uri.openUri(s.url) }
+                        val u = s.url.trim()
+                        if (u.startsWith("http://", true) || u.startsWith("https://", true)) {
+                            runCatching { uri.openUri(u) }
+                        }
                     } else Modifier,
                 )
                 .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 10.dp),
