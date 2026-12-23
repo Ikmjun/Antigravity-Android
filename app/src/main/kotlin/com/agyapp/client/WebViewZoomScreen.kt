@@ -11,7 +11,10 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.calculateTargetValue
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +54,7 @@ import com.itos.coui.layout.Scaffold
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** pointerInteropFilter 的纵向手势状态（与 InlineWebView.kt 里同一套做法）。 */
@@ -59,8 +64,8 @@ private class ZoomGestureState {
     var lastY = 0f
     var handedToScroll = false
     var vertical = false
-    /** 上次事件以来我们施加给列表的滚动量（用于抵消节点局部坐标的位移污染）。 */
-    var scrollCarry = 0f
+    var lastTime = 0L
+    var velY = 0f
 }
 
 /**
@@ -93,6 +98,7 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
     var textZoom by remember(html) { mutableStateOf(100) }
     val listState = rememberLazyListState()
     val gesture = remember { ZoomGestureState() }
+    val scope = rememberCoroutineScope()
     val touchSlop = LocalViewConfiguration.current.touchSlop
     // 未测到内容高度前先给个屏幕高的占位，量到后按内容高撑开
     val wvHeightDp = if (contentHeightDp > 0) contentHeightDp.coerceIn(120, 20000) else screenHeightDp
@@ -180,39 +186,45 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                             when (ev.actionMasked) {
                                 MotionEvent.ACTION_DOWN -> {
                                     gesture.downX = ev.x
-                                    gesture.downY = ev.y
-                                    gesture.lastY = ev.y
+                                    val rawY0 = if (ev.rawY.isFinite()) ev.rawY else ev.y
+                                    gesture.downY = rawY0
+                                    gesture.lastY = rawY0
                                     gesture.handedToScroll = false
                                     gesture.vertical = false
-                                    gesture.scrollCarry = 0f
+                                    gesture.lastTime = ev.eventTime
+                                    gesture.velY = 0f
                                     w.dispatchTouchEvent(ev)
                                     true
                                 }
                                 MotionEvent.ACTION_MOVE -> {
-                                    // pointerInteropFilter 的 MotionEvent 是节点局部坐标：上一帧我们滚了列表，节点自己也会跟着移，
-                                    // 下一帧的 ev.y 里就被扣掉了这段位移 → 真实手指位移要减掉上次施加的滚动量 scrollCarry。
-                                    val localDelta = ev.y - gesture.lastY
-                                    gesture.lastY = ev.y
-                                    val dyStep = localDelta - gesture.scrollCarry
-                                    gesture.scrollCarry = 0f
+                                    // 用屏幕坐标 rawY 算手指位移：pointerInteropFilter 给的是节点局部坐标，列表滚走后节点自己
+                                    // 也会移动，局部差值会被"吃掉"（同帧多条 MOVE 时 carry 补偿也算不准 → 一卡一卡）。
+                                    // rawY 不受节点位置影响，永远是真手指位移。
+                                    val rawY = if (ev.rawY.isFinite()) ev.rawY else ev.y
+                                    val dyStep = rawY - gesture.lastY
+                                    gesture.lastY = rawY
+                                    val nowMs = ev.eventTime
+                                    val dtMs = nowMs - gesture.lastTime
+                                    if (dtMs > 0L) {
+                                        val inst = dyStep / dtMs * 1000f
+                                        gesture.velY = gesture.velY * 0.6f + inst * 0.4f
+                                    }
+                                    gesture.lastTime = nowMs
                                     if (!gesture.vertical) {
                                         val dx = abs(ev.x - gesture.downX)
-                                        val dyAbs = abs(ev.y - gesture.downY)
+                                        val dyAbs = abs(rawY - gesture.downY)
                                         if (dyAbs > touchSlop && dyAbs > dx * 1.2f) gesture.vertical = true
                                     }
                                     when {
                                         !gesture.vertical -> {
-                                            // 还没判方向（含横向滑动）：交给 WebView
                                             w.dispatchTouchEvent(ev)
                                             true
                                         }
                                         gesture.handedToScroll -> {
-                                            // 已交给 LazyColumn：按像素滚列表（dispatchRawDelta 自己夹紧边界）
-                                            gesture.scrollCarry = listState.dispatchRawDelta(-dyStep)
+                                            listState.dispatchRawDelta(-dyStep)
                                             true
                                         }
                                         else -> {
-                                            // 纵向：WebView 内部还能滚就让它滚，否则取消它的手势并交给 LazyColumn
                                             val dir = if (dyStep < 0f) 1 else -1
                                             if (w.canScrollVertically(dir)) {
                                                 w.dispatchTouchEvent(ev)
@@ -221,17 +233,26 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                                                 val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
                                                 w.dispatchTouchEvent(cancel)
                                                 cancel.recycle()
-                                                gesture.scrollCarry = listState.dispatchRawDelta(-dyStep)
+                                                listState.dispatchRawDelta(-dyStep)
                                             }
                                             true
                                         }
                                     }
                                 }
                                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                    if (ev.actionMasked == MotionEvent.ACTION_UP && gesture.handedToScroll) {
+                                        val v = gesture.velY
+                                        if (abs(v) > 80f) {
+                                            val decay = exponentialDecay<Float>()
+                                            val dist = decay.calculateTargetValue(0f, -v)
+                                            if (abs(dist) > 4f) {
+                                                scope.launch { listState.animateScrollBy(dist) }
+                                            }
+                                        }
+                                    }
                                     if (!gesture.handedToScroll) w.dispatchTouchEvent(ev)
                                     gesture.handedToScroll = false
                                     gesture.vertical = false
-                                    gesture.scrollCarry = 0f
                                     true
                                 }
                                 else -> {
