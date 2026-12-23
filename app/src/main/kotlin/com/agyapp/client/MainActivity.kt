@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
@@ -57,7 +58,10 @@ class MainActivity : ComponentActivity() {
         val session = (application as AgyApp).session
         intent?.getStringExtra("sessionId")?.takeIf { it.isNotEmpty() }?.let { session.select(it) }
         val prefs = getSharedPreferences("agy", 0)
+        val coldStart = savedInstanceState == null
         setContent {
+            var showSplash by remember { mutableStateOf(coldStart) }
+            Box(Modifier.fillMaxSize()) {
             var onboardingDone by remember { mutableStateOf(prefs.getBoolean("onboarding_done", false)) }
             var showSettings by remember { mutableStateOf(false) }
             var settingsInitialPage by remember { mutableStateOf(SettingsPage.Home) }
@@ -113,6 +117,11 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+            }
+            LaunchSplashOverlay(
+                visible = showSplash,
+                onFinished = { showSplash = false },
+            )
             }
         }
     }
