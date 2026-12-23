@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.widthIn
 import com.itos.coui.icon.Icon
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -145,6 +146,8 @@ internal fun SettingsScreen(
         val ctx = LocalContext.current
         var pageStack by remember(initialPage) { mutableStateOf(listOf(initialPage)) }
         val page = pageStack.lastOrNull() ?: SettingsPage.Home
+        // 每页自己的滚动位置：返回/再次进入时恢复，不再跳回顶部
+        val pageListStates = remember { mutableMapOf<SettingsPage, LazyListState>() }
         var navForward by remember { mutableStateOf(true) }
         // 对话框开关统一收进 SettingsDialogState，渲染搬到 SettingsDialogs.kt
         val dlg = remember { SettingsDialogState() }
@@ -257,6 +260,7 @@ internal fun SettingsScreen(
             // 显式 fillMaxSize 给它一个有界约束，同时让页面撑满。
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalSettingsTopBarScroll provides Modifier.nestedScroll(appBarScroll.nestedScrollConnection),
+                LocalSettingsPageListStates provides pageListStates,
             ) {
             AnimatedContent(
                 targetState = page,
@@ -288,6 +292,9 @@ internal fun SettingsScreen(
                 },
                 label = "settings_page",
             ) { currentPage ->
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalSettingsPageKey provides currentPage,
+                ) {
                 Box(Modifier.fillMaxSize().background(cs.background)) {
                 when (currentPage) {
                     SettingsPage.Home -> HomePanel(
@@ -430,6 +437,7 @@ internal fun SettingsScreen(
                     SettingsPage.About -> AboutPanel(s = s, pad = pad)
                 }
                 }
+                }
             }
             }
 
@@ -446,8 +454,14 @@ internal fun SettingsLazyList(
     val overscroll = rememberCouiOverscrollEffect()
     // 大标题折叠连接：内容滚动时顶栏跟着收放
     val nested = LocalSettingsTopBarScroll.current
+    val states = LocalSettingsPageListStates.current
+    val pageKey = LocalSettingsPageKey.current
+    val state = if (states != null && pageKey != null) {
+        states.getOrPut(pageKey) { LazyListState() }
+    } else remember { LazyListState() }
     LazyColumn(
         modifier = Modifier.fillMaxSize().then(nested),
+        state = state,
         overscrollEffect = overscroll,
         contentPadding = PaddingValues(
             top = pad.calculateTopPadding() + 4.dp,
@@ -459,6 +473,13 @@ internal fun SettingsLazyList(
 
 /** 设置页顶栏的折叠滚动连接；没有时（独立页面）为空 Modifier。 */
 internal val LocalSettingsTopBarScroll = androidx.compose.runtime.compositionLocalOf<Modifier> { Modifier }
+
+/** 当前正在组合的 SettingsPage（AnimatedContent 内下发），供 SettingsLazyList 按页取滚动状态。 */
+internal val LocalSettingsPageKey = androidx.compose.runtime.compositionLocalOf<SettingsPage?> { null }
+
+/** 每个 SettingsPage 一份 LazyListState 的缓存表（由 SettingsScreen 下发）。 */
+internal val LocalSettingsPageListStates =
+    androidx.compose.runtime.compositionLocalOf<MutableMap<SettingsPage, LazyListState>?> { null }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
