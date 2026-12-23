@@ -132,6 +132,8 @@ internal fun InlineWebViewBlock(
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // 卡片头用 rowPadding 16dp，内容也要跟它对齐；底部留 16dp，内容就不贴卡片下沿（圆角不会切到内容）
+                    .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp)
                     .height(targetH.dp)
                     .pointerInteropFilter { ev ->
                         val w = wvRef.value ?: return@pointerInteropFilter false
@@ -259,7 +261,9 @@ internal fun InlineWebViewBlock(
                                         w.evaluateJavascript(MEASURE_HEIGHT_JS) { raw ->
                                             val px = raw?.trim('"')?.toFloatOrNull() ?: 0f
                                             if (px > 0f) {
-                                                val dp = px / density.density
+                                                // getBoundingClientRect / scrollHeight 返回 CSS px；viewport 是 width=device-width，
+                                                // 1 CSS px 就是 1 dp，不能再除 density（除完只有真值 1/3，coerceIn 下限又被抬回 baseH，自动长高等于没开）
+                                                val dp = px
                                                 if (dp >= 60f) {
                                                     contentHeightDp = dp.toInt()
                                                     overflow = dp > 1600f
