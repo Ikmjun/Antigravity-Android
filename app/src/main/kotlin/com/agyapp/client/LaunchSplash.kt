@@ -38,7 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 启动页停留时长（约 0.3 秒；短促不拖沓）。 */
-internal const val LAUNCH_SPLASH_MS = 300L
+internal const val LAUNCH_SPLASH_MS = 200L
 
 /**
  * 冷启动启动页：直接画应用自己的 Launcher 图标（自适应图标背景层 + 前景层，圆形裁切），

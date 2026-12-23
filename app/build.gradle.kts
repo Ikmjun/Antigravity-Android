@@ -129,6 +129,7 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.activity:activity-compose:1.12.0")
 
     // 与 COUI-Kit 同一套 compose 版本（库按 1.13.0 / material3 1.5.0 编译）

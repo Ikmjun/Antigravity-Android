@@ -22,17 +22,25 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
 class MainActivity : ComponentActivity() {
+
+    @Volatile
+    private var composeReady = false
 
     private val askNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        splashScreen.setKeepOnScreenCondition { !composeReady }
         super.onCreate(savedInstanceState)
 
         // 请求屏幕支持的最高刷新率（如 120Hz），避免动画或非滑动场景掉回 60Hz
@@ -61,6 +69,10 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("agy", 0)
         val coldStart = savedInstanceState == null
         setContent {
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                composeReady = true
+            }
             var showSplash by remember { mutableStateOf(coldStart) }
             val splashDark = run {
                 val m = prefs.getInt("theme_mode", 0)
