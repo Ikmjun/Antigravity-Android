@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,6 +32,8 @@ import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.LoadingDialog
+import com.itos.coui.icon.Icon
+import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
@@ -79,6 +82,8 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues, onNavigate: (Setti
     var baseUrl by remember { mutableStateOf(openAiCfg.baseUrl) }
     var apiKey by remember { mutableStateOf(openAiCfg.apiKey) }
     var modelName by remember { mutableStateOf(openAiCfg.model) }
+    /** 自定义 OpenAI 兼容表单是否展开（默认折叠）。 */
+    var openAiExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(refresh, s.backendId) {
         specs = Backends.allSpecs(ctx)
@@ -169,7 +174,43 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues, onNavigate: (Setti
                 title = "自定义 OpenAI 兼容",
                 footer = "直接调用 Base URL 的 /chat/completions（流式），不需要安装 CLI 或 Linux 环境；API Key 只保存在本机。",
             ) {
-                Column(
+                val statusLine = if (openAiCfg.configured || baseUrl.isNotBlank() || modelName.isNotBlank()) {
+                    "已填写：${modelName.ifBlank { baseUrl }}"
+                } else {
+                    "未配置 · 填 Base URL / API Key / 模型名"
+                }
+                Item(
+                    title = {
+                        Text(
+                            text = if (openAiExpanded) "收起配置" else "展开配置",
+                            kind = CouiTextKind.ItemTitle,
+                            color = cs.accent,
+                        )
+                    },
+                    summary = {
+                        Text(
+                            text = (if (s.backendId == Backends.OPENAI_ID) "使用中 · " else "") + statusLine,
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    trailing = {
+                        Icon(
+                            imageVector = CouiIcons.Outlined.Next,
+                            contentDescription = if (openAiExpanded) "收起" else "展开",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = if (openAiExpanded) -90f else 90f },
+                        )
+                    },
+                    onClick = { openAiExpanded = !openAiExpanded },
+                )
+                if (openAiExpanded) {
+                    Divider()
+                    Column(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -225,6 +266,7 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues, onNavigate: (Setti
                                 Toast.makeText(ctx, "已切换到 OpenAI 兼容", Toast.LENGTH_SHORT).show()
                             },
                         )
+                    }
                     }
                 }
             }
