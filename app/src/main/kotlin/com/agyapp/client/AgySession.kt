@@ -125,6 +125,10 @@ internal class RunCtx(
  * 会话与执行分离；执行走 ACP 常驻进程。
  * 多个会话可以各跑各的（一个 agy acp 进程承载多个 session）。
  */
+private val titleWsRe = Regex("""[\r\n\t]+""")
+private val titlePunctRe = Regex("""[，。！？、；：""''（）()【】\[\]{}<>《》.,!?;:"'`~@#$%^&*_+=|\\/\-]+""")
+private val titleSpaceRe = Regex("""\s+""")
+
 class AgySession(internal val context: Context) {
 
     /** 内置工作区（seed）：不可删除，判断用 host 比而不是下标（seed 条数以后可能变）。 */
@@ -872,9 +876,9 @@ class AgySession(internal val context: Context) {
 
     internal fun extractAutoTitle(prompt: String): String {
         val cleaned = prompt
-            .replace(Regex("""[\r\n\t]+"""), " ")
-            .replace(Regex("""[，。！？、；：""''（）()【】\[\]{}<>《》.,!?;:"'`~@#$%^&*_+=|\\/\-]+"""), "")
-            .replace(Regex("""\s+"""), " ")
+            .replace(titleWsRe, " ")
+            .replace(titlePunctRe, "")
+            .replace(titleSpaceRe, " ")
             .trim()
         if (cleaned.isEmpty()) return "新对话"
         return cleaned.take(12).trim()

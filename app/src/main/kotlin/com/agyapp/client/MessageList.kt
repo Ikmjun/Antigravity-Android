@@ -83,6 +83,14 @@ import com.itos.coui.theme.CouiTheme
 /** COUI 手风琴弹簧：与 CouiMenuSubMenu 展开同一组参数（无回弹、约 0.35s 响应）。 */
 private val CouiExpandSpec = spring<Float>(dampingRatio = 1f, stiffness = 322.2728f)
 
+/** 底部快捷条（切换模型/切换账号）适用的错误类型集合，避免每次重组新建。 */
+private val quotaOrAuthKinds = setOf(
+    ChatErrorKind.ThirdPartyQuota,
+    ChatErrorKind.Quota,
+    ChatErrorKind.Auth,
+    ChatErrorKind.SessionFailed,
+)
+
 /** 高度动画要 IntSize 版本的同一组弹簧参数。 */
 private val CouiExpandSpecSize = spring<IntSize>(dampingRatio = 1f, stiffness = 322.2728f)
 
@@ -646,12 +654,7 @@ internal fun TurnRow(
                 if (ChatErrorPresenter.looksLikeError(clean)) ChatErrorPresenter.present(clean) else null
             }
         }
-        val showQuotaOrAuthQuickBar = structuredError?.kind in setOf(
-            ChatErrorKind.ThirdPartyQuota,
-            ChatErrorKind.Quota,
-            ChatErrorKind.Auth,
-            ChatErrorKind.SessionFailed,
-        )
+        val showQuotaOrAuthQuickBar = structuredError?.kind in quotaOrAuthKinds
         if (showQuotaOrAuthQuickBar) {
             Row(
                 modifier = Modifier.padding(top = 8.dp),

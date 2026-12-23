@@ -103,6 +103,13 @@ sealed interface MdBlock {
 private val orderedRe = Regex("""^(\d{1,3})\.\s+(.*)$""")
 private val taskRe = Regex("""^[-*]\s+\[([ xX])\]\s+(.*)$""")
 private val hrRe = Regex("^(?:-{3,}|\\*{3,}|_{3,})$")
+private val fenceLangRe = Regex("""^[A-Za-z0-9_:=\- ]{0,24}$""")
+private val looseHtmlOpenRe = Regex("""<(!doctype\s+html|html[\s>])""", RegexOption.IGNORE_CASE)
+private val looseHtmlCloseRe = Regex("""</html\s*>""", RegexOption.IGNORE_CASE)
+private val tableSepStripRe = Regex("""[\s|:\-]""")
+private val vizFenceRe = Regex("^(webview|htmlview)(?:[\\s:=]*(?:height\\s*=\\s*)?(\\d{2,4}))?(?:\\s+(.+))?$", RegexOption.IGNORE_CASE)
+private val mdLinkStripRe = Regex("\\[([^\\]]+)\\]\\([^)]*\\)")
+private val numericCellRe = Regex("^[¥$€￥+-]?[0-9][0-9,]*(\\.[0-9]+)?%?$")
 
 private val mdBlocksCache = LruCache<String, List<MdBlock>>(64)
 private val inlineMdCache = LruCache<String, AnnotatedString>(256)
@@ -122,7 +129,7 @@ fun parseMarkdown(src: String, cacheable: Boolean = true): List<MdBlock> {
  */
 internal fun normalizeFences(src: String): String {
     if (!src.contains("```")) return src
-    val langRe = Regex("""^[A-Za-z0-9_:=\- ]{0,24}$""")
+    val langRe = fenceLangRe
     val sb = StringBuilder()
     val lines = src.lines()
     var inFence = false
@@ -160,9 +167,9 @@ internal fun normalizeFences(src: String): String {
 
 /** 把正文里「围栏外」的裸 HTML 文档自动包上 webview 围栏（围栏感知：只处理不在 ``` 内的 HTML）。 */
 internal fun wrapLooseHtml(src: String): String {
-    val openRe = Regex("""<(!doctype\s+html|html[\s>])""", RegexOption.IGNORE_CASE)
+    val openRe = looseHtmlOpenRe
     if (!openRe.containsMatchIn(src)) return src
-    val closeRe = Regex("""</html\s*>""", RegexOption.IGNORE_CASE)
+    val closeRe = looseHtmlCloseRe
     val sb = StringBuilder()
     var pos = 0
     var inFence = false
@@ -221,7 +228,7 @@ private fun parseMarkdownUncached(srcRaw: String): List<MdBlock> {
         line.trim().trim('|').split('|').map { it.trim() }
 
     fun isTableRow(line: String) = line.trim().startsWith("|") && line.count { it == '|' } >= 2
-    fun isTableSep(line: String) = isTableRow(line) && line.replace(Regex("""[\s|:\-]"""), "").isEmpty()
+    fun isTableSep(line: String) = isTableRow(line) && line.replace(tableSepStripRe, "").isEmpty()
 
     while (i < lines.size) {
         val line = lines[i]
@@ -269,8 +276,7 @@ private fun parseMarkdownUncached(srcRaw: String): List<MdBlock> {
                 }
                 val closed = i < lines.size
                 // 支持：```webview / ```webview 320 / ```webview 320 标题 / ```webview 标题
-                val viz = Regex("^(webview|htmlview)(?:[\\s:=]*(?:height\\s*=\\s*)?(\\d{2,4}))?(?:\\s+(.+))?$", RegexOption.IGNORE_CASE)
-                    .find(lang.trim())
+                val viz = vizFenceRe.find(lang.trim())
                 val lowLang = lang.trim().lowercase()
                 val calloutBlock = if (lowLang == "callout" || lowLang.startsWith("callout ")) parseCallout(body.toString()) else null
                 val compareTitle = if (lowLang.startsWith("compare ")) lang.trim().drop(7).trim() else ""
@@ -1755,7 +1761,7 @@ fun MarkdownBody(
                     // 每列自然宽度单位：按最长内容估算（CJK 计 2、其他计 1，1 单位≈7.2dp；去掉 markdown 标记）
                     val colUnits = remember(block) {
                         fun units(raw: String): Float {
-                            val s = raw.replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "$1")
+                            val s = raw.replace(mdLinkStripRe, "$1")
                                 .replace("**", "").replace("__", "").replace("`", "")
                             var w = 0f
                             var i = 0
@@ -1777,7 +1783,7 @@ fun MarkdownBody(
                     }
                     // 数值列（含金额/百分比/千分位）右对齐
                     val numericCols = remember(block) {
-                        val numRe = Regex("^[¥$€￥+-]?[0-9][0-9,]*(\\.[0-9]+)?%?$")
+                        val numRe = numericCellRe
                         List(colCount) { ci ->
                             val cells = block.rows.mapNotNull { it.getOrNull(ci)?.trim() }.filter { it.isNotEmpty() }
                             cells.isNotEmpty() && cells.all { it == "-" || it == "—" || numRe.matches(it) }

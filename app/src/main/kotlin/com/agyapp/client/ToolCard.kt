@@ -118,7 +118,7 @@ internal fun toolCompactDetail(name: String, rawDetail: String): String {
 
     // 命令类：压成单行摘要，超过 72 字符硬截断
     if ("command" in lowName || "exec" in lowName || "bash" in lowName || "shell" in lowName || "terminal" in lowName) {
-        val flat = detail.replace(Regex("\\s+"), " ").trim()
+        val flat = detail.replace(whitespaceRe, " ").trim()
         return if (flat.length <= 72) flat else flat.take(72) + "…"
     }
 
@@ -131,11 +131,11 @@ internal fun toolCompactDetail(name: String, rawDetail: String): String {
             "phone-ctl screen" in detail -> "获取当前屏幕信息"
             "phone-ctl tap" in detail || "phone-ctl click" in detail -> "执行屏幕点击"
             "phone-ctl swipe" in detail -> "执行屏幕滑动"
-            else -> detail.replace(Regex("\\s+"), " ")
+            else -> detail.replace(whitespaceRe, " ")
         }
     }
 
-    return detail.replace(Regex("\\s+"), " ")
+    return detail.replace(whitespaceRe, " ")
 }
 
 private sealed interface ToolTimelineEntry {
@@ -276,6 +276,7 @@ private fun codeBlockBg(failed: Boolean = false): Color {
 
 /** 过滤 CLI 自己贴的「Showing lines a-b of n」提示行：只影响展示，复制输出仍是原文。 */
 private val SHOWING_LINES_RE = Regex("Showing lines \\d+-\\d+ of \\d+")
+private val whitespaceRe = Regex("\\s+")
 private fun displayOutputLines(output: String): List<String> =
     output.trim().lines().filterNot { it.trim().matches(SHOWING_LINES_RE) }
 
