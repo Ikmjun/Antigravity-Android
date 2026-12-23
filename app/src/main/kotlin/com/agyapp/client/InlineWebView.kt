@@ -42,6 +42,8 @@ private class WvGestureState {
     var vertical = false
     var lastTime = 0L
     var velY = 0f
+    /** 上次事件以来施加给聊天列表的滚动量（抵消节点局部坐标位移污染）。 */
+    var scrollCarry = 0f
 }
 
 /** 只量内容高度（不改装样式）。 */
@@ -147,13 +149,17 @@ internal fun InlineWebViewBlock(
                                 gesture.vertical = false
                                 gesture.lastTime = ev.eventTime
                                 gesture.velY = 0f
+                                gesture.scrollCarry = 0f
                                 w.dispatchTouchEvent(ev)
                                 true
                             }
                             MotionEvent.ACTION_MOVE -> {
-                                // 每步位移都记下来：lastY 逐步跟到 ev.y
-                                val dyStep = ev.y - gesture.lastY
+                                // pointerInteropFilter 是节点局部坐标：列表被我们滚了之后卡片自己也移动，
+                                // 真实手指位移要减掉上次施加的滚动量（见 WebViewZoomScreen 同注释）。
+                                val localDelta = ev.y - gesture.lastY
                                 gesture.lastY = ev.y
+                                val dyStep = localDelta - gesture.scrollCarry
+                                gesture.scrollCarry = 0f
                                 val nowMs = ev.eventTime
                                 val dtMs = nowMs - gesture.lastTime
                                 if (dtMs > 0L) {
@@ -173,8 +179,8 @@ internal fun InlineWebViewBlock(
                                         true
                                     }
                                     gesture.handedToScroll -> {
-                                        // 已交给聊天列表：位移按像素滚列表（dispatchRawDelta 自己夹紧）
-                                        chatScrollBy?.invoke(-dyStep)
+                                        // 已交给聊天列表：位移按像素滚列表（dispatchRawDelta 自己夹紧），并记下实际消费量
+                                        gesture.scrollCarry = chatScrollBy?.invoke(-dyStep) ?: 0f
                                         true
                                     }
                                     else -> {
@@ -189,7 +195,7 @@ internal fun InlineWebViewBlock(
                                             val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
                                             w.dispatchTouchEvent(cancel)
                                             cancel.recycle()
-                                            chatScrollBy.invoke(-dyStep)
+                                            gesture.scrollCarry = chatScrollBy.invoke(-dyStep)
                                         } else {
                                             w.dispatchTouchEvent(ev)
                                         }

@@ -903,7 +903,7 @@ fun AgyScreen(
                             .fillMaxSize(),
                     ) {
                         val chatScrollBy = remember(listState) {
-                            { dy: Float -> listState.dispatchRawDelta(dy); Unit }
+                            { dy: Float -> listState.dispatchRawDelta(dy) }
                         }
                         val chatFling: (Float) -> Unit = remember(listState, scope) {
                             { velocity ->

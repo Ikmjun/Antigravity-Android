@@ -59,6 +59,8 @@ private class ZoomGestureState {
     var lastY = 0f
     var handedToScroll = false
     var vertical = false
+    /** 上次事件以来我们施加给列表的滚动量（用于抵消节点局部坐标的位移污染）。 */
+    var scrollCarry = 0f
 }
 
 /**
@@ -178,12 +180,17 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                                     gesture.lastY = ev.y
                                     gesture.handedToScroll = false
                                     gesture.vertical = false
+                                    gesture.scrollCarry = 0f
                                     w.dispatchTouchEvent(ev)
                                     true
                                 }
                                 MotionEvent.ACTION_MOVE -> {
-                                    val dyStep = ev.y - gesture.lastY
+                                    // pointerInteropFilter 的 MotionEvent 是节点局部坐标：上一帧我们滚了列表，节点自己也会跟着移，
+                                    // 下一帧的 ev.y 里就被扣掉了这段位移 → 真实手指位移要减掉上次施加的滚动量 scrollCarry。
+                                    val localDelta = ev.y - gesture.lastY
                                     gesture.lastY = ev.y
+                                    val dyStep = localDelta - gesture.scrollCarry
+                                    gesture.scrollCarry = 0f
                                     if (!gesture.vertical) {
                                         val dx = abs(ev.x - gesture.downX)
                                         val dyAbs = abs(ev.y - gesture.downY)
@@ -197,7 +204,7 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                                         }
                                         gesture.handedToScroll -> {
                                             // 已交给 LazyColumn：按像素滚列表（dispatchRawDelta 自己夹紧边界）
-                                            listState.dispatchRawDelta(-dyStep)
+                                            gesture.scrollCarry = listState.dispatchRawDelta(-dyStep)
                                             true
                                         }
                                         else -> {
@@ -210,7 +217,7 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                                                 val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
                                                 w.dispatchTouchEvent(cancel)
                                                 cancel.recycle()
-                                                listState.dispatchRawDelta(-dyStep)
+                                                gesture.scrollCarry = listState.dispatchRawDelta(-dyStep)
                                             }
                                             true
                                         }
@@ -220,6 +227,7 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                                     if (!gesture.handedToScroll) w.dispatchTouchEvent(ev)
                                     gesture.handedToScroll = false
                                     gesture.vertical = false
+                                    gesture.scrollCarry = 0f
                                     true
                                 }
                                 else -> {
