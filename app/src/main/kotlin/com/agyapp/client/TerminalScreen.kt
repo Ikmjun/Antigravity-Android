@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +58,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.tappableElement
 import com.itos.coui.button.Button
+import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem
 import com.itos.coui.floatingtoolbar.FloatingToolbar
 import com.itos.coui.icons.CouiIcons
@@ -128,6 +131,7 @@ fun TerminalScreen(onBack: () -> Unit) {
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
             TopAppBar(
                 useCouiBlur = true,
@@ -172,6 +176,16 @@ fun TerminalScreen(onBack: () -> Unit) {
                     },
                     running = running,
                 )
+            } else {
+                LegacyTerminalBottomBars(
+                    useLinux = useLinux,
+                    onSelectMode = { useLinux = it },
+                    onQuickCommand = { cmd ->
+                        command = cmd
+                        runCommand()
+                    },
+                    running = running,
+                )
             }
         },
     ) { pad ->
@@ -179,8 +193,6 @@ fun TerminalScreen(onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .navigationBarsPadding()
-                .imePadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             Row(
@@ -279,6 +291,17 @@ private fun TerminalBottomBars(
     onQuickCommand: (String) -> Unit,
     running: Boolean,
 ) {
+    val toolbarRenderer = remember { runCatching { CouiFloatingRenderer.standalone() }.getOrNull() }
+    val navRenderer = remember { runCatching { CouiFloatingRenderer() }.getOrNull() }
+    if (toolbarRenderer == null || navRenderer == null) {
+        LegacyTerminalBottomBars(
+            useLinux = useLinux,
+            onSelectMode = onSelectMode,
+            onQuickCommand = onQuickCommand,
+            running = running,
+        )
+        return
+    }
     val quickItems = listOf(
         CouiFloatingToolbarItem("ls /sdcard", "列 /sdcard", CouiIcons.Filled.ScanDocument, enabled = !running),
         CouiFloatingToolbarItem("pwd", "当前目录", CouiIcons.Filled.Scan, enabled = !running),
@@ -291,21 +314,82 @@ private fun TerminalBottomBars(
         CouiNavigationItem("Linux", CouiIcons.Filled.Lab),
     )
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Bottom)),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         FloatingToolbar(
             items = quickItems,
             onItemClick = { cmd -> onQuickCommand(cmd) },
+            renderer = toolbarRenderer,
             visible = true,
         )
         NavigationBar(
             items = navItems,
+            renderer = navRenderer,
             selectedIndex = if (useLinux) 1 else 0,
             showSelectionIndicator = true,
             onSelection = { idx -> onSelectMode(idx == 1) },
         )
+    }
+}
+
+/**
+ * Android 13 及以下（无 COUI 悬浮材质）或渲染器创建失败时的普通底栏兜底。
+ */
+@Composable
+private fun LegacyTerminalBottomBars(
+    useLinux: Boolean,
+    onSelectMode: (Boolean) -> Unit,
+    onQuickCommand: (String) -> Unit,
+    running: Boolean,
+) {
+    val cs = CouiTheme.colorScheme
+    val quickCommands = listOf(
+        "ls /sdcard" to "列 /sdcard",
+        "pwd" to "当前目录",
+        "clear" to "清屏",
+        "uname -a" to "系统信息",
+        "date" to "当前时间",
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .background(cs.surface)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            quickCommands.forEach { (cmd, label) ->
+                Button(
+                    text = label,
+                    onClick = { onQuickCommand(cmd) },
+                    enabled = !running,
+                    style = CouiButtonStyle.Transparent,
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Button(
+                modifier = Modifier.weight(1f),
+                text = "Android Shell",
+                onClick = { onSelectMode(false) },
+                style = if (useLinux) CouiButtonStyle.Secondary else CouiButtonStyle.Primary,
+            )
+            Button(
+                modifier = Modifier.weight(1f),
+                text = "Linux",
+                onClick = { onSelectMode(true) },
+                style = if (useLinux) CouiButtonStyle.Primary else CouiButtonStyle.Secondary,
+            )
+        }
     }
 }
 
