@@ -60,8 +60,6 @@ import androidx.compose.foundation.layout.tappableElement
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.effect.CouiFloatingRenderer
-import com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem
-import com.itos.coui.floatingtoolbar.FloatingToolbar
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.navigation.CouiNavigationItem
@@ -92,7 +90,7 @@ fun TerminalScreen(onBack: () -> Unit) {
     var useLinux by remember { mutableStateOf(isAgyLinuxInstalled()) }
     var output by remember {
         mutableStateOf(
-            if (isAgyLinuxInstalled()) "已连接 agy 独立 Linux 容器（Ubuntu 24.04 ARM64）。点右上角切换 Android Shell。"
+            if (isAgyLinuxInstalled()) "已连接 agy 独立 Linux 容器（Ubuntu 24.04 ARM64）。点底部切换 Android Shell。"
             else "就绪。输入命令后点击「执行」（su -c，超时 10 秒，最多显示 500 行）。",
         )
     }
@@ -104,10 +102,22 @@ fun TerminalScreen(onBack: () -> Unit) {
         scrollState.animateScrollTo(scrollState.maxValue)
     }
 
+    val quickCommands = listOf(
+        "ls /sdcard" to "列 /sdcard",
+        "pwd" to "当前目录",
+        "clear" to "清屏",
+        "uname -a" to "系统信息",
+        "date" to "当前时间",
+    )
+
     val runCommand: () -> Unit = {
         val cmd = command.trim()
-        if (cmd.isNotEmpty() && !running) {
+        if (cmd.equals("clear", ignoreCase = true)) {
+            output = ""
+            command = ""
+        } else if (cmd.isNotEmpty() && !running) {
             running = true
+            command = ""
             val prefix = if (useLinux) "linux$" else "$"
             output = "$prefix $cmd\n正在执行…"
             scope.launch {
@@ -128,6 +138,17 @@ fun TerminalScreen(onBack: () -> Unit) {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("terminal_output", output))
         Toast.makeText(ctx, "已复制输出", Toast.LENGTH_SHORT).show()
+    }
+
+    val envTitle = when {
+        running -> "执行中…"
+        useLinux -> "Linux 容器"
+        else -> "Android Shell (root)"
+    }
+    val envDesc = if (useLinux) {
+        "命令在独立 Ubuntu 24.04 容器里执行，不污染手机系统；超时 10 秒，最多显示 500 行。"
+    } else {
+        "命令以 root 身份直接在本机 Android shell 里执行（su -c）；超时 10 秒，最多显示 500 行。"
     }
 
     Scaffold(
@@ -170,21 +191,11 @@ fun TerminalScreen(onBack: () -> Unit) {
                 TerminalBottomBars(
                     useLinux = useLinux,
                     onSelectMode = { useLinux = it },
-                    onQuickCommand = { cmd ->
-                        command = cmd
-                        runCommand()
-                    },
-                    running = running,
                 )
             } else {
                 LegacyTerminalBottomBars(
                     useLinux = useLinux,
                     onSelectMode = { useLinux = it },
-                    onQuickCommand = { cmd ->
-                        command = cmd
-                        runCommand()
-                    },
-                    running = running,
                 )
             }
         },
@@ -201,12 +212,18 @@ fun TerminalScreen(onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (running) "执行中…" else "Root Shell (su -c)",
+                    text = envTitle,
                     kind = CouiTextKind.GroupFooter,
                     color = cs.onSurfaceVariant,
                 )
                 Button(text = "复制输出", onClick = copyOutput)
             }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = envDesc,
+                kind = CouiTextKind.GroupFooter,
+                color = cs.onSurfaceVariant,
+            )
 
             Spacer(Modifier.height(10.dp))
 
@@ -231,7 +248,28 @@ fun TerminalScreen(onBack: () -> Unit) {
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                quickCommands.forEach { (cmd, label) ->
+                    Button(
+                        text = label,
+                        onClick = {
+                            command = cmd
+                            runCommand()
+                        },
+                        enabled = !running,
+                        style = CouiButtonStyle.Transparent,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -280,56 +318,33 @@ fun TerminalScreen(onBack: () -> Unit) {
 }
 
 /**
- * 终端底栏：上方 FloatingToolbar 快捷命令，下方 NavigationBar 切 Android Shell / Linux。
- * 两者都放在 COUI Scaffold 的 bottomBar 槽位中，直接复用 Scaffold 提供的 backdrop。
+ * 终端底栏：只保留 NavigationBar 切换 Android Shell / Linux。
  */
 @RequiresApi(34)
 @Composable
 private fun TerminalBottomBars(
     useLinux: Boolean,
     onSelectMode: (Boolean) -> Unit,
-    onQuickCommand: (String) -> Unit,
-    running: Boolean,
 ) {
-    val toolbarRenderer = remember { runCatching { CouiFloatingRenderer.standalone() }.getOrNull() }
     val navRenderer = remember { runCatching { CouiFloatingRenderer() }.getOrNull() }
-    if (toolbarRenderer == null || navRenderer == null) {
+    if (navRenderer == null) {
         LegacyTerminalBottomBars(
             useLinux = useLinux,
             onSelectMode = onSelectMode,
-            onQuickCommand = onQuickCommand,
-            running = running,
         )
         return
     }
-    val quickItems = listOf(
-        CouiFloatingToolbarItem("ls /sdcard", "列 /sdcard", CouiIcons.Filled.ScanDocument, enabled = !running),
-        CouiFloatingToolbarItem("pwd", "当前目录", CouiIcons.Filled.Scan, enabled = !running),
-        CouiFloatingToolbarItem("clear", "清屏", CouiIcons.Outlined.Delete, enabled = !running),
-        CouiFloatingToolbarItem("uname -a", "系统信息", CouiIcons.Filled.ShieldCheck, enabled = !running),
-        CouiFloatingToolbarItem("date", "当前时间", CouiIcons.Outlined.Info, enabled = !running),
-    )
     val navItems = listOf(
         CouiNavigationItem("Android Shell", CouiIcons.Outlined.Keyboard),
         CouiNavigationItem("Linux", CouiIcons.Filled.Lab),
     )
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        FloatingToolbar(
-            items = quickItems,
-            onItemClick = { cmd -> onQuickCommand(cmd) },
-            renderer = toolbarRenderer,
-            visible = true,
-        )
-        NavigationBar(
-            items = navItems,
-            renderer = navRenderer,
-            selectedIndex = if (useLinux) 1 else 0,
-            showSelectionIndicator = true,
-            onSelection = { idx -> onSelectMode(idx == 1) },
-        )
-    }
+    NavigationBar(
+        items = navItems,
+        renderer = navRenderer,
+        selectedIndex = if (useLinux) 1 else 0,
+        showSelectionIndicator = true,
+        onSelection = { idx -> onSelectMode(idx == 1) },
+    )
 }
 
 /**
@@ -339,57 +354,28 @@ private fun TerminalBottomBars(
 private fun LegacyTerminalBottomBars(
     useLinux: Boolean,
     onSelectMode: (Boolean) -> Unit,
-    onQuickCommand: (String) -> Unit,
-    running: Boolean,
 ) {
     val cs = CouiTheme.colorScheme
-    val quickCommands = listOf(
-        "ls /sdcard" to "列 /sdcard",
-        "pwd" to "当前目录",
-        "clear" to "清屏",
-        "uname -a" to "系统信息",
-        "date" to "当前时间",
-    )
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .background(cs.surface)
             .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            quickCommands.forEach { (cmd, label) ->
-                Button(
-                    text = label,
-                    onClick = { onQuickCommand(cmd) },
-                    enabled = !running,
-                    style = CouiButtonStyle.Transparent,
-                )
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Button(
-                modifier = Modifier.weight(1f),
-                text = "Android Shell",
-                onClick = { onSelectMode(false) },
-                style = if (useLinux) CouiButtonStyle.Secondary else CouiButtonStyle.Primary,
-            )
-            Button(
-                modifier = Modifier.weight(1f),
-                text = "Linux",
-                onClick = { onSelectMode(true) },
-                style = if (useLinux) CouiButtonStyle.Primary else CouiButtonStyle.Secondary,
-            )
-        }
+        Button(
+            modifier = Modifier.weight(1f),
+            text = "Android Shell",
+            onClick = { onSelectMode(false) },
+            style = if (useLinux) CouiButtonStyle.Secondary else CouiButtonStyle.Primary,
+        )
+        Button(
+            modifier = Modifier.weight(1f),
+            text = "Linux",
+            onClick = { onSelectMode(true) },
+            style = if (useLinux) CouiButtonStyle.Primary else CouiButtonStyle.Secondary,
+        )
     }
 }
 
