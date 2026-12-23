@@ -1,6 +1,7 @@
 package com.agyapp.client
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.graphics.Color as AndroidColor
 import android.view.View
 import android.webkit.WebResourceRequest
@@ -43,9 +44,12 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
+import com.itos.coui.topappbar.TopAppBar
+import com.itos.coui.topappbar.TopAppBarButton
 
 /** WebView 卡片的「放大」二级页面：全屏显示该 HTML，可正常上下滚动查看。 */
 @SuppressLint("SetJavaScriptEnabled")
@@ -60,18 +64,20 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
         }.ifBlank { "可视化图表" }
     }
     var reloadKey by remember(html) { mutableStateOf(0) }
-    val density = LocalDensity.current
     val statusBarDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val topInsetDp = CouiTopAppBarDefaults.height + statusBarDp
-    val topInsetPx = with(density) { topInsetDp.roundToPx() }
-    val navInsetPx = with(density) { navBarDp.roundToPx() }
+    // 注意：HTML 有 viewport width=device-width，1 CSS px == 1 dp；这里必须传 dp 整数，
+    // 传物理像素（roundToPx）会被放大 ~3 倍（顶栏模糊条/留白变成三倍高的一大块白区）。
+    val topInsetCss = topInsetDp.value.toInt()
+    val navInsetCss = navBarDp.value.toInt()
     // 顶栏模糊交给页面内 CSS backdrop-filter（WebView 全屏，滚动/模糊都在 WebView 里完成，不走 Compose 合成）
-    val htmlWithViewport = remember(html, isDark, topInsetPx, navInsetPx) {
-        injectZoomChrome(ensureViewport(rewriteCdnToLocal(adaptHtmlForTheme(html, isDark))), topInsetPx, navInsetPx, isDark)
+    val htmlWithViewport = remember(html, isDark, topInsetCss, navInsetCss) {
+        injectZoomChrome(ensureViewport(rewriteCdnToLocal(adaptHtmlForTheme(html, isDark))), topInsetCss, navInsetCss, isDark)
     }
     val wvRef = remember { mutableStateOf<WebView?>(null) }
     val clipboard = LocalClipboardManager.current
+    val barBackdrop = rememberCouiBackdrop()
     var textZoom by remember(html) { mutableStateOf(100) }
 
     BackHandler { onBack() }
@@ -137,41 +143,51 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                 }
             },
         )
-        // 透明顶栏叠层：不采样 Compose backdrop（那是逐帧整屏离屏录制的元凶），模糊由上面网页里的 backdrop-filter 条提供
-        Row(
-            Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .windowInsetsPadding(CouiTopAppBarDefaults.windowInsets)
-                .height(CouiTopAppBarDefaults.height)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CouiIcons.Outlined.Back,
-                    contentDescription = "返回",
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            BasicText(
-                text = displayTitle,
-                style = CouiTopAppBarDefaults.titleTextStyle().copy(color = cs.onSurface),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = 4.dp),
-            )
-            InlineCardButton(text = "A-", onClick = { textZoom = (textZoom - 10).coerceAtLeast(70) })
-            InlineCardButton(text = "A+", onClick = { textZoom = (textZoom + 10).coerceAtMost(160) })
-            InlineCardButton(text = "复制", onClick = { clipboard.setText(AnnotatedString(html)) })
-        }
+        // COUI 顶栏：透明底色（模糊条在网页里），复用 COUI 的排版/返回钮/间距；
+        // 不传真实 backdrop（WebView 像素进不了 Compose 采样层），喂一个空 backdrop 避免 checkNotNull 崩溃和误采样。
+        TopAppBar(
+            backdrop = barBackdrop,
+            useCouiBlur = false,
+            colors = CouiTopAppBarDefaults.colors(
+                backgroundColor = Color.Transparent,
+                titleColor = cs.onSurface,
+                navigationIconColor = cs.onSurface,
+                actionIconColor = cs.onSurface,
+            ),
+            title = { ScreenTitle(text = displayTitle) },
+            navigationIcon = {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    TopAppBarButton(onClick = onBack) {
+                        Icon(
+                            imageVector = CouiIcons.Outlined.Back,
+                            contentDescription = "返回",
+                            tint = Color.Unspecified,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = CouiIcons.Outlined.Back,
+                            contentDescription = "返回",
+                            tint = Color.Unspecified,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            },
+            actions = {
+                InlineCardButton(text = "A-", onClick = { textZoom = (textZoom - 10).coerceAtLeast(70) })
+                InlineCardButton(text = "A+", onClick = { textZoom = (textZoom + 10).coerceAtMost(160) })
+                InlineCardButton(text = "复制", onClick = { clipboard.setText(AnnotatedString(html)) })
+            },
+        )
     }
 }
 
@@ -181,12 +197,13 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
  *  - 顶部插一条 fixed 的毛玻璃条（backdrop-filter），页面内容滚到它下面时被实时模糊。
  * 模糊由 Chromium 合成，不经过 Compose 的 backdrop 采样层（AndroidView 像素进不去，且逐帧录整屏会掉帧）。
  */
-internal fun injectZoomChrome(html: String, topPx: Int, bottomPx: Int, dark: Boolean): String {
+internal fun injectZoomChrome(html: String, topDp: Int, bottomDp: Int, dark: Boolean): String {
+    // 参数单位是 dp（HTML 声明 width=device-width 时 1 CSS px == 1 dp），直接写成 px 即可。
     val tint = if (dark) "rgba(22,22,24,0.55)" else "rgba(250,250,250,0.55)"
     val style = "<style>" +
-        "body{padding-top:${topPx}px !important;padding-bottom:${bottomPx}px !important;box-sizing:border-box;}" +
-        "#agyzoomblur{position:fixed;left:0;right:0;top:0;height:${topPx}px;z-index:2147483647;pointer-events:none;" +
-        "background:$tint;-webkit-backdrop-filter:blur(20px) saturate(1.4);backdrop-filter:blur(20px) saturate(1.4);}" +
+        "body{padding-top:${topDp}px !important;padding-bottom:${bottomDp}px !important;box-sizing:border-box;}" +
+        "#agyzoomblur{position:fixed;left:0;right:0;top:0;height:${topDp}px;z-index:2147483647;pointer-events:none;" +
+        "background:$tint;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);}" +
         "</style>"
     val div = "<div id=\"agyzoomblur\"></div>"
     val headRe = Regex("<head[^>]*>", RegexOption.IGNORE_CASE)
