@@ -104,6 +104,10 @@ import com.itos.coui.motion.couiPressMotion
 import com.itos.coui.motion.rememberCouiPressMotion
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.shape.CouiShape
+import com.itos.coui.effect.CouiGlassPanelDefaults
+import com.itos.coui.effect.CouiMetaballBody
+import com.itos.coui.effect.CouiMetaballRenderer
+import com.itos.coui.effect.couiGlassPanel
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
@@ -245,20 +249,16 @@ internal fun TopToastCapsule(
             .couiScaleVisibility(scaleVisibility),
     ) {
         if (backdrop != null && Build.VERSION.SDK_INT >= 34) {
-            // COUI 文字胶囊：形状/阴影/按压由库渲染；材质用 Fab 白色实底那一套，
-            // 顶栏按钮那套材质会采样正文，落在彩色气泡上会变半透明糊掉
-            val baseStyle = CouiTopAppBarButtonDefaults.style(dark = dark)
-            val toastStyle = remember(baseStyle, dark, cs.card) {
-                baseStyle.copy(
-                    material = { CouiFabDefaults.material(cs.card, dark) },
-                    contentColor = cs.onSurface,
-                )
-            }
-            TopAppBarButton(
-                onClick = {},
-                text = true,
-                backdrop = backdrop,
-                style = toastStyle,
+            // COUI 玻璃面板：模糊 / 混色 / 投影 / 轮廓光由 couiGlassPanel 绘制，前景内容单独录制
+            Box(
+                modifier = Modifier
+                    .couiGlassPanel(
+                        backdrop = backdrop,
+                        shape = CouiShape(22.dp, 3f),
+                        material = CouiGlassPanelDefaults.material(dark = dark),
+                    )
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = lastMessage,
@@ -266,7 +266,6 @@ internal fun TopToastCapsule(
                     color = cs.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
         } else {
@@ -324,35 +323,39 @@ internal fun MicGlyph(tint: Color, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * 流式输出脉冲光标：用 COUI Metaball 渲染器画两颗横向融合的小圆，
+ * 第二颗一边淡入一边拉开、再收回，形成"正在打字"的融合呼吸。
+ */
 @Composable
 internal fun StreamingPulseCursor(accent: Color, modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "streamCursor")
-    val pulse by transition.animateFloat(
-        initialValue = 0.28f,
+    val fuse by transition.animateFloat(
+        initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(580, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "streamCursorAlpha",
+        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "streamCursorFuse",
     )
-    val scale by transition.animateFloat(
-        initialValue = 0.82f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(tween(580, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "streamCursorScale",
-    )
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.padding(top = 6.dp),
+    val renderer = remember { runCatching { CouiMetaballRenderer() }.getOrNull() }
+    Canvas(
+        modifier = modifier
+            .padding(top = 6.dp)
+            .size(width = 30.dp, height = 14.dp),
     ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .graphicsLayer {
-                    alpha = pulse
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .clip(CircleShape)
-                .background(accent),
+        val r = renderer ?: return@Canvas
+        val cy = size.height / 2f
+        val dot = 9.dp.toPx()
+        val corner = dot / 2f
+        val first = Offset(8.dp.toPx(), cy)
+        val second = Offset(8.dp.toPx() + 12.dp.toPx() * fuse, cy)
+        r.draw(
+            scope = this,
+            first = CouiMetaballBody(center = first, size = androidx.compose.ui.geometry.Size(dot, dot), cornerRadius = corner),
+            second = CouiMetaballBody(center = second, size = androidx.compose.ui.geometry.Size(dot, dot), cornerRadius = corner),
+            color = accent,
+            blendRangePx = 6.dp.toPx(),
+            secondAlpha = 0.35f + 0.65f * fuse,
+            size = size,
         )
     }
 }

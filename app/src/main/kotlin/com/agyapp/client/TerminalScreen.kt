@@ -50,9 +50,19 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.tappableElement
 import com.itos.coui.button.Button
+import com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem
+import com.itos.coui.floatingtoolbar.FloatingToolbar
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
+import com.itos.coui.navigation.CouiNavigationItem
+import com.itos.coui.navigation.NavigationBar
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
@@ -151,6 +161,19 @@ fun TerminalScreen(onBack: () -> Unit) {
                 },
             )
         },
+        bottomBar = {
+            if (Build.VERSION.SDK_INT >= 34) {
+                TerminalBottomBars(
+                    useLinux = useLinux,
+                    onSelectMode = { useLinux = it },
+                    onQuickCommand = { cmd ->
+                        command = cmd
+                        runCommand()
+                    },
+                    running = running,
+                )
+            }
+        },
     ) { pad ->
         Column(
             modifier = Modifier
@@ -241,6 +264,48 @@ fun TerminalScreen(onBack: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+/**
+ * 终端底栏：上方 FloatingToolbar 快捷命令，下方 NavigationBar 切 Android Shell / Linux。
+ * 两者都放在 COUI Scaffold 的 bottomBar 槽位中，直接复用 Scaffold 提供的 backdrop。
+ */
+@RequiresApi(34)
+@Composable
+private fun TerminalBottomBars(
+    useLinux: Boolean,
+    onSelectMode: (Boolean) -> Unit,
+    onQuickCommand: (String) -> Unit,
+    running: Boolean,
+) {
+    val quickItems = listOf(
+        CouiFloatingToolbarItem("ls /sdcard", "列 /sdcard", CouiIcons.Filled.ScanDocument, enabled = !running),
+        CouiFloatingToolbarItem("pwd", "当前目录", CouiIcons.Filled.Scan, enabled = !running),
+        CouiFloatingToolbarItem("clear", "清屏", CouiIcons.Outlined.Delete, enabled = !running),
+        CouiFloatingToolbarItem("uname -a", "系统信息", CouiIcons.Filled.ShieldCheck, enabled = !running),
+        CouiFloatingToolbarItem("date", "当前时间", CouiIcons.Outlined.Info, enabled = !running),
+    )
+    val navItems = listOf(
+        CouiNavigationItem("Android Shell", CouiIcons.Outlined.Keyboard),
+        CouiNavigationItem("Linux", CouiIcons.Filled.Lab),
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Bottom)),
+    ) {
+        FloatingToolbar(
+            items = quickItems,
+            onItemClick = { cmd -> onQuickCommand(cmd) },
+            visible = true,
+        )
+        NavigationBar(
+            items = navItems,
+            selectedIndex = if (useLinux) 1 else 0,
+            showSelectionIndicator = true,
+            onSelection = { idx -> onSelectMode(idx == 1) },
+        )
     }
 }
 

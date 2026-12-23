@@ -35,7 +35,18 @@ import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBarButton
+import com.itos.coui.topappbar.TopAppBarButtonGroup
+import com.itos.coui.topappbar.TopAppBarSearch
+import com.itos.coui.topappbar.TopAppBarSearchAction
+import com.itos.coui.topappbar.TopAppBarSearchButton
 import com.itos.coui.topappbar.TopAppBarSurface
+import com.itos.coui.topappbar.rememberCouiTopAppBarSearchState
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 
 /** `CouiTopAppBarDefaults.horizontalPadding`（12dp）在库里是 internal，这里按其值复刻。 */
 private val TopBarHorizontalPadding = 12.dp
@@ -88,44 +99,113 @@ internal fun ChatTopBarSection(
                 dark = dark,
                 onClick = onOpenDrawer,
             )
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                SessionPill(
-                    title = title,
-                    modelName = modelName,
-                    titleStyle = titleStyle,
-                    onClick = onOpenModelPicker,
-                )
-            }
-            Box {
-                ChatBarButton(
-                    icon = CouiIcons.Outlined.More,
-                    description = "更多",
-                    dark = dark,
-                    onClick = { onShowTopMenuChange(true) },
-                )
-                Menu(
-                    expanded = showTopMenu,
-                    onDismissRequest = { onShowTopMenuChange(false) },
-                    items = listOf(
-                        CouiMenuItem(onOpenSearch, "搜索当前对话", icon = CouiIcons.Outlined.Search),
-                        CouiMenuItem(onNewSession, "新建对话", icon = CouiIcons.Outlined.Add),
-                        CouiMenuItem(onOpenTerminal, "打开终端", icon = CouiIcons.Outlined.Keyboard),
-                        CouiMenuItem(onOpenBrowser, "打开浏览器", icon = CouiIcons.Filled.BookOpen),
-                        CouiMenuItem(
-                            onOpenQuotaSheet,
-                            "账号额度",
-                            icon = CouiIcons.Filled.Wallet,
-                            dividerBefore = true,
+            val moreMenu: @Composable () -> Unit = {
+                Box {
+                    ChatBarButton(
+                        icon = CouiIcons.Outlined.More,
+                        description = "更多",
+                        dark = dark,
+                        onClick = { onShowTopMenuChange(true) },
+                    )
+                    Menu(
+                        expanded = showTopMenu,
+                        onDismissRequest = { onShowTopMenuChange(false) },
+                        items = listOf(
+                            CouiMenuItem(onOpenSearch, "搜索当前对话", icon = CouiIcons.Outlined.Search),
+                            CouiMenuItem(onNewSession, "新建对话", icon = CouiIcons.Outlined.Add),
+                            CouiMenuItem(onOpenTerminal, "打开终端", icon = CouiIcons.Outlined.Keyboard),
+                            CouiMenuItem(onOpenBrowser, "打开浏览器", icon = CouiIcons.Filled.BookOpen),
+                            CouiMenuItem(
+                                onOpenQuotaSheet,
+                                "账号额度",
+                                icon = CouiIcons.Filled.Wallet,
+                                dividerBefore = true,
+                            ),
                         ),
-                    ),
-                    onItemClick = {
-                        onShowTopMenuChange(false)
-                        it.value()
+                        onItemClick = {
+                            onShowTopMenuChange(false)
+                            it.value()
+                        },
+                    )
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 34) {
+                var searchExpanded by remember { mutableStateOf(false) }
+                var searchQuery by remember { mutableStateOf("") }
+                var focusPending by remember { mutableStateOf(false) }
+                val keyboard = LocalSoftwareKeyboardController.current
+                val searchState = rememberCouiTopAppBarSearchState(searchExpanded)
+                val closeSearch = {
+                    searchExpanded = false
+                    focusPending = false
+                    keyboard?.hide()
+                    Unit
+                }
+                BackHandler(enabled = searchExpanded) { closeSearch() }
+                TopAppBarSearch(
+                    modifier = Modifier.weight(1f),
+                    state = searchState,
+                    style = CouiTopAppBarButtonDefaults.style(dark = dark, search = true),
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onSearch = {
+                        closeSearch()
+                        onOpenSearch()
                     },
-                )
+                    placeholder = "搜索当前对话",
+                    focusPending = focusPending,
+                    onFocused = { focusPending = false },
+                    trailingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CouiCapsuleShape)
+                                .clickable { closeSearch() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = CouiIcons.Outlined.Close,
+                                contentDescription = "关闭搜索",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    },
+                ) {
+                    SessionPill(
+                        title = title,
+                        modelName = modelName,
+                        titleStyle = titleStyle,
+                        onClick = onOpenModelPicker,
+                    )
+                }
+                TopAppBarButtonGroup {
+                    TopAppBarSearchAction(state = searchState) {
+                        moreMenu()
+                    }
+                    TopAppBarSearchButton(
+                        state = searchState,
+                        style = CouiTopAppBarButtonDefaults.style(dark = dark),
+                        onClick = {
+                            searchExpanded = true
+                            focusPending = true
+                        },
+                        contentDescription = "搜索当前对话",
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SessionPill(
+                        title = title,
+                        modelName = modelName,
+                        titleStyle = titleStyle,
+                        onClick = onOpenModelPicker,
+                    )
+                }
+                moreMenu()
             }
         }
     }

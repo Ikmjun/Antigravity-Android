@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.LoadingDialog
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
@@ -286,6 +287,13 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
             }
         }
     }
+
+    val installingLabel = specs.firstOrNull { it.id == installing }?.label ?: "后端"
+    LoadingDialog(
+        visible = installing != null,
+        message = if (installProgress.isBlank()) "正在安装 $installingLabel…"
+        else "正在安装：${installProgress.take(24)}",
+    )
 
     loginTarget?.let { spec ->
         BackendLoginDialog(s, spec) {

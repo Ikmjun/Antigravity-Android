@@ -47,6 +47,13 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import java.util.UUID
+import com.itos.coui.picker.CalendarPicker
+import com.itos.coui.picker.CouiPickerDefaults
+import com.itos.coui.picker.WheelPicker
+import com.itos.coui.picker.couiPickerSelectionLines
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * 定时任务列表页。
@@ -403,49 +410,28 @@ fun ScheduledTaskEditor(
                                 color = cs.onSurfaceVariant,
                             )
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .couiPickerSelectionLines(cs.outlineVariant)
+                                    .padding(vertical = CouiPickerDefaults.padding),
+                                horizontalArrangement = Arrangement.Center,
                             ) {
-                                Button(
-                                    text = "−1 小时",
-                                    onClick = {
-                                        val total = (hour * 60 + minute - 60 + 1440) % 1440
-                                        hour = total / 60
-                                        minute = total % 60
-                                    },
-                                    modifier = Modifier.weight(1f),
+                                WheelPicker(
+                                    modifier = Modifier.width(CouiPickerDefaults.columnWidth),
+                                    value = hour,
+                                    onValueChange = { hour = it },
+                                    valueRange = 0..23,
+                                    label = "小时",
+                                    formatter = { "%02d".format(it) },
                                 )
-                                Button(
-                                    text = "+1 小时",
-                                    onClick = {
-                                        val total = (hour * 60 + minute + 60) % 1440
-                                        hour = total / 60
-                                        minute = total % 60
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Button(
-                                    text = "−15 分钟",
-                                    onClick = {
-                                        val total = (hour * 60 + minute - 15 + 1440) % 1440
-                                        hour = total / 60
-                                        minute = total % 60
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Button(
-                                    text = "+15 分钟",
-                                    onClick = {
-                                        val total = (hour * 60 + minute + 15) % 1440
-                                        hour = total / 60
-                                        minute = total % 60
-                                    },
-                                    modifier = Modifier.weight(1f),
+                                WheelPicker(
+                                    modifier = Modifier.width(CouiPickerDefaults.columnWidth),
+                                    value = minute,
+                                    onValueChange = { minute = it },
+                                    valueRange = 0..59,
+                                    label = "分钟",
+                                    repeatIntervalMillis = 100,
+                                    formatter = { "%02d".format(it) },
                                 )
                             }
                         }
@@ -477,54 +463,62 @@ fun ScheduledTaskEditor(
                             )
                         }
                         ScheduledTaskTriggerKind.ONCE -> {
+                            val zone = remember { ZoneId.systemDefault() }
+                            val onceDateTime = remember(onceAt, zone) { Instant.ofEpochMilli(onceAt).atZone(zone) }
+                            val onceDate = onceDateTime.toLocalDate()
+                            var showCalendar by remember(key) { mutableStateOf(false) }
                             Text(
-                                text = "触发时间：${formatOnceAt(onceAt)}",
+                                text = "触发日期：${onceDate.monthValue}月${onceDate.dayOfMonth}日（周${weekdayLabel(onceDate.dayOfWeek.value)}）",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                            Button(
+                                text = if (showCalendar) "收起日历" else "选择日期",
+                                onClick = { showCalendar = !showCalendar },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (showCalendar) {
+                                CalendarPicker(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    value = onceDate,
+                                    onValueChange = { picked: LocalDate ->
+                                        onceAt = picked
+                                            .atTime(onceDateTime.toLocalTime())
+                                            .atZone(zone)
+                                            .toInstant()
+                                            .toEpochMilli()
+                                        showCalendar = false
+                                    },
+                                )
+                            }
+                            Text(
+                                text = "触发时间：${"%02d".format(onceDateTime.hour)}:${"%02d".format(onceDateTime.minute)}",
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.onSurfaceVariant,
                             )
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .couiPickerSelectionLines(cs.outlineVariant)
+                                    .padding(vertical = CouiPickerDefaults.padding),
+                                horizontalArrangement = Arrangement.Center,
                             ) {
-                                Button(
-                                    text = "−1 天",
-                                    onClick = { onceAt -= DAY_MS },
-                                    modifier = Modifier.weight(1f),
+                                WheelPicker(
+                                    modifier = Modifier.width(CouiPickerDefaults.columnWidth),
+                                    value = onceDateTime.hour,
+                                    onValueChange = { h -> onceAt = setOnceHourMinute(onceAt, h, onceDateTime.minute) },
+                                    valueRange = 0..23,
+                                    label = "小时",
+                                    formatter = { "%02d".format(it) },
                                 )
-                                Button(
-                                    text = "+1 天",
-                                    onClick = { onceAt += DAY_MS },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Button(
-                                    text = "−1 小时",
-                                    onClick = { onceAt -= HOUR_MS },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Button(
-                                    text = "+1 小时",
-                                    onClick = { onceAt += HOUR_MS },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Button(
-                                    text = "−15 分钟",
-                                    onClick = { onceAt -= 15 * 60_000L },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Button(
-                                    text = "+15 分钟",
-                                    onClick = { onceAt += 15 * 60_000L },
-                                    modifier = Modifier.weight(1f),
+                                WheelPicker(
+                                    modifier = Modifier.width(CouiPickerDefaults.columnWidth),
+                                    value = onceDateTime.minute,
+                                    onValueChange = { m -> onceAt = setOnceHourMinute(onceAt, onceDateTime.hour, m) },
+                                    valueRange = 0..59,
+                                    label = "分钟",
+                                    repeatIntervalMillis = 100,
+                                    formatter = { "%02d".format(it) },
                                 )
                             }
                         }
@@ -700,6 +694,14 @@ private fun defaultOnceAtMs(nowMs: Long = System.currentTimeMillis()): Long {
     cal.set(java.util.Calendar.SECOND, 0)
     cal.set(java.util.Calendar.MILLISECOND, 0)
     return cal.timeInMillis
+}
+
+/** 保持日期不变，只替换时分（秒与毫秒归零）。 */
+private fun setOnceHourMinute(ms: Long, hour: Int, minute: Int): Long {
+    val zone = ZoneId.systemDefault()
+    return Instant.ofEpochMilli(ms).atZone(zone)
+        .withHour(hour).withMinute(minute).withSecond(0).withNano(0)
+        .toInstant().toEpochMilli()
 }
 
 private fun formatOnceAt(ms: Long): String {
