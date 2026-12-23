@@ -203,11 +203,18 @@ internal fun injectZoomChrome(html: String, topDp: Int, bottomDp: Int, dark: Boo
     val style = "<style>" +
         "body{padding-top:${topDp}px !important;padding-bottom:${bottomDp}px !important;box-sizing:border-box;}" +
         "#agyzoomblur{position:fixed;left:0;right:0;top:0;height:${topDp}px;z-index:2147483647;pointer-events:none;" +
-        "background:$tint;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);}" +
+        "background:$tint;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);}" +
+        // 滚动期间关掉 backdrop-filter：实时模糊每帧重算太贵，手机滑动会卡住；停手 180ms 后再恢复
+        "#agyzoomblur.agy-noblur{-webkit-backdrop-filter:none !important;backdrop-filter:none !important;}" +
         "</style>"
-    val div = "<div id=\"agyzoomblur\"></div>"
+    val chrome = "<div id=\"agyzoomblur\"></div>" +
+        "<script>(function(){var el=document.getElementById('agyzoomblur');if(!el)return;var t=0;" +
+        "window.addEventListener('scroll',function(){" +
+        "if(!el.classList.contains('agy-noblur'))el.classList.add('agy-noblur');" +
+        "clearTimeout(t);t=setTimeout(function(){el.classList.remove('agy-noblur');},180);},{passive:true});" +
+        "})();</script>"
     val headRe = Regex("<head[^>]*>", RegexOption.IGNORE_CASE)
     val bodyRe = Regex("<body[^>]*>", RegexOption.IGNORE_CASE)
     val withStyle = if (headRe.containsMatchIn(html)) headRe.replace(html) { it.value + style } else style + html
-    return if (bodyRe.containsMatchIn(withStyle)) bodyRe.replace(withStyle) { it.value + div } else div + withStyle
+    return if (bodyRe.containsMatchIn(withStyle)) bodyRe.replace(withStyle) { it.value + chrome } else chrome + withStyle
 }
