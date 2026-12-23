@@ -54,7 +54,7 @@ internal object PtyJanitor {
                 val p = RuntimeEnv.exec(
                     "if [ -d /proc/$pid ]; then " +
                         "ppid=\$(awk '/^PPid:/{print \$2}' /proc/$pid/status 2>/dev/null); " +
-                        "cmd=\$(tr '\\0' ' ' < /proc/$pid/cmdline 2>/dev/null); " +
+                        "cmd=\$(timeout 2 tr '\\0' ' ' < /proc/$pid/cmdline 2>/dev/null); " +
                         "printf '%s\t%s' \"\$ppid\" \"\$cmd\"; " +
                         "fi",
                     merge = false,
@@ -122,14 +122,21 @@ internal object PtyJanitor {
         val raw = runCatching {
             val script = """
                 UP=${'$'}(awk '{print int(${'$'}1)}' /proc/uptime 2>/dev/null || echo 0)
+                MYPID=${'$'}${'$'}
+                PARENT=${'$'}(awk '/^PPid:/{print ${'$'}2}' /proc/${'$'}${'$'}/status 2>/dev/null)
                 PIDS=${'$'}(ps -A -o pid,args 2>/dev/null | grep -E 'libagypty\.so|antigravity' | grep -v grep | awk '{print ${'$'}1}')
                 for p in ${'$'}PIDS; do
+                  [ "${'$'}p" = "${'$'}MYPID" ] && continue
+                  [ "${'$'}p" = "${'$'}PARENT" ] && continue
                   d="/proc/${'$'}p"
                   [ -r "${'$'}d/cmdline" ] || continue
-                  cmd=${'$'}(tr '\0' ' ' < "${'$'}d/cmdline" 2>/dev/null)
+                  cmd=${'$'}(timeout 2 tr '\0' ' ' < "${'$'}d/cmdline" 2>/dev/null)
                   case "${'$'}cmd" in
                     *libagypty.so*|*"$nativeBin"*) ;;
                     *) continue ;;
+                  esac
+                  case "${'$'}cmd" in
+                    *"ps -A -o pid,args"*|*"grep -E"*) continue ;;
                   esac
                   uid=${'$'}(awk '/^Uid:/{print ${'$'}2}' "${'$'}d/status" 2>/dev/null)
                   st=${'$'}(cat "${'$'}d/stat" 2>/dev/null)
