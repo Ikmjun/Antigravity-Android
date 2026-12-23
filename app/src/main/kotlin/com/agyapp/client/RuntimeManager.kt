@@ -739,6 +739,63 @@ fun AgySession.updateRuntime() {
         }.start()
     }
 
+/** 运行时版本检查结果（官方 manifest 只读检查，不下载）。 */
+sealed interface RuntimeUpdateResult {
+    data class UpToDate(val latest: String) : RuntimeUpdateResult
+    data class Available(val latest: String) : RuntimeUpdateResult
+    data class Failed(val reason: String) : RuntimeUpdateResult
+}
+
+/** 拉官方 manifest 的 version 字段与当前 CLI 版本比较；只读不下载，走 openHttpConnection 以跟随代理设置。 */
+internal fun AgySession.checkLatestRuntimeVersion(current: String): RuntimeUpdateResult {
+    val rawCur = current.trim()
+    if (rawCur.isEmpty()) return RuntimeUpdateResult.Failed("读不到当前运行时版本")
+    val cur = Regex("\\d+(\\.\\d+)*").find(rawCur)?.value ?: rawCur
+    return try {
+        val conn = openHttpConnection(MANIFEST)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) return RuntimeUpdateResult.Failed("服务器返回 $code")
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val obj = runCatching { JSONObject(text) }.getOrElse {
+                return RuntimeUpdateResult.Failed("清单解析异常")
+            }
+            val latest = obj.optString("version").trim()
+            if (latest.isEmpty()) return RuntimeUpdateResult.Failed("清单里没有版本号")
+            if (compareVersion(latest, cur) > 0) {
+                RuntimeUpdateResult.Available(latest)
+            } else {
+                RuntimeUpdateResult.UpToDate(latest)
+            }
+        } finally {
+            conn.disconnect()
+        }
+    } catch (e: Throwable) {
+        RuntimeUpdateResult.Failed(e.message ?: "网络不可达")
+    }
+}
+
+/** 统一检查更新：应用（GitHub Release）+ 运行时（官方 manifest）。结果写进 session 状态。 */
+fun AgySession.checkUpdates() {
+    if (updateChecking || initializing) return
+    updateChecking = true
+    appUpdateResult = null
+    runtimeUpdateResult = null
+    val appVer = appVersion(context)
+    val cli = version.trim().ifBlank {
+        context.getSharedPreferences("agy", 0).getString("cli_version", "").orEmpty().trim()
+    }
+    Thread {
+        val appResult = checkLatestVersion(appVer)
+        val runtimeResult = checkLatestRuntimeVersion(cli)
+        main.post {
+            appUpdateResult = appResult
+            runtimeUpdateResult = runtimeResult
+            updateChecking = false
+        }
+    }.apply { isDaemon = true }.start()
+}
+
 internal fun AgySession.sha512Of(f: File): String = runCatching {
         val md = java.security.MessageDigest.getInstance("SHA-512")
         f.inputStream().use { ins ->

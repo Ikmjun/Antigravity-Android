@@ -48,9 +48,6 @@ internal fun AboutPanel(pad: PaddingValues) {
     val ctx = LocalContext.current
     val versionText = remember { appVersion(ctx) }
 
-    // 检查更新状态
-    var checking by remember { mutableStateOf(false) }
-    var updateState by remember { mutableStateOf<UpdateResult?>(null) }
     val ossSheet = remember { mutableStateOf(false) }
     val ackSheet = remember { mutableStateOf(false) }
     var diagBusy by remember { mutableStateOf(false) }
@@ -108,38 +105,6 @@ internal fun AboutPanel(pad: PaddingValues) {
                         }
                     },
                 )
-                Divider()
-                SettingItem(
-                    title = "检查更新",
-                    value = when {
-                        checking -> "检查中…"
-                        updateState == null -> "点击检查"
-                        updateState is UpdateResult.Available -> "有新版本"
-                        else -> "已是最新"
-                    },
-                    valueColor = when (updateState) {
-                        is UpdateResult.Available -> cs.accent
-                        is UpdateResult.Failed -> CouiDestructive
-                        else -> cs.accent
-                    },
-                    icon = CouiIcons.Filled.AppUpdate,
-                    onClick = {
-                        if (checking) return@SettingItem
-                        checking = true
-                        updateState = null
-                        Thread {
-                            val r = checkLatestVersion(versionText)
-                            updateState = r
-                            checking = false
-                        }.apply { isDaemon = true }.start()
-                    },
-                )
-                updateState?.let { st ->
-                    UpdateBanner(st, onOpen = {
-                        val url = (st as? UpdateResult.Available)?.pageUrl
-                        if (!url.isNullOrBlank()) openUrl(url)
-                    })
-                }
             }
         }
 
@@ -261,7 +226,7 @@ internal fun checkLatestVersion(current: String): UpdateResult = runCatching {
 }
 
 /** 逐段比较版本号，返回 >0 表示 a 比 b 新。 */
-private fun compareVersion(a: String, b: String): Int {
+internal fun compareVersion(a: String, b: String): Int {
     // 去掉 -fast 之类的后缀再比
     fun parts(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
     val pa = parts(a)
@@ -275,40 +240,3 @@ private fun compareVersion(a: String, b: String): Int {
     return 0
 }
 
-/**
- * 检查结果提示条。
- * 有新版本时给出跳转入口；失败时把原因显示出来，不静默。
- */
-@Composable
-private fun UpdateBanner(result: UpdateResult, onOpen: () -> Unit) {
-    val cs = CouiTheme.colorScheme
-    val (text, isAction, color) = when (result) {
-        is UpdateResult.Available ->
-            Triple("发现新版本 ${result.latest}", true, cs.accent)
-        is UpdateResult.UpToDate ->
-            Triple("已是最新版本（${result.latest}）", false, cs.onSurfaceVariant)
-        is UpdateResult.Failed ->
-            Triple("检查失败：${result.reason}", false, CouiDestructive)
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp)
-            .clip(CouiShape(10.dp, 3f))
-            .background(cs.onSurface.copy(alpha = 0.04f))
-            .then(if (isAction) Modifier.clickable { onOpen() } else Modifier)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = text,
-            kind = CouiTextKind.ItemSummary,
-            color = color,
-            modifier = Modifier.weight(1f),
-        )
-        if (isAction) {
-            Text(text = "去下载", kind = CouiTextKind.ItemValue, color = cs.accent)
-        }
-    }
-}

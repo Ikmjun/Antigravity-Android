@@ -1,6 +1,8 @@
 package com.agyapp.client
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -131,6 +133,16 @@ internal fun RuntimePanel(
     val isDark = CouiTheme.isDark
     val danger = CouiDestructive
     val scope = rememberCoroutineScope()
+
+    // 运行时更新完成后（版本已追平）把「发现新版本」改成「已是最新」
+    LaunchedEffect(s.version, s.runtimeUpdateResult) {
+        val cur = s.runtimeUpdateResult
+        if (cur is RuntimeUpdateResult.Available && s.version.isNotBlank() &&
+            compareVersion(cur.latest, s.version.trim()) <= 0
+        ) {
+            s.runtimeUpdateResult = RuntimeUpdateResult.UpToDate(cur.latest)
+        }
+    }
 
     // ---- 备份 / 还原 / 导出会话 ----
     var backupMsg by remember { mutableStateOf<String?>(null) }
@@ -609,9 +621,9 @@ internal fun RuntimePanel(
             }
         }
 
-        // ── 运行时更新 ──
+        // ── 更新（应用 + 运行时统一入口） ──
         item(key = "runtime_update") {
-            Group(title = "运行时更新") {
+            Group(title = "更新") {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -620,9 +632,9 @@ internal fun RuntimePanel(
                 ) {
                     Button(
                         modifier = Modifier.fillMaxWidth(),
-                        text = if (s.initializing) "检查中…" else "检查更新",
-                        onClick = { if (!s.initializing) s.updateRuntime() },
-                        enabled = !s.initializing,
+                        text = if (s.updateChecking) "检查中…" else "检查更新",
+                        onClick = { s.checkUpdates() },
+                        enabled = !s.updateChecking && !s.initializing,
                         style = CouiButtonStyle.Primary,
                     )
                     if (s.initializing || s.downloadProgress != null) {
@@ -636,6 +648,80 @@ internal fun RuntimePanel(
                         )
                     }
                 }
+                s.appUpdateResult?.let { st ->
+                    Divider()
+                    when (st) {
+                        is UpdateResult.UpToDate -> SettingItem(
+                            title = "应用版本 ${appVersion(ctx)}",
+                            value = "已是最新（${st.latest}）",
+                            valueColor = cs.onSurfaceVariant,
+                        )
+                        is UpdateResult.Available -> SettingItem(
+                            title = "发现应用新版本 ${st.latest}",
+                            value = "查看更新日志",
+                            valueColor = cs.accent,
+                            summary = "当前 ${appVersion(ctx)} · 点击打开 Release 页面看更新日志并下载",
+                            showArrow = true,
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(st.pageUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            },
+                        )
+                        is UpdateResult.Failed -> SettingItem(
+                            title = "应用检查失败",
+                            value = "失败",
+                            valueColor = danger,
+                            summary = st.reason,
+                        )
+                    }
+                }
+                s.runtimeUpdateResult?.let { st ->
+                    Divider()
+                    when (st) {
+                        is RuntimeUpdateResult.UpToDate -> SettingItem(
+                            title = "运行时版本 ${s.version.ifBlank { "未知" }}",
+                            value = "已是最新（${st.latest}）",
+                            valueColor = cs.onSurfaceVariant,
+                        )
+                        is RuntimeUpdateResult.Available -> {
+                            SettingItem(
+                                title = "发现运行时新版本 ${st.latest}",
+                                value = "更新",
+                                valueColor = cs.accent,
+                                summary = "重新下载并覆盖运行时（约 33 MB），保留登录态；会弹出二次确认",
+                                showArrow = true,
+                                onClick = { if (!s.initializing) dlg.pendingReinstallRuntime = true },
+                            )
+                            Divider()
+                            SettingItem(
+                                title = "查看更新日志",
+                                value = "",
+                                valueColor = cs.onSurfaceVariant,
+                                showArrow = true,
+                                onClick = { onNavigate(SettingsPage.CliChangelog) },
+                            )
+                        }
+                        is RuntimeUpdateResult.Failed -> SettingItem(
+                            title = "运行时检查失败",
+                            value = "失败",
+                            valueColor = danger,
+                            summary = st.reason,
+                        )
+                    }
+                }
+                Divider()
+                SettingItem(
+                    title = "更新日志",
+                    value = "CLI 版本记录",
+                    valueColor = cs.onSurfaceVariant,
+                    summary = "查看 agy CLI 各版本的更新说明",
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.CliChangelog) },
+                )
                 Divider()
                 Item(
                     icon = { SettingIconBadge(CouiIcons.Filled.AppUpdate, tint = danger) },
