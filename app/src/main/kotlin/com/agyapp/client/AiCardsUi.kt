@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.core.content.FileProvider
@@ -345,6 +346,9 @@ internal fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mo
     val cs = CouiTheme.colorScheme
     val ctx = LocalContext.current
     val cardSource = LocalCardSource.current
+    // 分享截图用：深色主题卡片底色半透明（card=10%白）→ 录出的位图透明底，白字在相册白底上消失；
+    // 截帧时先铺「卡片色合成到页面背景色」得到的不透明底色。
+    val shareBg = cs.card.compositeOver(cs.background)
     var favorite by remember(card.raw, CardFavorites.version) { mutableStateOf(CardFavorites.isFavorite(ctx, card)) }
     var expanded by remember(card.raw) { mutableStateOf(false) }
     val graphicsLayer = rememberGraphicsLayer()
@@ -438,7 +442,10 @@ internal fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mo
         (card.type == "code" && card.data.aiStr("code").lines().size > 12)
     InlineCard(
         modifier.drawWithContent {
-            graphicsLayer.record { this@drawWithContent.drawContent() }
+            graphicsLayer.record {
+                drawRect(shareBg)
+                this@drawWithContent.drawContent()
+            }
             drawLayer(graphicsLayer)
         },
     ) {
