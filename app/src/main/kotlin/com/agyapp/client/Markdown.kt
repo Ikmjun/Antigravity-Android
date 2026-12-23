@@ -1252,6 +1252,7 @@ fun MarkdownBody(
                                 append("\n```")
                             }
                             MdFavoriteAction(fence, block.title.ifBlank { "结论" })
+                            MdShareTextAction(text = fence, title = block.title.ifBlank { "结论" })
                         }
                     }
                 }
@@ -1273,6 +1274,7 @@ fun MarkdownBody(
                                     append("```")
                                 }
                                 MdFavoriteAction(fence, block.title.ifBlank { "对比" })
+                                MdShareTextAction(text = fence, title = block.title.ifBlank { "对比" })
                                 InlineCardButton(text = "复制") {
                                     onCopy(block.items.joinToString("\n") { ci -> listOf(ci.name, ci.summary, ci.tag).filter { s -> s.isNotBlank() }.joinToString(" | ") })
                                 }
@@ -1353,6 +1355,7 @@ fun MarkdownBody(
                                     append("```")
                                 }
                                 MdFavoriteAction(fence, "来源")
+                                MdShareTextAction(text = fence, title = "来源")
                                 InlineCardButton(text = "复制") {
                                     onCopy(block.items.joinToString("\n") { s -> listOf(s.title, s.url).filter { it.isNotBlank() }.joinToString(" ") })
                                 }
@@ -1748,6 +1751,7 @@ fun MarkdownBody(
                                             block.rows.forEach { r -> append("| ").append(r.joinToString(" | ")).append(" |\n") }
                                         }
                                         MdFavoriteAction(fence, "表格")
+                                        MdShareTextAction(text = fence, title = "表格")
                                     }
                                 }
                             }

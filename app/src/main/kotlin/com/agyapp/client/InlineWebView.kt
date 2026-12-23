@@ -114,10 +114,12 @@ internal fun InlineWebViewBlock(
             InlineCardHeader(
                 title = displayTitle,
                 actions = {
+                    val mdFence = "```webview $heightDp" + (if (title.isNotBlank()) " " + title else "") + "\n" + html + "\n```"
                     MdFavoriteAction(
-                        mdText = "```webview $heightDp" + (if (title.isNotBlank()) " " + title else "") + "\n" + html + "\n```",
+                        mdText = mdFence,
                         title = displayTitle,
                     )
+                    MdShareTextAction(text = mdFence, title = displayTitle)
                     if (openZoom != null) InlineCardButton(text = "放大") { openZoom(WebViewZoomRequest(html, displayTitle)) }
                     InlineCardButton(text = "刷新") { reloadKey++ }
                     InlineCardButton(text = "复制") { onCopy() }
@@ -335,11 +337,11 @@ internal fun adaptHtmlForTheme(html: String, dark: Boolean): String {
 
 /** 模型 HTML 里的 ECharts / Chart.js CDN 地址改写成虚拟域名，由 shouldInterceptRequest 从 assets 本地返回。 */
 private val echartsCdnRe = Regex("https?://[^\"'\\s>]*(?i:echarts)[^\"'\\s>]*\\.js[^\"'\\s>]*")
-private val chartjsCdnRe = Regex("https?://[^\"'\\s>]*chart(?:\\.umd)?(?:\\.min)?\\.js[^\"'\\s>]*")
+private val chartjsCdnRe = Regex("https?://[^\"'\\s>]*/chart(?:\\.umd)?(?:\\.bundle)?(?:\\.min)?\\.js[^\"'\\s>]*")
 
 internal fun rewriteCdnToLocal(html: String): String {
-    var s = echartsCdnRe.replace(html, "https://agyapp.local/echarts.min.js")
-    s = chartjsCdnRe.replace(s, "https://agyapp.local/chart.umd.min.js")
+    var s = chartjsCdnRe.replace(html, "https://agyapp.local/chart.umd.min.js")
+    s = echartsCdnRe.replace(s, "https://agyapp.local/echarts.min.js")
     return s
 }
 

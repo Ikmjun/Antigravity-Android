@@ -8,17 +8,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -145,70 +148,81 @@ internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> 
             )
         },
     ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).navigationBarsPadding()) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .clip(CouiShape(12.dp, 3f))
-                    .background(cs.surface)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = pad.calculateTopPadding() + 4.dp,
+                    bottom = pad.calculateBottomPadding() + 12.dp + if (manage && selected.isNotEmpty()) 56.dp else 0.dp,
+                ),
             ) {
-                if (query.isEmpty()) {
-                    Text(text = "搜索收藏", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 14.sp, color = cs.onSurface),
-                    cursorBrush = SolidColor(cs.accent),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (typeOptions.size > 1) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    typeOptions.forEach { tp ->
-                        val label = when (tp) {
-                            "" -> "全部"
-                            "md" -> "原生卡片"
-                            else -> aiTypeLabel(tp)
+                item(key = "search") {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .clip(CouiShape(12.dp, 3f))
+                            .background(cs.surface)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        if (query.isEmpty()) {
+                            Text(text = "搜索收藏", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
                         }
-                        val on = filterType == tp
-                        Box(
-                            Modifier
-                                .clip(CouiShape(50.dp, 3f))
-                                .background(if (on) cs.accent.copy(alpha = 0.14f) else cs.surface)
-                                .clickable { filterType = tp }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 14.sp, color = cs.onSurface),
+                            cursorBrush = SolidColor(cs.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                if (typeOptions.size > 1) {
+                    item(key = "filters") {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(text = label, kind = CouiTextKind.GroupFooter, color = if (on) cs.accent else cs.onSurfaceVariant)
+                            typeOptions.forEach { tp ->
+                                val label = when (tp) { "" -> "全部"; "md" -> "原生卡片"; else -> aiTypeLabel(tp) }
+                                val on = filterType == tp
+                                Box(
+                                    Modifier
+                                        .clip(CouiShape(50.dp, 3f))
+                                        .background(if (on) cs.accent.copy(alpha = 0.14f) else cs.surface)
+                                        .clickable { filterType = tp }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(text = label, kind = CouiTextKind.GroupFooter, color = if (on) cs.accent else cs.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                 }
-            }
-            if (entries.isEmpty()) {
-                Box(Modifier.fillMaxWidth().padding(top = 120.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "还没有收藏的卡片\n在卡片右上角点「收藏」就会出现在这里",
-                        kind = CouiTextKind.ItemSummary,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-            } else if (filtered.isEmpty()) {
-                Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
-                    Text(text = "没有匹配的收藏", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                }
-            } else {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-                    filtered.forEach { e ->
+                if (entries.isEmpty()) {
+                    item(key = "empty") {
+                        Box(Modifier.fillMaxWidth().padding(top = 120.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "还没有收藏的卡片\n在卡片右上角点「收藏」就会出现在这里",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else if (filtered.isEmpty()) {
+                    item(key = "nomatch") {
+                        Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
+                            Text(text = "没有匹配的收藏", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                        }
+                    }
+                } else {
+                    itemsIndexed(filtered, key = { i, e -> "${e.key}#$i" }) { _, e ->
                         val isSel = selected.contains(e.key)
                         Column(
                             Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = 8.dp)
                                 .then(
                                     if (manage) Modifier.clickable {
                                         if (isSel) selected.remove(e.key) else selected.add(e.key)
@@ -253,11 +267,18 @@ internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> 
                             }
                         }
                     }
-                    Spacer(Modifier.size(12.dp))
+                    item(key = "tail") { Spacer(Modifier.height(12.dp)) }
                 }
             }
             if (manage && selected.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Row(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(cs.background)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
                     Button(
                         text = "删除所选（${selected.size}）",
                         style = CouiButtonStyle.Primary,

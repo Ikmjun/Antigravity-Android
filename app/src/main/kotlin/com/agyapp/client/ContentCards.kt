@@ -1,5 +1,6 @@
 package com.agyapp.client
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -96,5 +97,20 @@ internal fun MdFavoriteAction(mdText: String, title: String) {
         val next = !st.value
         st.value = next
         CardFavorites.setFavoriteMd(ctx, mdText, title, next, source)
+    }
+}
+
+/** Markdown 原生块 / WebView 卡片的「分享」文字动作（纯文本分享）。 */
+@Composable
+internal fun MdShareTextAction(text: String, title: String) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    InlineCardButton(text = "分享") {
+        runCatching {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            ctx.startActivity(Intent.createChooser(send, title.ifBlank { "分享" }).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 }

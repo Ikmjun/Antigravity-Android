@@ -753,7 +753,10 @@ internal fun AiFormBody(card: AiCardSpec, onCopy: (String) -> Unit) {
             }
         }
     }
-    var submitted by remember(card.raw) { mutableStateOf(false) }
+    val formCtx = androidx.compose.ui.platform.LocalContext.current
+    val formPrefs = remember(formCtx) { formCtx.getSharedPreferences("agy", 0) }
+    val formKey = "ai_form_submit:" + card.id.ifBlank { "h" + card.raw.hashCode() }
+    var submitted by remember(card.raw) { mutableStateOf(formPrefs.contains(formKey)) }
     val chatSend = LocalChatSend.current
     val submitLabel = data.aiStr("submitLabel")
     val result = buildString {
@@ -855,12 +858,16 @@ internal fun AiFormBody(card: AiCardSpec, onCopy: (String) -> Unit) {
                             result.lines().forEach { line -> append("\n- ").append(line) }
                         }
                     }
+                    formPrefs.edit().putString(formKey, payload).apply()
                     chatSend?.invoke(payload)
                 }
             } else {
                 AiPill("已提交", aiToneColor("green"))
                 Spacer(Modifier.width(8.dp))
-                AiAction("重新填写") { submitted = false }
+                AiAction("重新填写") {
+                    formPrefs.edit().remove(formKey).apply()
+                    submitted = false
+                }
                 AiAction("复制结果") { onCopy(result) }
             }
         }

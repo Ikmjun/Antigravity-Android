@@ -12,13 +12,13 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -32,12 +32,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.theme.CouiTheme
+import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
 
@@ -53,7 +55,15 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
         }.ifBlank { "可视化图表" }
     }
     var reloadKey by remember(html) { mutableStateOf(0) }
-    val htmlWithViewport = remember(html, isDark) { ensureViewport(rewriteCdnToLocal(adaptHtmlForTheme(html, isDark))) }
+    val density = LocalDensity.current
+    val statusBarDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val topInsetDp = CouiTopAppBarDefaults.height + statusBarDp
+    val topInsetPx = with(density) { topInsetDp.roundToPx() }
+    val navInsetPx = with(density) { navBarDp.roundToPx() }
+    val htmlWithViewport = remember(html, isDark, topInsetPx, navInsetPx) {
+        injectPagePadding(ensureViewport(rewriteCdnToLocal(adaptHtmlForTheme(html, isDark))), topInsetPx, navInsetPx)
+    }
     val wvRef = remember { mutableStateOf<WebView?>(null) }
     val clipboard = LocalClipboardManager.current
     var textZoom by remember(html) { mutableStateOf(100) }
@@ -105,25 +115,17 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                         }
                     }
                 },
+                actions = {
+                    InlineCardButton(text = "A-", onClick = { textZoom = (textZoom - 10).coerceAtLeast(70) })
+                    InlineCardButton(text = "A+", onClick = { textZoom = (textZoom + 10).coerceAtMost(160) })
+                    InlineCardButton(text = "复制", onClick = { clipboard.setText(AnnotatedString(html)) })
+                },
             )
         },
-    ) { pad ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .navigationBarsPadding(),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                InlineCardButton(text = "A-", onClick = { textZoom = (textZoom - 10).coerceAtLeast(70) })
-                InlineCardButton(text = "A+", onClick = { textZoom = (textZoom + 10).coerceAtMost(160) })
-                InlineCardButton(text = "复制原文", onClick = { clipboard.setText(AnnotatedString(html)) })
-            }
+    ) { _ ->
+        Box(Modifier.fillMaxSize()) {
             AndroidView(
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     WebView(ctx).apply {
                         setBackgroundColor(AndroidColor.TRANSPARENT)
@@ -171,4 +173,11 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
             )
         }
     }
+}
+
+/** 给整页 HTML 注入上下留白：内容从顶栏下方开始（可滚到顶栏下面），底部让开导航栏。 */
+internal fun injectPagePadding(html: String, topPx: Int, bottomPx: Int): String {
+    val style = "<style>body{padding-top:${topPx}px !important;padding-bottom:${bottomPx}px !important;box-sizing:border-box;}</style>"
+    val headRe = Regex("<head[^>]*>", RegexOption.IGNORE_CASE)
+    return if (headRe.containsMatchIn(html)) headRe.replace(html) { it.value + style } else style + html
 }

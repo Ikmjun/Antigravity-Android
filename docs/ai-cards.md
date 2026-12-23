@@ -123,3 +123,12 @@
 - 收藏：长按/收藏按钮，按 `id`（或内容哈希）持久化到本地。
 - 来源跳转：点击来源打开链接（UriHandler）。
 - 表单提交：`form` 卡片可填写并提交，带防重复提交。
+
+## 八、render_cards 工具（MCP）
+
+- 工具名 `render_cards`，参数 `json`：与 ```ui 围栏同格式的 JSON 字符串（单个对象或对象数组）。
+- 客户端仍在本地 MCP（`http://127.0.0.1:<port>/mcp`，server name `agyapp-cards`）暴露该工具，模型调用后由本地校验 `parseAiCards`：
+  - 校验通过：卡片追加到当前回复末尾，返回「已渲染 N 张卡片」提示，模型不要在正文重复输出 JSON/HTML；
+  - 校验失败：返回 `isError: true` 的错误文本，让模型修正参数后重试。
+- 目前仅 agy 后端在 `session/new` 时挂上本机 MCP；其它后端仍走 ```ui 手写围栏。
+- 相关提示词说明见 AGENTS.md 文档 v8。

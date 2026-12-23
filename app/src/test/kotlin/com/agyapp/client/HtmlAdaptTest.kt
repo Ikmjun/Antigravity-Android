@@ -37,4 +37,21 @@ class HtmlAdaptTest {
         val html = "<script src=\"https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js\"></script>"
         assertTrue(rewriteCdnToLocal(html).contains("agyapp.local/chart.umd.min.js"))
     }
+
+    @Test
+    fun rewriteCdnToLocal_echartsNotTurnedIntoChartJs() {
+        val html = "<script src=\"https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js\"></script>"
+        val out = rewriteCdnToLocal(html)
+        assertTrue(out.contains("agyapp.local/echarts.min.js"))
+        assertFalse(out.contains("chart.umd.min.js"))
+    }
+
+    @Test
+    fun rewriteCdnToLocal_bothScripts() {
+        val html = "<script src=\"https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js\"></script>" +
+            "<script src=\"https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js\"></script>"
+        val out = rewriteCdnToLocal(html)
+        assertTrue(out.contains("agyapp.local/echarts.min.js"))
+        assertTrue(out.contains("agyapp.local/chart.umd.min.js"))
+    }
 }
