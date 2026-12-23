@@ -5,7 +5,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
 import android.app.Activity
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.speech.RecognizerIntent
@@ -14,6 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import android.provider.OpenableColumns
 import androidx.compose.animation.AnimatedContent
@@ -342,6 +345,34 @@ fun AgyScreen(
             if (ok && u != null) addAttachments(listOf(u))
         }
 
+        val launchCameraTakePicture: () -> Unit = {
+            runCatching {
+                val dir = File(ctx.cacheDir, "attachments").apply { mkdirs() }
+                val f = File(dir, "cam_${System.currentTimeMillis()}.jpg")
+                val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+                cameraOutputUri = u
+                takePicture.launch(u)
+            }.onFailure {
+                showToast("无法打开相机")
+            }
+        }
+
+        val cameraPermLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            if (granted) {
+                launchCameraTakePicture()
+            } else {
+                showToast("未授予相机权限，无法拍照")
+            }
+        }
+
+        val imagePermLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions(),
+        ) {
+            pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+
         // 附件菜单项：和顶栏「更多」同款 COUI Menu，带图标
         val attachMenuItems = listOf(
             CouiMenuItem("image", "相册", icon = CouiIcons.Outlined.Album),
@@ -353,19 +384,24 @@ fun AgyScreen(
         val pickAttachment: (String) -> Unit = { picked ->
             showAttachMenu = false
             when (picked) {
-                "image" -> pickImage.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
+                "image" -> {
+                    val perm = if (Build.VERSION.SDK_INT >= 33) {
+                        Manifest.permission.READ_MEDIA_IMAGES
+                    } else {
+                        Manifest.permission.READ_EXTERNAL_STORAGE
+                    }
+                    if (ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED) {
+                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    } else {
+                        imagePermLauncher.launch(arrayOf(perm))
+                    }
+                }
                 "file" -> pickFiles.launch(arrayOf("*/*"))
                 "camera" -> {
-                    runCatching {
-                        val dir = File(ctx.cacheDir, "attachments").apply { mkdirs() }
-                        val f = File(dir, "cam_${System.currentTimeMillis()}.jpg")
-                        val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
-                        cameraOutputUri = u
-                        takePicture.launch(u)
-                    }.onFailure {
-                        showToast("无法打开相机")
+                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        launchCameraTakePicture()
+                    } else {
+                        cameraPermLauncher.launch(Manifest.permission.CAMERA)
                     }
                 }
             }
