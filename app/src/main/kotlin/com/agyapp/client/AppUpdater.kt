@@ -45,13 +45,18 @@ internal fun parseReleaseNotes(html: String): String {
 }
 
 /** 下载 Release 里的 app-fast.apk 到 cache/app_update，带进度回调；有 SHA256SUMS 则校验。 */
-internal fun downloadApk(ctx: Context, tag: String, onProgress: (Float) -> Unit): Result<String> {
+internal fun downloadApk(
+    ctx: Context,
+    tag: String,
+    openConn: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection },
+    onProgress: (Float) -> Unit,
+): Result<String> {
     val dir = File(ctx.cacheDir, "app_update").apply { mkdirs() }
     val part = File(dir, "app-fast.apk.part")
     val finalFile = File(dir, "app-fast.apk")
     if (part.exists()) part.delete()
     return runCatching {
-        val conn = URL(appApkUrl(tag)).openConnection() as HttpURLConnection
+        val conn = openConn(appApkUrl(tag))
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
         conn.instanceFollowRedirects = true
@@ -85,7 +90,7 @@ internal fun downloadApk(ctx: Context, tag: String, onProgress: (Float) -> Unit)
         }
         // 校验：拿不到 SHA256SUMS 就跳过，不阻塞
         val expected = runCatching {
-            val conn = URL(appShaUrl(tag)).openConnection() as HttpURLConnection
+            val conn = openConn(appShaUrl(tag))
             conn.connectTimeout = 15_000
             conn.readTimeout = 15_000
             conn.instanceFollowRedirects = true

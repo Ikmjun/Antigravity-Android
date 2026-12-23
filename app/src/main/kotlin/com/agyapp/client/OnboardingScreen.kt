@@ -328,9 +328,36 @@ fun OnboardingScreen(
                 item {
                     // 可选 · 多 AI 后端：Linux 独立环境 + npm 适配器不内置进安装包（太占空间），按需下载
                     Group(
-                        title = "多 AI 后端支持（Codex / Claude Code 等）",
+                        title = "多 AI 后端（自定义 OpenAI 兼容 / Codex / Claude Code 等）",
                         footer = "安装包不内置 Linux 环境与适配器（合计 1–2 GB，内置会让 APK 暴涨），都按需下载到 /data/local/tmp/agy；装好 Linux 后本页会自动安装 codex-acp 与 claude-code-acp，不用手动点。",
                     ) {
+                        Item(
+                            title = {
+                                Text(
+                                    text = "最省事：自定义 OpenAI 兼容",
+                                    kind = CouiTextKind.ItemTitle,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            summary = {
+                                Text(
+                                    text = "不用装 Linux 环境。在「设置 → 扩展与任务 → AI 后端 → 自定义 OpenAI 兼容」填 Base URL（如 https://api.openai.com/v1）、API Key、模型名，点「保存并使用」即可开始对话。支持任何 OpenAI 兼容接口（OpenAI、DeepSeek 等）。",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                            trailing = {
+                                Icon(
+                                    imageVector = CouiIcons.Outlined.Setting,
+                                    contentDescription = null,
+                                    tint = cs.accent,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
+                        )
+                        Divider()
                         Item(
                             title = {
                                 Text(

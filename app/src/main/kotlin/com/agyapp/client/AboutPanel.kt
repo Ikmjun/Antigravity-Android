@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
 import com.itos.coui.layout.Group
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
@@ -56,7 +58,7 @@ import java.net.URL
  * 此前「开源许可」挂在「运行环境与备份」组里，与运行环境混在一起，归属不清晰。
  */
 @Composable
-internal fun AboutPanel(pad: PaddingValues) {
+internal fun AboutPanel(s: AgySession, pad: PaddingValues) {
     val cs = CouiTheme.colorScheme
     val ctx = LocalContext.current
     val versionText = remember { appVersion(ctx) }
@@ -69,6 +71,7 @@ internal fun AboutPanel(pad: PaddingValues) {
     // ---- 检查更新 / 应用内下载安装 ----
     var checking by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateResult?>(null) }
+    var updateDialog by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
     var dlgMsg by remember { mutableStateOf("") }
@@ -82,6 +85,28 @@ internal fun AboutPanel(pad: PaddingValues) {
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }
+    }
+
+    fun runCheck(auto: Boolean) {
+        checking = true
+        readyApk = null
+        dlgMsg = ""
+        Thread {
+            var r = checkLatestVersion(versionText) { s.openHttpConnection(it) }
+            if (r is UpdateResult.Failed) {
+                val direct = checkLatestVersion(versionText)
+                if (direct !is UpdateResult.Failed) r = direct
+            }
+            mainHandler.post {
+                updateState = r
+                checking = false
+                if (!auto || r is UpdateResult.Available) updateDialog = true
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    LaunchedEffect(Unit) {
+        if (!checking && updateState == null) runCheck(true)
     }
 
     SettingsLazyList(pad) {
@@ -105,165 +130,20 @@ internal fun AboutPanel(pad: PaddingValues) {
                     showArrow = true,
                     onClick = {
                         if (checking) return@SettingItem
-                        checking = true
                         updateState = null
-                        readyApk = null
-                        dlgMsg = ""
-                        Thread {
-                            val r = checkLatestVersion(versionText)
-                            mainHandler.post {
-                                updateState = r
-                                checking = false
-                            }
-                        }.apply { isDaemon = true }.start()
+                        runCheck(false)
                     },
                 )
                 updateState?.let { st ->
-                    when (st) {
-                        is UpdateResult.UpToDate -> {
-                            Divider()
-                            SettingItem(
-                                title = "应用版本 $versionText",
-                                value = "已是最新（${st.latest}）",
-                                valueColor = cs.onSurfaceVariant,
-                            )
-                        }
-                        is UpdateResult.Failed -> {
-                            Divider()
-                            SettingItem(
-                                title = "检查失败",
-                                value = "失败",
-                                valueColor = CouiDestructive,
-                                summary = st.reason,
-                            )
-                        }
-                        is UpdateResult.Available -> {
-                            Divider()
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "发现新版本 ${st.latest}",
-                                    kind = CouiTextKind.ItemTitle,
-                                    color = cs.accent,
-                                )
-                                if (st.notes.isNotBlank()) {
-                                    Text(
-                                        text = st.notes,
-                                        kind = CouiTextKind.ItemSummary,
-                                        color = cs.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .heightIn(max = 220.dp)
-                                            .verticalScroll(rememberScrollState()),
-                                    )
-                                }
-                                if (downloading) {
-                                    ProgressBar(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(40.dp),
-                                        progress = progress.coerceIn(0f, 1f),
-                                        playing = true,
-                                        onSeek = null,
-                                    )
-                                    Text(
-                                        text = "正在下载 ${(progress * 100).toInt()}%",
-                                        kind = CouiTextKind.ItemSummary,
-                                        color = cs.accent,
-                                    )
-                                } else if (dlgMsg.isNotEmpty()) {
-                                    Text(
-                                        text = dlgMsg,
-                                        kind = CouiTextKind.ItemSummary,
-                                        color = CouiDestructive,
-                                    )
-                                } else if (readyApk != null) {
-                                    Text(
-                                        text = "已下载完成，点「安装」拉起系统安装器",
-                                        kind = CouiTextKind.ItemSummary,
-                                        color = cs.accent,
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Button(
-                                        text = when {
-                                            downloading -> "下载中…"
-                                            readyApk != null -> "安装"
-                                            else -> "立即更新"
-                                        },
-                                        style = CouiButtonStyle.Primary,
-                                        enabled = !downloading,
-                                        onClick = {
-                                            if (downloading) return@Button
-                                            if (ctx.packageName != MAIN_PACKAGE) {
-                                                android.widget.Toast.makeText(
-                                                    ctx,
-                                                    "自改版不支持应用内更新，请查看更新日志手动下载",
-                                                    android.widget.Toast.LENGTH_SHORT,
-                                                ).show()
-                                                openUrl(st.pageUrl)
-                                                return@Button
-                                            }
-                                            val apk = readyApk
-                                            if (apk != null) {
-                                                if (Build.VERSION.SDK_INT >= 26 &&
-                                                    !ctx.packageManager.canRequestPackageInstalls()
-                                                ) {
-                                                    runCatching {
-                                                        ctx.startActivity(
-                                                            Intent(
-                                                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                                                Uri.parse("package:${ctx.packageName}"),
-                                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                                        )
-                                                    }
-                                                    android.widget.Toast.makeText(
-                                                        ctx,
-                                                        "请允许安装未知应用，授权后返回再点安装",
-                                                        android.widget.Toast.LENGTH_LONG,
-                                                    ).show()
-                                                } else if (!installApk(ctx, apk)) {
-                                                    android.widget.Toast.makeText(
-                                                        ctx,
-                                                        "无法打开安装器",
-                                                        android.widget.Toast.LENGTH_SHORT,
-                                                    ).show()
-                                                }
-                                                return@Button
-                                            }
-                                            downloading = true
-                                            progress = 0f
-                                            dlgMsg = ""
-                                            Thread {
-                                                val r = downloadApk(ctx, st.latest) { p ->
-                                                    mainHandler.post { progress = p }
-                                                }
-                                                mainHandler.post {
-                                                    downloading = false
-                                                    r.onSuccess {
-                                                        readyApk = it
-                                                        dlgMsg = ""
-                                                    }.onFailure {
-                                                        dlgMsg = "下载失败：${it.message ?: it.javaClass.simpleName}"
-                                                    }
-                                                }
-                                            }.apply { isDaemon = true }.start()
-                                        },
-                                    )
-                                    Button(
-                                        text = "查看更新日志",
-                                        style = CouiButtonStyle.Secondary,
-                                        onClick = { openUrl(st.pageUrl) },
-                                    )
-                                }
-                            }
-                        }
+                    if (st is UpdateResult.Available && !updateDialog) {
+                        Divider()
+                        SettingItem(
+                            title = "发现新版本 ${st.latest}",
+                            value = "查看",
+                            valueColor = cs.accent,
+                            showArrow = true,
+                            onClick = { updateDialog = true },
+                        )
                     }
                 }
                 Divider()
@@ -340,6 +220,171 @@ internal fun AboutPanel(pad: PaddingValues) {
             }
         }
     }
+
+    if (updateDialog) {
+        val st = updateState
+        if (st != null) {
+            val closeDialog = { updateDialog = false }
+            when (st) {
+                is UpdateResult.Available -> Dialog(
+                    onDismissRequest = closeDialog,
+                    title = "发现新版本 ${st.latest}",
+                    dismissAction = CouiDialogAction("稍后", onClick = closeDialog),
+                    neutralAction = CouiDialogAction(
+                        text = "更新日志",
+                        style = CouiButtonStyle.Secondary,
+                        onClick = { openUrl(st.pageUrl) },
+                    ),
+                    confirmAction = CouiDialogAction(
+                        text = if (downloading) "下载中…" else if (readyApk != null) "安装" else "立即更新",
+                        style = CouiButtonStyle.Primary,
+                        enabled = !downloading,
+                        onClick = {
+                            if (!downloading) {
+                                if (ctx.packageName != MAIN_PACKAGE) {
+                                    android.widget.Toast.makeText(
+                                        ctx,
+                                        "自改版不支持应用内更新，请查看更新日志手动下载",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                    openUrl(st.pageUrl)
+                                } else {
+                                    val apk = readyApk
+                                    if (apk != null) {
+                                        if (Build.VERSION.SDK_INT >= 26 &&
+                                            !ctx.packageManager.canRequestPackageInstalls()
+                                        ) {
+                                            runCatching {
+                                                ctx.startActivity(
+                                                    Intent(
+                                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                                        Uri.parse("package:${ctx.packageName}"),
+                                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                )
+                                            }
+                                            android.widget.Toast.makeText(
+                                                ctx,
+                                                "请允许安装未知应用，授权后返回再点安装",
+                                                android.widget.Toast.LENGTH_LONG,
+                                            ).show()
+                                        } else if (!installApk(ctx, apk)) {
+                                            android.widget.Toast.makeText(
+                                                ctx,
+                                                "无法打开安装器",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    } else {
+                                        downloading = true
+                                        progress = 0f
+                                        dlgMsg = ""
+                                        Thread {
+                                            val r = downloadApk(
+                                                ctx,
+                                                st.latest,
+                                                openConn = { s.openHttpConnection(it) },
+                                            ) { p -> mainHandler.post { progress = p } }
+                                            mainHandler.post {
+                                                downloading = false
+                                                r.onSuccess {
+                                                    readyApk = it
+                                                    dlgMsg = ""
+                                                }.onFailure {
+                                                    dlgMsg = "下载失败：${it.message ?: it.javaClass.simpleName}"
+                                                }
+                                            }
+                                        }.apply { isDaemon = true }.start()
+                                    }
+                                }
+                            }
+                        },
+                    ),
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "当前版本 $versionText → 新版本 ${st.latest}",
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurfaceVariant,
+                        )
+                        if (st.notes.isNotBlank()) {
+                            Text(
+                                text = st.notes,
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier
+                                    .heightIn(max = 260.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            )
+                        }
+                        if (downloading) {
+                            ProgressBar(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp),
+                                progress = progress.coerceIn(0f, 1f),
+                                playing = true,
+                                onSeek = null,
+                            )
+                            Text(
+                                text = "正在下载 ${(progress * 100).toInt()}%",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.accent,
+                            )
+                        } else if (dlgMsg.isNotEmpty()) {
+                            Text(
+                                text = dlgMsg,
+                                kind = CouiTextKind.ItemSummary,
+                                color = CouiDestructive,
+                            )
+                        } else if (readyApk != null) {
+                            Text(
+                                text = "已下载完成，点「安装」拉起系统安装器",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.accent,
+                            )
+                        }
+                    }
+                }
+                is UpdateResult.UpToDate -> Dialog(
+                    onDismissRequest = closeDialog,
+                    title = "检查更新",
+                    confirmAction = CouiDialogAction(
+                        text = "好的",
+                        style = CouiButtonStyle.Primary,
+                        onClick = closeDialog,
+                    ),
+                ) {
+                    Text(
+                        text = "当前已是最新版本（${st.latest}）",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
+                }
+                is UpdateResult.Failed -> Dialog(
+                    onDismissRequest = closeDialog,
+                    title = "检查更新失败",
+                    confirmAction = CouiDialogAction(
+                        text = "好的",
+                        style = CouiButtonStyle.Primary,
+                        onClick = closeDialog,
+                    ),
+                ) {
+                    Text(
+                        text = "检查失败：${st.reason}",
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiDestructive,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** 检查更新的结果。 */
@@ -378,8 +423,11 @@ internal fun appVersion(ctx: Context): String = runCatching {
  * 用官方 releases API，只取 tag_name 与 html_url，不下载任何内容。
  * 网络不可达或返回异常时给出具体原因，而不是静默失败。
  */
-internal fun checkLatestVersion(current: String): UpdateResult = runCatching {
-    val conn = URL(RELEASES_ATOM).openConnection() as HttpURLConnection
+internal fun checkLatestVersion(
+    current: String,
+    openConn: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection },
+): UpdateResult = runCatching {
+    val conn = openConn(RELEASES_ATOM)
     conn.connectTimeout = 10_000
     conn.readTimeout = 10_000
     conn.instanceFollowRedirects = true

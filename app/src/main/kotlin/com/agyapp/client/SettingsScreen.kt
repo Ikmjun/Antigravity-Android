@@ -143,23 +143,25 @@ internal fun SettingsScreen(
     CouiTheme(darkTheme = dark) {
         val cs = CouiTheme.colorScheme
         val ctx = LocalContext.current
-        var page by remember(initialPage) { mutableStateOf(initialPage) }
-        var logsReturnPage by remember { mutableStateOf(SettingsPage.Home) }
+        var pageStack by remember(initialPage) { mutableStateOf(listOf(initialPage)) }
+        val page = pageStack.lastOrNull() ?: SettingsPage.Home
+        var navForward by remember { mutableStateOf(true) }
         // 对话框开关统一收进 SettingsDialogState，渲染搬到 SettingsDialogs.kt
         val dlg = remember { SettingsDialogState() }
         LaunchedEffect(Unit) { s.refreshServerSessionCount() }
 
+        val navigateTo: (SettingsPage) -> Unit = { target ->
+            if (target != page) {
+                navForward = true
+                pageStack = pageStack + target
+            }
+        }
+
         BackHandler(enabled = true) {
-            when (page) {
-                SettingsPage.Home -> onClose()
-                SettingsPage.MemoryEditor, SettingsPage.MemoryAdd -> page = SettingsPage.Memory
-                SettingsPage.DiagnosticLogs -> page = logsReturnPage
-                SettingsPage.CliChangelog -> page = SettingsPage.Runtime
-                SettingsPage.AddPersona -> page = SettingsPage.Personas
-                SettingsPage.AddMcp -> page = SettingsPage.Mcp
-                SettingsPage.AddWorkspace -> page = SettingsPage.Workspace
-                SettingsPage.AddSubagent -> page = SettingsPage.Agents
-                else -> page = SettingsPage.Home
+            if (pageStack.size <= 1) onClose()
+            else {
+                navForward = false
+                pageStack = pageStack.dropLast(1)
             }
         }
 
@@ -173,22 +175,15 @@ internal fun SettingsScreen(
         }
 
         val navigateBack: () -> Unit = {
-            when (page) {
-                SettingsPage.Home -> onClose()
-                SettingsPage.MemoryEditor, SettingsPage.MemoryAdd -> page = SettingsPage.Memory
-                SettingsPage.DiagnosticLogs -> page = logsReturnPage
-                SettingsPage.CliChangelog -> page = SettingsPage.Runtime
-                SettingsPage.AddPersona -> page = SettingsPage.Personas
-                SettingsPage.AddMcp -> page = SettingsPage.Mcp
-                SettingsPage.AddWorkspace -> page = SettingsPage.Workspace
-                SettingsPage.AddSubagent -> page = SettingsPage.Agents
-                else -> page = SettingsPage.Home
+            if (pageStack.size <= 1) onClose()
+            else {
+                navForward = false
+                pageStack = pageStack.dropLast(1)
             }
         }
 
         val openLogs: () -> Unit = {
-            logsReturnPage = page
-            page = SettingsPage.DiagnosticLogs
+            navigateTo(SettingsPage.DiagnosticLogs)
         }
 
         val themeLabel = when (s.themeMode) {
@@ -267,7 +262,7 @@ internal fun SettingsScreen(
                 targetState = page,
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
-                    val enteringSubPage = targetState.depth >= initialState.depth && targetState != SettingsPage.Home
+                    val enteringSubPage = navForward
                     // COUI 视差导航转场：前进新页在上层(z=1)滑入，返回旧页在上层滑出(新页 z=-1)
                     if (enteringSubPage) {
                         val spec = tween<androidx.compose.ui.unit.IntOffset>(
@@ -300,7 +295,7 @@ internal fun SettingsScreen(
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
 
                     SettingsPage.Appearance -> AppearancePanel(
@@ -308,7 +303,7 @@ internal fun SettingsScreen(
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
 
                     SettingsPage.Workspace -> WorkspacePanel(
@@ -316,10 +311,10 @@ internal fun SettingsScreen(
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
 
-                    SettingsPage.Tools -> ToolsPanel(s = s, pad = pad, onBack = { page = SettingsPage.Home })
+                    SettingsPage.Tools -> ToolsPanel(s = s, pad = pad, onBack = { navigateBack() })
 
                     SettingsPage.PluginMarket -> PluginMarketPanel(s = s, pad = pad)
 
@@ -328,7 +323,7 @@ internal fun SettingsScreen(
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
 
                     SettingsPage.Mcp -> McpPanel(
@@ -336,7 +331,7 @@ internal fun SettingsScreen(
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
 
                     SettingsPage.Cron -> CronPanel(
@@ -344,7 +339,7 @@ internal fun SettingsScreen(
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
 
                     SettingsPage.Memory -> MemoryPanel(
@@ -352,19 +347,19 @@ internal fun SettingsScreen(
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
 
                     SettingsPage.MemoryEditor -> MemoryFileEditorScreen(
                         s = s,
                         pad = pad,
-                        onDone = { page = SettingsPage.Memory },
+                        onDone = { navigateBack() },
                     )
 
                     SettingsPage.MemoryAdd -> MemoryAddScreen(
                         s = s,
                         pad = pad,
-                        onDone = { page = SettingsPage.Memory },
+                        onDone = { navigateBack() },
                     )
 
                     SettingsPage.DiagnosticLogs -> DiagnosticLogsScreen(s = s, pad = pad)
@@ -374,19 +369,19 @@ internal fun SettingsScreen(
                     SettingsPage.AddPersona -> AddPersonaScreen(
                         s = s,
                         pad = pad,
-                        onDone = { page = SettingsPage.Personas },
+                        onDone = { navigateBack() },
                     )
 
                     SettingsPage.AddMcp -> AddMcpScreen(
                         s = s,
                         pad = pad,
-                        onDone = { page = SettingsPage.Mcp },
+                        onDone = { navigateBack() },
                     )
 
                     SettingsPage.AddWorkspace -> AddWorkspaceScreen(
                         s = s,
                         pad = pad,
-                        onDone = { page = SettingsPage.Workspace },
+                        onDone = { navigateBack() },
                     )
 
                     SettingsPage.Personas -> PersonasPanel(
@@ -394,7 +389,7 @@ internal fun SettingsScreen(
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
 
                     SettingsPage.Permissions -> PermissionsPanel(
@@ -402,7 +397,7 @@ internal fun SettingsScreen(
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
 
                     SettingsPage.LinuxEnv -> LinuxEnvSettingsPanel(pad)
@@ -411,28 +406,28 @@ internal fun SettingsScreen(
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
                     SettingsPage.Agents -> SettingsLazyList(pad) {
-                        item { AgentsListPanel(s, onOpenCreate = { page = SettingsPage.AddSubagent }) }
+                        item { AgentsListPanel(s, onOpenCreate = { navigateTo(SettingsPage.AddSubagent) }) }
                     }
                     SettingsPage.AddSubagent -> AddSubagentScreen(
                         s = s,
                         pad = pad,
-                        onDone = { page = SettingsPage.Agents },
+                        onDone = { navigateBack() },
                     )
 
                     SettingsPage.Advanced -> AdvancedPanel(
                         s = s, ctx = ctx, pad = pad, dlg = dlg,
                         openLogs = openLogs,
-                        onNavigate = { page = it },
+                        onNavigate = { navigateTo(it) },
                     )
 
                     SettingsPage.Flows -> FlowsPanel(s = s, pad = pad)
 
-                    SettingsPage.Backends -> BackendsPanel(s = s, pad = pad, onNavigate = { page = it })
+                    SettingsPage.Backends -> BackendsPanel(s = s, pad = pad, onNavigate = { navigateTo(it) })
 
-                    SettingsPage.About -> AboutPanel(pad)
+                    SettingsPage.About -> AboutPanel(s = s, pad = pad)
                 }
                 }
             }
