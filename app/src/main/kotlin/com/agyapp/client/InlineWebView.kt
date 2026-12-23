@@ -101,6 +101,10 @@ internal fun InlineWebViewBlock(
             InlineCardHeader(
                 title = displayTitle,
                 actions = {
+                    MdFavoriteAction(
+                        mdText = "```webview $heightDp" + (if (title.isNotBlank()) " " + title else "") + "\n" + html + "\n```",
+                        title = displayTitle,
+                    )
                     if (openZoom != null) InlineCardButton(text = "放大") { openZoom(WebViewZoomRequest(html, displayTitle)) }
                     InlineCardButton(text = "刷新") { reloadKey++ }
                     InlineCardButton(text = "复制") { onCopy() }

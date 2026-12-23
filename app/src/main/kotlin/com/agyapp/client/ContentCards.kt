@@ -83,3 +83,18 @@ internal fun InlineCardButton(text: String, onClick: () -> Unit) {
         Text(text = text, kind = CouiTextKind.GroupFooter, color = cs.accent)
     }
 }
+
+/** Markdown 原生块（callout / compare / sources / webview / 表格）的「收藏」文字动作。 */
+@Composable
+internal fun MdFavoriteAction(mdText: String, title: String) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val source = LocalCardSource.current
+    val st = androidx.compose.runtime.remember(mdText, CardFavorites.version) {
+        androidx.compose.runtime.mutableStateOf(CardFavorites.isFavoriteMd(ctx, mdText))
+    }
+    InlineCardButton(text = if (st.value) "已收藏" else "收藏") {
+        val next = !st.value
+        st.value = next
+        CardFavorites.setFavoriteMd(ctx, mdText, title, next, source)
+    }
+}

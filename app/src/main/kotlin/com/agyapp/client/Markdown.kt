@@ -1241,6 +1241,18 @@ fun MarkdownBody(
                                 )
                             }
                         }
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            val fence = buildString {
+                                append("```callout\n").append(block.title)
+                                if (block.tag.isNotEmpty()) append("\n@").append(block.tag)
+                                if (block.note.isNotEmpty()) append("\n").append(block.note)
+                                append("\n```")
+                            }
+                            MdFavoriteAction(fence, block.title.ifBlank { "结论" })
+                        }
                     }
                 }
 
@@ -1251,6 +1263,16 @@ fun MarkdownBody(
                         InlineCardHeader(
                             title = block.title.ifBlank { "对比" },
                             actions = {
+                                val fence = buildString {
+                                    append("```compare")
+                                    if (block.title.isNotBlank()) append(" ").append(block.title)
+                                    append("\n")
+                                    block.items.forEach { it2 ->
+                                        append(listOf(it2.name, it2.summary, it2.tag, it2.tone).joinToString(" | ")).append("\n")
+                                    }
+                                    append("```")
+                                }
+                                MdFavoriteAction(fence, block.title.ifBlank { "对比" })
                                 InlineCardButton(text = "复制") {
                                     onCopy(block.items.joinToString("\n") { ci -> listOf(ci.name, ci.summary, ci.tag).filter { s -> s.isNotBlank() }.joinToString(" | ") })
                                 }
@@ -1323,6 +1345,14 @@ fun MarkdownBody(
                         InlineCardHeader(
                             title = "来源",
                             actions = {
+                                val fence = buildString {
+                                    append("```sources\n")
+                                    block.items.forEach { s ->
+                                        append(listOf(s.title, s.host, s.url).joinToString(" | ")).append("\n")
+                                    }
+                                    append("```")
+                                }
+                                MdFavoriteAction(fence, "来源")
                                 InlineCardButton(text = "复制") {
                                     onCopy(block.items.joinToString("\n") { s -> listOf(s.title, s.url).filter { it.isNotBlank() }.joinToString(" ") })
                                 }
@@ -1707,6 +1737,17 @@ fun MarkdownBody(
                                                 cell(row.getOrNull(ci).orEmpty(), ci, false)
                                             }
                                         }
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        val fence = buildString {
+                                            append("| ").append(block.header.joinToString(" | ")).append(" |\n")
+                                            append("| ").append(block.header.joinToString(" | ") { "---" }).append(" |\n")
+                                            block.rows.forEach { r -> append("| ").append(r.joinToString(" | ")).append(" |\n") }
+                                        }
+                                        MdFavoriteAction(fence, "表格")
                                     }
                                 }
                             }

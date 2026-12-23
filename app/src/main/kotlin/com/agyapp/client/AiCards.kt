@@ -43,7 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.drawscope.drawLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -695,6 +695,7 @@ internal fun AiCardList(cards: List<AiCardSpec>, onCopy: (String) -> Unit) {
 private fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Modifier = Modifier) {
     val cs = CouiTheme.colorScheme
     val ctx = LocalContext.current
+    val cardSource = LocalCardSource.current
     var favorite by remember(card.raw, CardFavorites.version) { mutableStateOf(CardFavorites.isFavorite(ctx, card)) }
     var expanded by remember(card.raw) { mutableStateOf(false) }
     val graphicsLayer = rememberGraphicsLayer()
@@ -802,7 +803,7 @@ private fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mod
             onFavorite = {
                 val next = !favorite
                 favorite = next
-                CardFavorites.setFavorite(ctx, card, next)
+                CardFavorites.setFavorite(ctx, card, next, cardSource)
             },
             onCopy = { onCopy(aiCardToText(card)) },
             onShare = share,
@@ -3269,6 +3270,7 @@ private fun AiFormBody(card: AiCardSpec, onCopy: (String) -> Unit) {
         }
     }
     var submitted by remember(card.raw) { mutableStateOf(false) }
+    val chatSend = LocalChatSend.current
     val submitLabel = data.aiStr("submitLabel")
     val result = buildString {
         for (i in fields.indices) {
@@ -3361,7 +3363,16 @@ private fun AiFormBody(card: AiCardSpec, onCopy: (String) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!submitted) {
-                InlineCardButton(text = submitLabel.ifBlank { "提交" }) { submitted = true }
+                InlineCardButton(text = submitLabel.ifBlank { "提交" }) {
+                    submitted = true
+                    val payload = buildString {
+                        append("【表单提交】").append(card.title.ifBlank { "表单" })
+                        if (result.isNotBlank()) {
+                            result.lines().forEach { line -> append("\n- ").append(line) }
+                        }
+                    }
+                    chatSend?.invoke(payload)
+                }
             } else {
                 AiPill("已提交", aiToneColor("green"))
                 Spacer(Modifier.width(8.dp))

@@ -909,9 +909,21 @@ fun AgyScreen(
                                 subPage = "webzoom"
                             }
                         }
+                        val chatSend: (String) -> Unit = remember(s) {
+                            { text -> if (text.isNotBlank()) s.send(text, emptyList()) }
+                        }
+                        val cardSource: CardSource? = remember(s.currentId, s.sessions.size) {
+                            val sid = s.currentId
+                            if (sid.isNullOrEmpty()) null else CardSource(
+                                sid,
+                                s.sessions.firstOrNull { it.id == sid }?.title.orEmpty(),
+                            )
+                        }
                         CompositionLocalProvider(
                             LocalChatScrollBy provides chatScrollBy,
                             LocalWebViewZoom provides openWebZoom,
+                            LocalChatSend provides chatSend,
+                            LocalCardSource provides cardSource,
                         ) {
                         LazyColumn(
                             state = listState,
@@ -1052,7 +1064,15 @@ fun AgyScreen(
                 when (page) {
                     "terminal" -> TerminalScreen(onBack = { subPage = null })
                     "browser" -> BrowserScreen(onBack = { subPage = null })
-                    "favcards" -> CardFavoritesScreen(onBack = { subPage = null })
+                    "favcards" -> CardFavoritesScreen(
+                        onBack = { subPage = null },
+                        onOpenSession = { sid ->
+                            if (sid.isNotBlank() && s.sessions.any { it.id == sid }) {
+                                s.select(sid)
+                                subPage = null
+                            }
+                        },
+                    )
                     "webzoom" -> webZoom?.let { req ->
                         WebViewZoomScreen(html = req.html, title = req.title, onBack = { subPage = null })
                     }

@@ -10,3 +10,10 @@ internal data class WebViewZoomRequest(val html: String, val title: String)
 
 /** 由聊天页提供：点击 WebView 卡片「放大」时调用，把卡片开成二级页面。 */
 internal val LocalWebViewZoom = staticCompositionLocalOf<((WebViewZoomRequest) -> Unit)?> { null }
+
+/** 把一段文本当作用户消息发回当前会话（表单提交等）。 */
+internal val LocalChatSend = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+/** 当前卡片所属会话（收藏时记录来源）。 */
+internal data class CardSource(val sessionId: String, val sessionTitle: String)
+internal val LocalCardSource = staticCompositionLocalOf<CardSource?> { null }
