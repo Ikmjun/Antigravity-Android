@@ -33,6 +33,8 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.Color
+import com.itos.coui.button.CouiButtonColors
 
 private val MEMORY_PRESET_TAGS = listOf("个人偏好", "设备环境", "项目规范", "常用路径", "其他")
 private val MEMORY_BUDGET_PRESETS = listOf(4_000 to "4K", 8_000 to "8K", 16_000 to "16K", 32_000 to "32K")
@@ -293,6 +295,12 @@ internal fun MemoryPanelContent(
                                 Button(
                                     text = "删除",
                                     style = CouiButtonStyle.Secondary,
+                                    colors = CouiButtonColors(
+                                        Color.Transparent,
+                                        CouiDestructive,
+                                        Color.Transparent,
+                                        CouiDestructive.copy(alpha = 0.4f),
+                                    ),
                                     onClick = {
                                         s.removeMemory(mem.id)
                                         Toast.makeText(ctx, "已删除该条记忆", Toast.LENGTH_SHORT).show()

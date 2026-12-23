@@ -91,6 +91,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.itos.coui.button.CouiButtonColors
 
 
 /** 设置页首页/外观/工作区面板。从 SettingsScreen 的 SettingsPage 分支整段搬出来，布局未改动。 */
@@ -708,6 +709,12 @@ internal fun WorkspacePanel(
                                                     Button(
                                                         text = "删除",
                                                         style = CouiButtonStyle.Transparent,
+                                                        colors = CouiButtonColors(
+                                                            Color.Transparent,
+                                                            CouiDestructive,
+                                                            Color.Transparent,
+                                                            CouiDestructive.copy(alpha = 0.4f),
+                                                        ),
                                                         onClick = { dlg.pendingDeleteWorkspace = w.host },
                                                     )
                                                 }

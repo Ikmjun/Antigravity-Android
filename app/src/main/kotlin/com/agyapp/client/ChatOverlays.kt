@@ -289,14 +289,10 @@ internal fun ChatOverlayHost(
                     onDismissRequest = { state.deleteTurnTarget = null },
                     title = "删除这条消息？",
                     dismissAction = CouiDialogAction("取消", onClick = { state.deleteTurnTarget = null }),
-                    confirmAction = CouiDialogAction(
-                        text = "删除",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            s.deleteTurn(idx)
-                            state.deleteTurnTarget = null
-                        },
-                    ),
+                    confirmAction = dangerAction(text = "删除") {
+                        s.deleteTurn(idx)
+                        state.deleteTurnTarget = null
+                    },
                 )
             }
 
@@ -326,14 +322,10 @@ internal fun ChatOverlayHost(
                     title = "删除会话",
                     message = "确定删除「${target.title.ifBlank { "无标题会话" }}」？删除后无法恢复。",
                     dismissAction = CouiDialogAction("取消", onClick = { state.deleteTarget = null }),
-                    confirmAction = CouiDialogAction(
-                        text = "删除",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            s.deleteSession(target.id)
-                            state.deleteTarget = null
-                        },
-                    ),
+                    confirmAction = dangerAction(text = "删除") {
+                        s.deleteSession(target.id)
+                        state.deleteTarget = null
+                    },
                 )
             }
 

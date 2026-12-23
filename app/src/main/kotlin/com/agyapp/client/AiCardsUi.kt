@@ -82,6 +82,9 @@ import com.itos.coui.theme.CouiTheme
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
+import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
 
 @Composable
 internal fun AiPill(text: String, tone: Color) {
@@ -347,6 +350,7 @@ internal fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mo
     // 截帧时先铺「卡片色合成到页面背景色」得到的不透明底色。
     val shareBg = cs.card.compositeOver(cs.background)
     var favorite by remember(card.raw, CardFavorites.version) { mutableStateOf(CardFavorites.isFavorite(ctx, card)) }
+    var pendingFav by remember(card.raw) { mutableStateOf<Boolean?>(null) }
     var expanded by remember(card.raw) { mutableStateOf(false) }
     val graphicsLayer = rememberGraphicsLayer()
     var capturing by remember { mutableStateOf(false) }
@@ -466,11 +470,7 @@ internal fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mo
             favorite,
             showActions = !capturing,
             onToggle = { expanded = !expanded },
-            onFavorite = {
-                val next = !favorite
-                favorite = next
-                CardFavorites.setFavorite(ctx, card, next, cardSource)
-            },
+            onFavorite = { pendingFav = favorite },
             onCopy = { onCopy(aiCardToText(card)) },
             onShare = share,
         )
@@ -507,6 +507,33 @@ internal fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mo
                 "bento" -> AiBentoBody(card)
                 else -> AiGenericBody(card)
             }
+        }
+    }
+    pendingFav?.let { willRemove ->
+        if (willRemove) {
+            Dialog(
+                onDismissRequest = { pendingFav = null },
+                title = "取消收藏",
+                message = "从收藏中删除这张卡片？",
+                dismissAction = CouiDialogAction("取消", onClick = { pendingFav = null }),
+                confirmAction = dangerAction(text = "删除") {
+                    favorite = false
+                    CardFavorites.setFavorite(ctx, card, false, cardSource)
+                    pendingFav = null
+                },
+            )
+        } else {
+            Dialog(
+                onDismissRequest = { pendingFav = null },
+                title = "收藏卡片",
+                message = "收藏这张卡片？可在「收藏卡片」页查看。",
+                dismissAction = CouiDialogAction("取消", onClick = { pendingFav = null }),
+                confirmAction = CouiDialogAction("收藏", style = CouiButtonStyle.Primary, onClick = {
+                    favorite = true
+                    CardFavorites.setFavorite(ctx, card, true, cardSource)
+                    pendingFav = null
+                }),
+            )
         }
     }
 }

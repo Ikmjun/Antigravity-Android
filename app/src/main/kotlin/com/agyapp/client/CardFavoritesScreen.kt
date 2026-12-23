@@ -52,6 +52,9 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
+import com.itos.coui.button.CouiButtonColors
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
 
 @Composable
 internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit = {}) {
@@ -62,6 +65,7 @@ internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> 
     var query by remember { mutableStateOf("") }
     var filterType by remember { mutableStateOf("") }
     var manage by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
 
     val filtered = remember(entries, query, filterType) {
@@ -289,14 +293,30 @@ internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> 
                     Button(
                         text = "删除所选（${selected.size}）",
                         style = CouiButtonStyle.Primary,
-                        onClick = {
-                            CardFavorites.deleteKeys(ctx, selected.toSet())
-                            selected.clear()
-                            manage = false
-                        },
+                        colors = CouiButtonColors(
+                            Color.Transparent,
+                            CouiDestructive,
+                            Color.Transparent,
+                            CouiDestructive.copy(alpha = 0.4f),
+                        ),
+                        onClick = { confirmDelete = true },
                     )
                 }
             }
         }
+    }
+    if (confirmDelete) {
+        Dialog(
+            onDismissRequest = { confirmDelete = false },
+            title = "删除所选收藏",
+            message = "确定删除选中的 ${selected.size} 张卡片吗？删除后无法恢复。",
+            dismissAction = CouiDialogAction("取消", onClick = { confirmDelete = false }),
+            confirmAction = dangerAction(text = "删除") {
+                CardFavorites.deleteKeys(ctx, selected.toSet())
+                selected.clear()
+                manage = false
+                confirmDelete = false
+            },
+        )
     }
 }

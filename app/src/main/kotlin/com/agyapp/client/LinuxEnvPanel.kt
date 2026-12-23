@@ -282,19 +282,15 @@ fun LinuxEnvSettingsPanel(pad: PaddingValues) {
             title = "清理 Linux 环境",
             message = "将删除 /data/local/tmp/agy/linux 与 agy-linux.sh（占用 ${info.diskUsage}），删除后需要重新安装才能使用。",
             dismissAction = CouiDialogAction("取消", onClick = { pendingClean = false }),
-            confirmAction = CouiDialogAction(
-                text = "清理",
-                style = CouiButtonStyle.Primary,
-                onClick = {
-                    pendingClean = false
-                    scope.launch {
-                        val msg = withContext(Dispatchers.IO) { cleanAgyLinuxEnv() }
-                        cleanHint = msg
-                        val prevOut = info.testOutput
-                        info = probeLinuxEnv().copy(testOutput = prevOut)
-                    }
-                },
-            ),
+            confirmAction = dangerAction(text = "清理") {
+                pendingClean = false
+                scope.launch {
+                    val msg = withContext(Dispatchers.IO) { cleanAgyLinuxEnv() }
+                    cleanHint = msg
+                    val prevOut = info.testOutput
+                    info = probeLinuxEnv().copy(testOutput = prevOut)
+                }
+            },
         )
     }
 }

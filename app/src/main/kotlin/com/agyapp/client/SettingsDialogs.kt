@@ -420,14 +420,10 @@ internal fun SettingsDialogHost(
                     onDismissRequest = { state.pendingDeleteFlow = null },
                     title = "删除录制脚本",
                     dismissAction = CouiDialogAction("取消", onClick = { state.pendingDeleteFlow = null }),
-                    confirmAction = CouiDialogAction(
-                        text = "删除",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            s.deleteSavedFlow(idx)
-                            state.pendingDeleteFlow = null
-                        },
-                    ),
+                    confirmAction = dangerAction(text = "删除") {
+                        s.deleteSavedFlow(idx)
+                        state.pendingDeleteFlow = null
+                    },
                 ) {
                     Text(
                         text = "确定删除「$name」吗？删除后无法恢复。",
@@ -443,14 +439,10 @@ internal fun SettingsDialogHost(
                     onDismissRequest = { state.pendingDeleteWorkspace = null },
                     title = "删除自定义工作区",
                     dismissAction = CouiDialogAction("取消", onClick = { state.pendingDeleteWorkspace = null }),
-                    confirmAction = CouiDialogAction(
-                        text = "删除",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            s.removeWorkspace(host)
-                            state.pendingDeleteWorkspace = null
-                        },
-                    ),
+                    confirmAction = dangerAction(text = "删除") {
+                        s.removeWorkspace(host)
+                        state.pendingDeleteWorkspace = null
+                    },
                 ) {
                     Text(
                         text = "只从列表移除该工作区，磁盘上的文件不会删除。\n\n$host",
@@ -466,15 +458,11 @@ internal fun SettingsDialogHost(
                     onDismissRequest = { state.pendingDeleteMcp = null },
                     title = "移除 MCP 服务",
                     dismissAction = CouiDialogAction("取消", onClick = { state.pendingDeleteMcp = null }),
-                    confirmAction = CouiDialogAction(
-                        text = "移除",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            s.mcpRemove(mcp)
-                            s.refreshExtras()
-                            state.pendingDeleteMcp = null
-                        },
-                    ),
+                    confirmAction = dangerAction(text = "移除") {
+                        s.mcpRemove(mcp)
+                        s.refreshExtras()
+                        state.pendingDeleteMcp = null
+                    },
                 ) {
                     Text(
                         text = "确定移除「$mcp」吗？",
@@ -514,14 +502,10 @@ internal fun SettingsDialogHost(
                     onDismissRequest = { state.pendingCleanServer = false },
                     title = "清理服务端会话",
                     dismissAction = CouiDialogAction("取消", onClick = { state.pendingCleanServer = false }),
-                    confirmAction = CouiDialogAction(
-                        text = "清理",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            s.cleanServerSessions()
-                            state.pendingCleanServer = false
-                        },
-                    ),
+                    confirmAction = dangerAction(text = "清理") {
+                        s.cleanServerSessions()
+                        state.pendingCleanServer = false
+                    },
                 ) {
                     Text(
                         text = "将删除服务端保存的会话记录（本机历史保留），确定继续？",
@@ -539,14 +523,10 @@ internal fun SettingsDialogHost(
                     onDismissRequest = { state.deleteAccountTarget = null },
                     title = if (isCurrent) "退出当前账号" else "删除已保存账号",
                     dismissAction = CouiDialogAction("取消", onClick = { state.deleteAccountTarget = null }),
-                    confirmAction = CouiDialogAction(
-                        text = if (isCurrent) "退出登录" else "删除",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            s.removeAccount(acc.id)
-                            state.deleteAccountTarget = null
-                        },
-                    ),
+                    confirmAction = dangerAction(text = if (isCurrent) "退出登录" else "删除") {
+                        s.removeAccount(acc.id)
+                        state.deleteAccountTarget = null
+                    },
                 ) {
                     Text(
                         text = if (isCurrent) {

@@ -45,6 +45,7 @@ import com.itos.coui.textfield.TextField
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.itos.coui.button.CouiButtonColors
 
 /**
  * 「AI 后端」页：选择当前使用的 ACP 后端（agy 内置，另有 Codex / Claude Code / Gemini CLI /
@@ -281,6 +282,12 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues, onNavigate: (Setti
                                 Button(
                                     text = "删除",
                                     style = CouiButtonStyle.Transparent,
+                                    colors = CouiButtonColors(
+                                        Color.Transparent,
+                                        CouiDestructive,
+                                        Color.Transparent,
+                                        CouiDestructive.copy(alpha = 0.4f),
+                                    ),
                                     onClick = {
                                         Backends.removeCustomSpec(ctx, spec.id)
                                         if (s.backendId == spec.id) s.switchBackend(Backends.DEFAULT_ID)

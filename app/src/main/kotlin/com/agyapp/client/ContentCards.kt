@@ -33,6 +33,9 @@ import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
+import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
 
 /** 消息内联内容块的统一形状（对齐 COUI 分组卡片）。 */
 internal val InlineCardShape: Shape = CouiPageDefaults.shape
@@ -139,10 +142,9 @@ internal fun MdCardHeaderActions(
     val st = remember(mdText, CardFavorites.version) {
         mutableStateOf(CardFavorites.isFavoriteMd(ctx, mdText))
     }
+    var pendingFav by remember(mdText) { mutableStateOf<Boolean?>(null) }
     InlineCardButton(text = if (st.value) "已收藏" else "收藏") {
-        val next = !st.value
-        st.value = next
-        CardFavorites.setFavoriteMd(ctx, mdText, title, next, source)
+        pendingFav = st.value
     }
     val menu = buildList {
         add("分享" to {
@@ -158,4 +160,31 @@ internal fun MdCardHeaderActions(
         addAll(extra)
     }
     InlineCardMore(menu)
+    pendingFav?.let { willRemove ->
+        if (willRemove) {
+            Dialog(
+                onDismissRequest = { pendingFav = null },
+                title = "取消收藏",
+                message = "从收藏中删除这张卡片？",
+                dismissAction = CouiDialogAction("取消", onClick = { pendingFav = null }),
+                confirmAction = dangerAction(text = "删除") {
+                    st.value = false
+                    CardFavorites.setFavoriteMd(ctx, mdText, title, false, source)
+                    pendingFav = null
+                },
+            )
+        } else {
+            Dialog(
+                onDismissRequest = { pendingFav = null },
+                title = "收藏卡片",
+                message = "收藏这张卡片？可在「收藏卡片」页查看。",
+                dismissAction = CouiDialogAction("取消", onClick = { pendingFav = null }),
+                confirmAction = CouiDialogAction("收藏", style = CouiButtonStyle.Primary, onClick = {
+                    st.value = true
+                    CardFavorites.setFavoriteMd(ctx, mdText, title, true, source)
+                    pendingFav = null
+                }),
+            )
+        }
+    }
 }

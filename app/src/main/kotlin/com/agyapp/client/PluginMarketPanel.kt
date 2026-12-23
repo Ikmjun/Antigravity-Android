@@ -97,6 +97,7 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
     var checkingHealth by remember { mutableStateOf(false) }
     // 装之前的说明弹层：点「添加」先看它能做什么、许可证、源码在不在
     var detailPlugin by remember { mutableStateOf<MarketplacePlugin?>(null) }
+    var uninstallTarget by remember { mutableStateOf<String?>(null) }
 
     /** 逐个跑健康检查（较慢，全部在 IO 线程；结果按插件名回填）。 */
     fun runHealthCheck(names: List<String>) {
@@ -443,23 +444,34 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                                 reloadInstalled()
                             }
                         },
-                        onUninstall = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    // 先摘掉它注册的 MCP 服务器，再卸载插件。
-                                    // 否则 mcp_config.json 里会残留一条指向已卸载服务器的配置，
-                                    // 之后每次建会话 CLI 都会尝试连它，白白拖慢启动。
-                                    runCatching { McpPluginBridge.unregister(s, entry.name) }
-                                    s.pluginAction("uninstall", entry.name)
-                                }
-                                PluginHealthCheck.invalidate(entry.name)
-                                reloadInstalled()
-                            }
-                        },
+                        onUninstall = { uninstallTarget = entry.name },
                     )
                 }
             }
         }
+    }
+
+    uninstallTarget?.let { target ->
+        Dialog(
+            onDismissRequest = { uninstallTarget = null },
+            title = "卸载插件",
+            message = "确定卸载插件「$target」吗？",
+            dismissAction = CouiDialogAction("取消", onClick = { uninstallTarget = null }),
+            confirmAction = dangerAction(text = "确认卸载") {
+                uninstallTarget = null
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        // 先摘掉它注册的 MCP 服务器，再卸载插件。
+                        // 否则 mcp_config.json 里会残留一条指向已卸载服务器的配置，
+                        // 之后每次建会话 CLI 都会尝试连它，白白拖慢启动。
+                        runCatching { McpPluginBridge.unregister(s, target) }
+                        s.pluginAction("uninstall", target)
+                    }
+                    PluginHealthCheck.invalidate(target)
+                    reloadInstalled()
+                }
+            },
+        )
     }
 
     // 装之前的说明：能做什么、许可证、源码在不在——看过再决定装不装

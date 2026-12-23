@@ -45,6 +45,8 @@ import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.Color
+import com.itos.coui.button.CouiButtonColors
 
 /**
  * 运行环境：执行模式（COUI SegmentedControl）+ 高级 CLI 参数（COUI Group + Item + InputDialog）。
@@ -256,6 +258,12 @@ fun PluginManagerPanel(s: AgySession) {
                         Button(
                             text = "卸载",
                             style = CouiButtonStyle.Secondary,
+                            colors = CouiButtonColors(
+                                Color.Transparent,
+                                CouiDestructive,
+                                Color.Transparent,
+                                CouiDestructive.copy(alpha = 0.4f),
+                            ),
                             onClick = { uninstallTarget = plugin.name },
                         )
                     },
@@ -303,18 +311,14 @@ fun PluginManagerPanel(s: AgySession) {
         Dialog(
             onDismissRequest = { uninstallTarget = null },
             title = "卸载插件",
-            confirmAction = CouiDialogAction(
-                text = "确认卸载",
-                style = CouiButtonStyle.Primary,
-                onClick = {
-                    uninstallTarget = null
-                    scope.launch {
-                        val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction("uninstall", target) }
-                        statusMsg = if (ok) "已卸载 $target" else "卸载失败：$msg"
-                        reload()
-                    }
-                },
-            ),
+            confirmAction = dangerAction(text = "确认卸载") {
+                uninstallTarget = null
+                scope.launch {
+                    val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction("uninstall", target) }
+                    statusMsg = if (ok) "已卸载 $target" else "卸载失败：$msg"
+                    reload()
+                }
+            },
             dismissAction = CouiDialogAction(text = "取消", onClick = { uninstallTarget = null }),
         ) {
             Text(text = "确定卸载插件「$target」吗？", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
@@ -463,7 +467,7 @@ fun AgentsListPanel(s: AgySession, onOpenCreate: () -> Unit = {}) {
         if (agents.isNotEmpty()) {
             Divider()
             Item(
-                title = { Text(text = "删除子代理", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                title = { Text(text = "删除子代理", kind = CouiTextKind.ItemTitle, color = CouiDestructive) },
                 onClick = { deleting = agents.firstOrNull() },
             )
         }
@@ -513,20 +517,16 @@ fun AgentsListPanel(s: AgySession, onOpenCreate: () -> Unit = {}) {
             onDismissRequest = { deleting = null },
             title = "移除子代理",
             dismissAction = CouiDialogAction("取消", onClick = { deleting = null }),
-            confirmAction = CouiDialogAction(
-                text = "移除",
-                style = CouiButtonStyle.Primary,
-                onClick = {
-                    val d = target
-                    deleting = null
-                    scope.launch {
-                        if (d != null) withContext(Dispatchers.IO) { SubagentStore.delete(d) }
-                        if (s.selectedAgent == d?.name) s.updateCliSettings(selectedAgent = "")
-                        Toast.makeText(ctx, "已移除 ${d?.name ?: ""}", Toast.LENGTH_SHORT).show()
-                        refreshNonce++
-                    }
-                },
-            ),
+            confirmAction = dangerAction(text = "移除") {
+                val d = target
+                deleting = null
+                scope.launch {
+                    if (d != null) withContext(Dispatchers.IO) { SubagentStore.delete(d) }
+                    if (s.selectedAgent == d?.name) s.updateCliSettings(selectedAgent = "")
+                    Toast.makeText(ctx, "已移除 ${d?.name ?: ""}", Toast.LENGTH_SHORT).show()
+                    refreshNonce++
+                }
+            },
         ) {
             Text(
                 text = "确定删除子代理「${target.name}」的定义文件吗？删除后需要重新创建才能使用。",

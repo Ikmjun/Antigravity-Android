@@ -833,14 +833,10 @@ internal fun RuntimePanel(
             title = "还原备份",
             message = "将用备份文件覆盖当前的设置、会话、记忆与账号列表，无法撤销。确定继续？",
             dismissAction = CouiDialogAction("取消", onClick = { pendingRestore = false }),
-            confirmAction = CouiDialogAction(
-                text = "选择备份文件",
-                style = CouiButtonStyle.Primary,
-                onClick = {
-                    pendingRestore = false
-                    backupRestoreLauncher.launch(arrayOf("*/*"))
-                },
-            ),
+            confirmAction = dangerAction(text = "选择备份文件") {
+                pendingRestore = false
+                backupRestoreLauncher.launch(arrayOf("*/*"))
+            },
         )
     }
 
@@ -850,18 +846,14 @@ internal fun RuntimePanel(
             title = "结束全部 agy 进程",
             message = "将强制结束所有 CLI / ACP 进程并断开连接；正在运行的任务会被中断，下次发消息时自动重连。确定继续？",
             dismissAction = CouiDialogAction("取消", onClick = { pendingKillAll = false }),
-            confirmAction = CouiDialogAction(
-                text = "结束进程",
-                style = CouiButtonStyle.Primary,
-                onClick = {
-                    pendingKillAll = false
-                    s.killAllAgyProcesses { msg ->
-                        killHint = msg
-                        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
-                        reloadProcesses()
-                    }
-                },
-            ),
+            confirmAction = dangerAction(text = "结束进程") {
+                pendingKillAll = false
+                s.killAllAgyProcesses { msg ->
+                    killHint = msg
+                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                    reloadProcesses()
+                }
+            },
         )
     }
 }

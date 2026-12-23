@@ -363,15 +363,11 @@ internal fun FlowsPanel(
             title = "删除脚本",
             message = "确定删除「$title」吗？删除后无法恢复。",
             dismissAction = CouiDialogAction("取消", onClick = { deleteTarget = null }),
-            confirmAction = CouiDialogAction(
-                text = "删除",
-                style = CouiButtonStyle.Primary,
-                onClick = {
-                    s.deleteSavedFlow(idx)
-                    if (expanded == idx) expanded = null
-                    deleteTarget = null
-                },
-            ),
+            confirmAction = dangerAction(text = "删除") {
+                s.deleteSavedFlow(idx)
+                if (expanded == idx) expanded = null
+                deleteTarget = null
+            },
         )
     }
 }
