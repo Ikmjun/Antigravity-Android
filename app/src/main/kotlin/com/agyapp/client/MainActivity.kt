@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -61,6 +62,10 @@ class MainActivity : ComponentActivity() {
         val coldStart = savedInstanceState == null
         setContent {
             var showSplash by remember { mutableStateOf(coldStart) }
+            val splashDark = run {
+                val m = prefs.getInt("theme_mode", 0)
+                when (m) { 1 -> true; 2 -> false; else -> isSystemInDarkTheme() }
+            }
             Box(Modifier.fillMaxSize()) {
             var onboardingDone by remember { mutableStateOf(prefs.getBoolean("onboarding_done", false)) }
             var showSettings by remember { mutableStateOf(false) }
@@ -120,6 +125,7 @@ class MainActivity : ComponentActivity() {
             }
             LaunchSplashOverlay(
                 visible = showSplash,
+                dark = splashDark,
                 onFinished = { showSplash = false },
             )
             }
