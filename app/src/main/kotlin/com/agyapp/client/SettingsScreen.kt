@@ -430,7 +430,7 @@ internal fun SettingsScreen(
 
                     SettingsPage.Flows -> FlowsPanel(s = s, pad = pad)
 
-                    SettingsPage.Backends -> BackendsPanel(s = s, pad = pad)
+                    SettingsPage.Backends -> BackendsPanel(s = s, pad = pad, onNavigate = { page = it })
 
                     SettingsPage.About -> AboutPanel(pad)
                 }

@@ -112,7 +112,7 @@ internal object ArtCompileStore {
  *  - 会话与模型：执行模式 + Remote Agent + 项目 ID + 双模型编排
  *  - 运行环境：agy 运行时（含复制路径）、Linux 独立环境（状态 + 占用）
  *  - 维护：流畅度优化（ART）+ 进程体检
- *  - 运行时更新：检查更新（唯一主按钮）+ 重装运行时
+ *  - 运行环境含重装运行时（运行时更新已移到 AI 后端页）
  *  - 数据备份：完整备份 / 还原备份 / 导出会话 / 导入会话
  *  - 会话与日志：清理服务端会话 / 诊断日志 / 结束全部 agy 进程
  */
@@ -460,6 +460,32 @@ internal fun RuntimePanel(
                     showArrow = true,
                     onClick = { onNavigate(SettingsPage.LinuxEnv) },
                 )
+                Divider()
+                Item(
+                    icon = { SettingIconBadge(CouiIcons.Filled.AppUpdate, tint = danger) },
+                    iconSize = 24.dp,
+                    title = { Text(text = "重装运行时", kind = CouiTextKind.ItemTitle, color = danger) },
+                    summary = {
+                        Text(
+                            text = when {
+                                s.downloadProgress != null -> "正在下载 ${(s.downloadProgress!! * 100).toInt()}%…"
+                                s.initializing -> "处理中…"
+                                else -> "重新下载并覆盖运行时（约 33 MB），保留登录态；会弹出二次确认"
+                            },
+                            kind = CouiTextKind.ItemSummary,
+                            color = if (s.initializing) cs.accent else cs.onSurfaceVariant,
+                        )
+                    },
+                    trailing = {
+                        Icon(
+                            imageVector = CouiIcons.Outlined.Next,
+                            contentDescription = null,
+                            tint = danger.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    onClick = { if (!s.initializing) dlg.pendingReinstallRuntime = true },
+                )
             }
         }
 
@@ -617,136 +643,6 @@ internal fun RuntimePanel(
                         )
                     },
                     onClick = { if (!ptyLoading) reloadProcesses() },
-                )
-            }
-        }
-
-        // ── 更新（应用 + 运行时统一入口） ──
-        item(key = "runtime_update") {
-            Group(title = "更新") {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = if (s.updateChecking) "检查中…" else "检查更新",
-                        onClick = { s.checkUpdates() },
-                        enabled = !s.updateChecking && !s.initializing,
-                        style = CouiButtonStyle.Primary,
-                    )
-                    if (s.initializing || s.downloadProgress != null) {
-                        ProgressBar(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp),
-                            progress = (s.downloadProgress ?: 0f).coerceIn(0f, 1f),
-                            playing = true,
-                            onSeek = null,
-                        )
-                    }
-                }
-                s.appUpdateResult?.let { st ->
-                    Divider()
-                    when (st) {
-                        is UpdateResult.UpToDate -> SettingItem(
-                            title = "应用版本 ${appVersion(ctx)}",
-                            value = "已是最新（${st.latest}）",
-                            valueColor = cs.onSurfaceVariant,
-                        )
-                        is UpdateResult.Available -> SettingItem(
-                            title = "发现应用新版本 ${st.latest}",
-                            value = "查看更新日志",
-                            valueColor = cs.accent,
-                            summary = "当前 ${appVersion(ctx)} · 点击打开 Release 页面看更新日志并下载",
-                            showArrow = true,
-                            onClick = {
-                                runCatching {
-                                    ctx.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(st.pageUrl))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                    )
-                                }
-                            },
-                        )
-                        is UpdateResult.Failed -> SettingItem(
-                            title = "应用检查失败",
-                            value = "失败",
-                            valueColor = danger,
-                            summary = st.reason,
-                        )
-                    }
-                }
-                s.runtimeUpdateResult?.let { st ->
-                    Divider()
-                    when (st) {
-                        is RuntimeUpdateResult.UpToDate -> SettingItem(
-                            title = "运行时版本 ${s.version.ifBlank { "未知" }}",
-                            value = "已是最新（${st.latest}）",
-                            valueColor = cs.onSurfaceVariant,
-                        )
-                        is RuntimeUpdateResult.Available -> {
-                            SettingItem(
-                                title = "发现运行时新版本 ${st.latest}",
-                                value = "更新",
-                                valueColor = cs.accent,
-                                summary = "重新下载并覆盖运行时（约 33 MB），保留登录态；会弹出二次确认",
-                                showArrow = true,
-                                onClick = { if (!s.initializing) dlg.pendingReinstallRuntime = true },
-                            )
-                            Divider()
-                            SettingItem(
-                                title = "查看更新日志",
-                                value = "",
-                                valueColor = cs.onSurfaceVariant,
-                                showArrow = true,
-                                onClick = { onNavigate(SettingsPage.CliChangelog) },
-                            )
-                        }
-                        is RuntimeUpdateResult.Failed -> SettingItem(
-                            title = "运行时检查失败",
-                            value = "失败",
-                            valueColor = danger,
-                            summary = st.reason,
-                        )
-                    }
-                }
-                Divider()
-                SettingItem(
-                    title = "更新日志",
-                    value = "CLI 版本记录",
-                    valueColor = cs.onSurfaceVariant,
-                    summary = "查看 agy CLI 各版本的更新说明",
-                    showArrow = true,
-                    onClick = { onNavigate(SettingsPage.CliChangelog) },
-                )
-                Divider()
-                Item(
-                    icon = { SettingIconBadge(CouiIcons.Filled.AppUpdate, tint = danger) },
-                    iconSize = 24.dp,
-                    title = { Text(text = "重装运行时", kind = CouiTextKind.ItemTitle, color = danger) },
-                    summary = {
-                        Text(
-                            text = when {
-                                s.downloadProgress != null -> "正在下载 ${(s.downloadProgress!! * 100).toInt()}%…"
-                                s.initializing -> "处理中…"
-                                else -> "重新下载并覆盖运行时（约 33 MB），保留登录态；会弹出二次确认"
-                            },
-                            kind = CouiTextKind.ItemSummary,
-                            color = if (s.initializing) cs.accent else cs.onSurfaceVariant,
-                        )
-                    },
-                    trailing = {
-                        Icon(
-                            imageVector = CouiIcons.Outlined.Next,
-                            contentDescription = null,
-                            tint = danger.copy(alpha = 0.7f),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    },
-                    onClick = { if (!s.initializing) dlg.pendingReinstallRuntime = true },
                 )
             }
         }

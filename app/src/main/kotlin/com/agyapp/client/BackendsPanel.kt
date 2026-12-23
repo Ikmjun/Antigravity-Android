@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.LoadingDialog
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
@@ -49,11 +51,12 @@ import kotlinx.coroutines.withContext
  * 右侧只放一两个短动作（登录/凭据、使用、安装）。文案都压到一行内，不换行挤行。
  */
 @Composable
-internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
+internal fun BackendsPanel(s: AgySession, pad: PaddingValues, onNavigate: (SettingsPage) -> Unit = {}) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
     val isDark = CouiTheme.isDark
     var refresh by remember { mutableStateOf(0) }
+    var confirmReinstall by remember { mutableStateOf(false) }
     var specs by remember { mutableStateOf(Backends.allSpecs(ctx)) }
     var installed by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var showForm by remember { mutableStateOf(false) }
@@ -83,7 +86,79 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
         }
     }
 
+    // 运行时更新完成后（版本已追平）把「发现新版本」改成「已是最新」
+    LaunchedEffect(s.version, s.runtimeUpdateResult) {
+        val cur = s.runtimeUpdateResult
+        if (cur is RuntimeUpdateResult.Available && s.version.isNotBlank() &&
+            compareVersion(cur.latest, s.version.trim()) <= 0
+        ) {
+            s.runtimeUpdateResult = RuntimeUpdateResult.UpToDate(cur.latest)
+        }
+    }
+
     SettingsLazyList(pad) {
+        item {
+            Group(title = "Antigravity CLI 运行时") {
+                SettingItem(
+                    title = "检查运行时更新",
+                    value = if (s.updateChecking) "检查中…" else "检查更新",
+                    valueColor = cs.accent,
+                    onClick = { if (!s.updateChecking && !s.initializing) s.checkRuntimeUpdate() },
+                )
+                if (s.initializing || s.downloadProgress != null) {
+                    Divider()
+                    SettingItem(
+                        title = "运行时更新中",
+                        value = s.initLog.ifBlank { "处理中…" },
+                        valueColor = cs.accent,
+                    )
+                }
+                s.runtimeUpdateResult?.let { st ->
+                    Divider()
+                    when (st) {
+                        is RuntimeUpdateResult.UpToDate -> SettingItem(
+                            title = "运行时版本 ${s.version.ifBlank { "未知" }}",
+                            value = "已是最新（${st.latest}）",
+                            valueColor = cs.onSurfaceVariant,
+                        )
+                        is RuntimeUpdateResult.Available -> {
+                            SettingItem(
+                                title = "发现运行时新版本 ${st.latest}",
+                                value = "更新",
+                                valueColor = cs.accent,
+                                summary = "重新下载并覆盖运行时（约 33 MB），保留登录态；会弹出二次确认",
+                                showArrow = true,
+                                onClick = { if (!s.initializing) confirmReinstall = true },
+                            )
+                            Divider()
+                            SettingItem(
+                                title = "查看更新日志",
+                                value = "",
+                                valueColor = cs.onSurfaceVariant,
+                                showArrow = true,
+                                onClick = { onNavigate(SettingsPage.CliChangelog) },
+                            )
+                        }
+                        is RuntimeUpdateResult.Failed -> SettingItem(
+                            title = "运行时检查失败",
+                            value = "失败",
+                            valueColor = CouiDestructive,
+                            summary = st.reason,
+                        )
+                    }
+                }
+                Divider()
+                SettingItem(
+                    title = "更新日志",
+                    value = "CLI 版本记录",
+                    valueColor = cs.onSurfaceVariant,
+                    summary = "查看 agy CLI 各版本的更新说明",
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.CliChangelog) },
+                )
+            }
+        }
+
         item {
             Group(
                 title = "预设后端",
@@ -285,6 +360,30 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues) {
                     }
                 }
             }
+        }
+    }
+
+    if (confirmReinstall) {
+        Dialog(
+            onDismissRequest = { confirmReinstall = false },
+            title = "重装运行时",
+            dismissAction = CouiDialogAction("取消", onClick = { confirmReinstall = false }),
+            confirmAction = CouiDialogAction(
+                text = "重装",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    confirmReinstall = false
+                    s.downloadRuntime()
+                },
+            ),
+        ) {
+            Text(
+                text = "将重新下载并覆盖 /data/local/tmp/agy 里的运行时（安装包约 33 MB，解压后约 242 MB），" +
+                    "不会删除登录态。确定继续？",
+                kind = CouiTextKind.ItemSummary,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            )
         }
     }
 

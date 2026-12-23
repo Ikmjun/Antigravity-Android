@@ -2,6 +2,12 @@ package com.agyapp.client
 
 import com.itos.coui.shape.CouiShape
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,8 +16,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,9 +34,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.itos.coui.button.Button
+import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.layout.Group
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
+import com.itos.coui.progressbar.ProgressBar
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
@@ -53,6 +66,15 @@ internal fun AboutPanel(pad: PaddingValues) {
     var diagBusy by remember { mutableStateOf(false) }
     val diagScope = rememberCoroutineScope()
 
+    // ---- 检查更新 / 应用内下载安装 ----
+    var checking by remember { mutableStateOf(false) }
+    var updateState by remember { mutableStateOf<UpdateResult?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    var dlgMsg by remember { mutableStateOf("") }
+    var readyApk by remember { mutableStateOf<String?>(null) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
     fun openUrl(url: String) {
         runCatching {
             ctx.startActivity(
@@ -74,6 +96,176 @@ internal fun AboutPanel(pad: PaddingValues) {
                     valueColor = cs.onSurfaceVariant,
                     icon = CouiIcons.Outlined.Info,
                 )
+                Divider()
+                SettingItem(
+                    title = "检查更新",
+                    value = if (checking) "检查中…" else "检查更新",
+                    valueColor = cs.accent,
+                    icon = CouiIcons.Filled.AppUpdate,
+                    showArrow = true,
+                    onClick = {
+                        if (checking) return@SettingItem
+                        checking = true
+                        updateState = null
+                        readyApk = null
+                        dlgMsg = ""
+                        Thread {
+                            val r = checkLatestVersion(versionText)
+                            mainHandler.post {
+                                updateState = r
+                                checking = false
+                            }
+                        }.apply { isDaemon = true }.start()
+                    },
+                )
+                updateState?.let { st ->
+                    when (st) {
+                        is UpdateResult.UpToDate -> {
+                            Divider()
+                            SettingItem(
+                                title = "应用版本 $versionText",
+                                value = "已是最新（${st.latest}）",
+                                valueColor = cs.onSurfaceVariant,
+                            )
+                        }
+                        is UpdateResult.Failed -> {
+                            Divider()
+                            SettingItem(
+                                title = "检查失败",
+                                value = "失败",
+                                valueColor = CouiDestructive,
+                                summary = st.reason,
+                            )
+                        }
+                        is UpdateResult.Available -> {
+                            Divider()
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "发现新版本 ${st.latest}",
+                                    kind = CouiTextKind.ItemTitle,
+                                    color = cs.accent,
+                                )
+                                if (st.notes.isNotBlank()) {
+                                    Text(
+                                        text = st.notes,
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .heightIn(max = 220.dp)
+                                            .verticalScroll(rememberScrollState()),
+                                    )
+                                }
+                                if (downloading) {
+                                    ProgressBar(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(40.dp),
+                                        progress = progress.coerceIn(0f, 1f),
+                                        playing = true,
+                                        onSeek = null,
+                                    )
+                                    Text(
+                                        text = "正在下载 ${(progress * 100).toInt()}%",
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = cs.accent,
+                                    )
+                                } else if (dlgMsg.isNotEmpty()) {
+                                    Text(
+                                        text = dlgMsg,
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = CouiDestructive,
+                                    )
+                                } else if (readyApk != null) {
+                                    Text(
+                                        text = "已下载完成，点「安装」拉起系统安装器",
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = cs.accent,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Button(
+                                        text = when {
+                                            downloading -> "下载中…"
+                                            readyApk != null -> "安装"
+                                            else -> "立即更新"
+                                        },
+                                        style = CouiButtonStyle.Primary,
+                                        enabled = !downloading,
+                                        onClick = {
+                                            if (downloading) return@Button
+                                            if (ctx.packageName != MAIN_PACKAGE) {
+                                                android.widget.Toast.makeText(
+                                                    ctx,
+                                                    "自改版不支持应用内更新，请查看更新日志手动下载",
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
+                                                openUrl(st.pageUrl)
+                                                return@Button
+                                            }
+                                            val apk = readyApk
+                                            if (apk != null) {
+                                                if (Build.VERSION.SDK_INT >= 26 &&
+                                                    !ctx.packageManager.canRequestPackageInstalls()
+                                                ) {
+                                                    runCatching {
+                                                        ctx.startActivity(
+                                                            Intent(
+                                                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                                                Uri.parse("package:${ctx.packageName}"),
+                                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                        )
+                                                    }
+                                                    android.widget.Toast.makeText(
+                                                        ctx,
+                                                        "请允许安装未知应用，授权后返回再点安装",
+                                                        android.widget.Toast.LENGTH_LONG,
+                                                    ).show()
+                                                } else if (!installApk(ctx, apk)) {
+                                                    android.widget.Toast.makeText(
+                                                        ctx,
+                                                        "无法打开安装器",
+                                                        android.widget.Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                                return@Button
+                                            }
+                                            downloading = true
+                                            progress = 0f
+                                            dlgMsg = ""
+                                            Thread {
+                                                val r = downloadApk(ctx, st.latest) { p ->
+                                                    mainHandler.post { progress = p }
+                                                }
+                                                mainHandler.post {
+                                                    downloading = false
+                                                    r.onSuccess {
+                                                        readyApk = it
+                                                        dlgMsg = ""
+                                                    }.onFailure {
+                                                        dlgMsg = "下载失败：${it.message ?: it.javaClass.simpleName}"
+                                                    }
+                                                }
+                                            }.apply { isDaemon = true }.start()
+                                        },
+                                    )
+                                    Button(
+                                        text = "查看更新日志",
+                                        style = CouiButtonStyle.Secondary,
+                                        onClick = { openUrl(st.pageUrl) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 Divider()
                 SettingItem(
                     title = "许可证",
@@ -156,7 +348,7 @@ internal sealed interface UpdateResult {
     data class UpToDate(val latest: String) : UpdateResult
 
     /** 发现新版本。 */
-    data class Available(val latest: String, val pageUrl: String) : UpdateResult
+    data class Available(val latest: String, val pageUrl: String, val notes: String = "") : UpdateResult
 
     /** 检查失败。 */
     data class Failed(val reason: String) : UpdateResult
@@ -213,8 +405,12 @@ internal fun checkLatestVersion(current: String): UpdateResult = runCatching {
             .find(entry)?.groupValues?.getOrNull(1)
             ?: "$PROJECT_URL/releases"
 
+        val notes = Regex("<content[^>]*>(.*?)</content>", RegexOption.DOT_MATCHES_ALL)
+            .find(entry)?.groupValues?.getOrNull(1)
+            ?.let { parseReleaseNotes(it) }.orEmpty()
+
         if (compareVersion(tag, current) > 0) {
-            UpdateResult.Available(tag, page)
+            UpdateResult.Available(tag, page, notes)
         } else {
             UpdateResult.UpToDate(tag)
         }

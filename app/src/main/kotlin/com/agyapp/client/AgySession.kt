@@ -175,7 +175,6 @@ class AgySession(internal val context: Context) {
     var downloadProgress by mutableStateOf<Float?>(null)
         internal set
     internal var updateChecking by mutableStateOf(false)
-    internal var appUpdateResult by mutableStateOf<UpdateResult?>(null)
     internal var runtimeUpdateResult by mutableStateOf<RuntimeUpdateResult?>(null)
     var initLog by mutableStateOf("")
         internal set

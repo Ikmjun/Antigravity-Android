@@ -775,22 +775,18 @@ internal fun AgySession.checkLatestRuntimeVersion(current: String): RuntimeUpdat
     }
 }
 
-/** 统一检查更新：应用（GitHub Release）+ 运行时（官方 manifest）。结果写进 session 状态。 */
-fun AgySession.checkUpdates() {
+/** 检查运行时更新（官方 manifest）。结果写进 session 状态。 */
+fun AgySession.checkRuntimeUpdate() {
     if (updateChecking || initializing) return
     updateChecking = true
-    appUpdateResult = null
     runtimeUpdateResult = null
-    val appVer = appVersion(context)
-    val cli = version.trim().ifBlank {
-        context.getSharedPreferences("agy", 0).getString("cli_version", "").orEmpty().trim()
-    }
     Thread {
-        val appResult = checkLatestVersion(appVer)
-        val runtimeResult = checkLatestRuntimeVersion(cli)
+        val cli = version.trim().ifBlank {
+            context.getSharedPreferences("agy", 0).getString("cli_version", "").orEmpty().trim()
+        }
+        val r = checkLatestRuntimeVersion(cli)
         main.post {
-            appUpdateResult = appResult
-            runtimeUpdateResult = runtimeResult
+            runtimeUpdateResult = r
             updateChecking = false
         }
     }.apply { isDaemon = true }.start()

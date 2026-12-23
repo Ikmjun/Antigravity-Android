@@ -525,7 +525,7 @@ internal fun HomePanel(
                 Divider()
                 SettingItem(
                     title = "关于应用",
-                    value = "版本 / 许可 / 致谢",
+                    value = "版本 / 更新 / 许可",
                     valueColor = cs.onSurfaceVariant,
                     icon = CouiIcons.Outlined.Info,
                     showArrow = true,
