@@ -424,6 +424,8 @@ private val latexSymbols: Map<String, String> = mapOf(
     "uparrow" to "↑", "downarrow" to "↓", "longrightarrow" to "⟶", "longleftarrow" to "⟵",
     "sum" to "∑", "prod" to "∏", "coprod" to "∐", "int" to "∫", "iint" to "∬",
     "iiint" to "∭", "oint" to "∮", "bigcup" to "⋃", "bigcap" to "⋂",
+    "lvert" to "|", "rvert" to "|", "lVert" to "‖", "rVert" to "‖", "mid" to "|",
+    "lt" to "<", "gt" to ">", "colon" to ":", "dotsb" to "…", "dotsc" to "…",
     "infty" to "∞", "partial" to "∂", "nabla" to "∇", "prime" to "′",
     "circ" to "∘", "bullet" to "•", "star" to "⋆", "ast" to "∗",
     "cdots" to "⋯", "ldots" to "…", "dots" to "…", "vdots" to "⋮", "ddots" to "⋱",
@@ -557,7 +559,7 @@ private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?
                     continue
                 }
                 when (cmd) {
-                    "frac" -> {
+                    "frac", "dfrac", "tfrac", "cfrac" -> {
                         val (a, j1) = readMathGroup(src, i)
                         val (b, j2) = readMathGroup(src, j1)
                         i = j2
@@ -600,6 +602,83 @@ private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?
                         val (body, j2) = readMathGroup(src, i)
                         i = j2
                         append(body)
+                    }
+                    "boxed", "fbox", "overline", "underline", "bar", "hat", "vec", "tilde",
+                    "dot", "ddot", "widehat", "widetilde", "mathcal", "mathfrak",
+                    "boldsymbol", "bm", "cancel", "bcancel", "xcancel", "sout" -> {
+                        // 装饰类/包裹类命令：去掉命令本身，内容照常递归渲染（\boxed{\frac{1}{2}} 之类丢不了）
+                        val (body, j2) = readMathGroup(src, i)
+                        i = j2
+                        appendMathText(body, base)
+                    }
+                    "mathbb" -> {
+                        val (body, j2) = readMathGroup(src, i)
+                        i = j2
+                        val mapped = buildString {
+                            for (ch in body) append(when (ch) {
+                                'R' -> 'ℝ'; 'N' -> 'ℕ'; 'Z' -> 'ℤ'; 'Q' -> 'ℚ'; 'C' -> 'ℂ'; 'H' -> 'ℍ'; 'P' -> 'ℙ'
+                                else -> ch
+                            })
+                        }
+                        appendMathText(mapped, base)
+                    }
+                    "textcolor" -> {
+                        val (_, j1) = readMathGroup(src, i)
+                        val (body, j2) = readMathGroup(src, j1)
+                        i = j2
+                        appendMathText(body, base)
+                    }
+                    "color" -> {
+                        val (_, j2) = readMathGroup(src, i)
+                        i = j2
+                    }
+                    "binom", "dbinom", "tbinom" -> {
+                        val (a, j1) = readMathGroup(src, i)
+                        val (b, j2) = readMathGroup(src, j1)
+                        i = j2
+                        append("C("); appendMathText(a, base); append(","); appendMathText(b, base); append(")")
+                    }
+                    "pmod" -> {
+                        val (g, j2) = readMathGroup(src, i)
+                        i = j2
+                        append(" (mod "); appendMathText(g, base); append(")")
+                    }
+                    "bmod", "mod" -> append(" mod ")
+                    "overset", "stackrel" -> {
+                        val (top, j1) = readMathGroup(src, i)
+                        val (baseArg, j2) = readMathGroup(src, j1)
+                        i = j2
+                        appendMathText(baseArg, base)
+                        val st = (base ?: SpanStyle()).merge(SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = 0.78f.em))
+                        withStyle(st) { appendMathText(top, base) }
+                    }
+                    "underset" -> {
+                        val (below, j1) = readMathGroup(src, i)
+                        val (baseArg, j2) = readMathGroup(src, j1)
+                        i = j2
+                        appendMathText(baseArg, base)
+                        val st = (base ?: SpanStyle()).merge(SpanStyle(baselineShift = BaselineShift.Subscript, fontSize = 0.78f.em))
+                        withStyle(st) { appendMathText(below, base) }
+                    }
+                    "xrightarrow", "xleftarrow" -> {
+                        var j = i
+                        while (j < n && src[j] == ' ') j++
+                        var below: String? = null
+                        if (j < n && src[j] == '[') {
+                            val close = src.indexOf(']', j)
+                            if (close > j) { below = src.substring(j + 1, close); j = close + 1 }
+                        }
+                        val (above, j2) = readMathGroup(src, j)
+                        i = j2
+                        append(if (cmd == "xrightarrow") "→" else "←")
+                        if (!above.isNullOrBlank()) {
+                            val st = (base ?: SpanStyle()).merge(SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = 0.7f.em))
+                            withStyle(st) { appendMathText(above, base) }
+                        }
+                        if (!below.isNullOrBlank()) {
+                            val st = (base ?: SpanStyle()).merge(SpanStyle(baselineShift = BaselineShift.Subscript, fontSize = 0.7f.em))
+                            withStyle(st) { appendMathText(below, base) }
+                        }
                     }
                     "left", "right", "big", "Big", "bigg", "Bigg",
                     "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr" -> {
@@ -659,6 +738,7 @@ internal sealed interface MathNode {
     data class Row(val children: List<MathNode>) : MathNode
     data class Frac(val num: MathNode, val den: MathNode) : MathNode
     data class Sqrt(val body: MathNode, val index: String?) : MathNode
+    data class Boxed(val child: MathNode) : MathNode
 }
 
 private fun wrapMathRow(nodes: List<MathNode>): MathNode = when (nodes.size) {
@@ -683,7 +763,7 @@ internal fun parseMathNodes(src: String): List<MathNode> {
         val c = src[i]
         if (c == '\\') {
             val (cmd, after) = readMathCommand(src, i)
-            if (cmd == "frac") {
+            if (cmd == "frac" || cmd == "dfrac" || cmd == "tfrac" || cmd == "cfrac") {
                 val (a, j1) = readMathGroup(src, after)
                 val (b, j2) = readMathGroup(src, j1)
                 flush()
@@ -705,6 +785,13 @@ internal fun parseMathNodes(src: String): List<MathNode> {
                 val (body, j2) = readMathGroup(src, j)
                 flush()
                 nodes.add(MathNode.Sqrt(wrapMathRow(parseMathNodes(body)), index))
+                i = j2
+                continue
+            }
+            if (cmd == "boxed" || cmd == "fbox") {
+                val (body, j2) = readMathGroup(src, after)
+                flush()
+                nodes.add(MathNode.Boxed(wrapMathRow(parseMathNodes(body))))
                 i = j2
                 continue
             }
@@ -775,6 +862,15 @@ private fun MathNodeView(node: MathNode, color: Color, fontSize: TextUnit, lineH
                 )
                 MathNodeView(node.body, color, fontSize, lineHeight)
             }
+        }
+        is MathNode.Boxed -> Box(
+            modifier = Modifier
+                .padding(horizontal = 2.dp)
+                .border(1.2.dp, color.copy(alpha = 0.75f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            MathNodeView(node.child, color, fontSize, lineHeight)
         }
     }
 }

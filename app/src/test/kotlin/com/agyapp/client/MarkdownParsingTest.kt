@@ -81,4 +81,27 @@ class MarkdownParsingTest {
         val blocks = parseMarkdown("上文\n\n---\n\n下文")
         assertTrue(blocks.any { it is MdBlock.Rule })
     }
+
+    @Test
+    fun mathBoxed_isUnwrapped() {
+        val t = mathAnnotated("\\boxed{y'=-\\sin x \\cdot e^{\\cos x}}").text
+        assertTrue(t.contains("y'"))
+        assertTrue(!t.contains("boxed"))
+    }
+
+    @Test
+    fun mathNodes_boxed_keepsFrac() {
+        val nodes = parseMathNodes("\\boxed{\\frac{1}{2}}")
+        val boxed = nodes.filterIsInstance<MathNode.Boxed>().firstOrNull()
+        assertTrue(boxed != null)
+        assertTrue(boxed!!.child is MathNode.Frac)
+    }
+
+    @Test
+    fun math_moreCommands_rendered() {
+        assertEquals("1/2", mathAnnotated("\\dfrac{1}{2}").text)
+        assertEquals("ℝ", mathAnnotated("\\mathbb{R}").text)
+        assertEquals("x", mathAnnotated("\\textcolor{red}{x}").text)
+        assertEquals("C(n,k)", mathAnnotated("\\binom{n}{k}").text)
+    }
 }
