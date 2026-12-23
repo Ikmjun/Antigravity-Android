@@ -111,7 +111,6 @@ internal fun ChatTopBarSection(
                         expanded = showTopMenu,
                         onDismissRequest = { onShowTopMenuChange(false) },
                         items = listOf(
-                            CouiMenuItem(onOpenSearch, "搜索当前对话", icon = CouiIcons.Outlined.Search),
                             CouiMenuItem(onNewSession, "新建对话", icon = CouiIcons.Outlined.Add),
                             CouiMenuItem(onOpenTerminal, "打开终端", icon = CouiIcons.Outlined.Keyboard),
                             CouiMenuItem(onOpenBrowser, "打开浏览器", icon = CouiIcons.Filled.BookOpen),
