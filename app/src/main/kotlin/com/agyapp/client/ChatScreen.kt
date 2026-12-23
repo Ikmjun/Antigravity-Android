@@ -531,7 +531,6 @@ fun AgyScreen(
                         onShowTopMenuChange = { showTopMenu = it },
                         onNewSession = { s.newSession() },
                         onOpenTerminal = { subPage = "terminal" },
-                        onOpenBrowser = { subPage = "browser" },
                         onOpenQuotaSheet = { overlays.showQuotaSheet.value = true },
                         onOpenSearch = { searchVisible.value = true },
                     )
@@ -1076,7 +1075,6 @@ fun AgyScreen(
             ) { page ->
                 when (page) {
                     "terminal" -> TerminalScreen(onBack = { subPage = null })
-                    "browser" -> BrowserScreen(onBack = { subPage = null })
                     "favcards" -> CardFavoritesScreen(
                         onBack = { subPage = null },
                         onOpenSession = { sid ->

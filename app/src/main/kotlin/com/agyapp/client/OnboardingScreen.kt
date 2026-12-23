@@ -466,7 +466,7 @@ fun OnboardingScreen(
                         Item(
                             title = {
                                 Text(
-                                    text = "右上角菜单 · 终端与浏览器",
+                                    text = "右上角菜单 · 终端与新建对话",
                                     kind = CouiTextKind.ItemTitle,
                                     color = cs.onSurface,
                                     maxLines = 1,
@@ -475,7 +475,7 @@ fun OnboardingScreen(
                             },
                             summary = {
                                 Text(
-                                    text = "新建对话，或打开内置终端与浏览器",
+                                    text = "新建对话，或打开内置终端",
                                     kind = CouiTextKind.ItemSummary,
                                     color = cs.onSurfaceVariant,
                                 )
