@@ -147,6 +147,10 @@ class AgySession(internal val context: Context) {
     var sessionsLoaded by mutableStateOf(false)
         internal set
 
+    /** 冷启动首屏会话已滚到底并画好：系统启动遮罩保持到这一刻再退场，避免露出「正在恢复会话…」。 */
+    var startupChatReady by mutableStateOf(false)
+        internal set
+
     val turns = mutableStateListOf<Turn>()
 
     var autoApprove by mutableStateOf(true)

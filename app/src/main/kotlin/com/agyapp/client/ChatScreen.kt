@@ -446,6 +446,9 @@ fun AgyScreen(
             }
             initialBottomDone = true
         }
+        LaunchedEffect(initialBottomDone) {
+            if (initialBottomDone) s.startupChatReady = true
+        }
 
         LaunchedEffect(listState) {
             snapshotFlow {

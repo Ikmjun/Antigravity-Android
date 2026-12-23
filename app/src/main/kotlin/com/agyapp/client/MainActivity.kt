@@ -40,7 +40,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
-        splashScreen.setKeepOnScreenCondition { !composeReady }
+        val session = (application as AgyApp).session
+        val prefs = getSharedPreferences("agy", 0)
+        val onboardingDoneAtLaunch = prefs.getBoolean("onboarding_done", false)
+        // 系统启动遮罩一直盖到会话数据加载完、首屏会话滚到底画好再退场，
+        // 这样用户直接看到恢复好的会话，不会看到中间的「正在恢复会话…」占位。
+        splashScreen.setKeepOnScreenCondition {
+            !composeReady || (onboardingDoneAtLaunch &&
+                (!session.sessionsLoaded || !session.startupChatReady))
+        }
         super.onCreate(savedInstanceState)
 
         // 请求屏幕支持的最高刷新率（如 120Hz），避免动画或非滑动场景掉回 60Hz
@@ -64,9 +72,7 @@ class MainActivity : ComponentActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        val session = (application as AgyApp).session
         intent?.getStringExtra("sessionId")?.takeIf { it.isNotEmpty() }?.let { session.select(it) }
-        val prefs = getSharedPreferences("agy", 0)
         setContent {
             LaunchedEffect(Unit) {
                 withFrameNanos { }
