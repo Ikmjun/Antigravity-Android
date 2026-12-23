@@ -96,8 +96,10 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -411,23 +413,38 @@ fun AgyScreen(
         var topBarHeightPx by remember { mutableStateOf(0) }
         // 贴底状态：默认贴底；用户手动往上滑才解除，滑回「真正的底部」才恢复。
         var stickToBottom by remember { mutableStateOf(true) }
+        /** 冷启动首次定位到底部已完成（用于遮住首帧，避免闪一下顶部）。 */
+        var initialBottomDone by remember { mutableStateOf(false) }
         // 程序自己滚动期间置位：scrollToItem/scrollBy 也会把 isScrollInProgress 置成 true，
         // 不屏蔽的话状态机会把「自动跟随」误判成「用户上滑」或者反过来。
         val autoScrolling = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
         val imeVisible = WindowInsets.isImeVisible
-        LaunchedEffect(s.currentId) {
+        LaunchedEffect(s.currentId, s.sessionsLoaded) {
+            if (!s.sessionsLoaded) return@LaunchedEffect
             stickToBottom = true
-            if (s.turns.isNotEmpty()) {
-                autoScrolling.set(true)
-                try {
-                    listState.scrollToItem(s.turns.lastIndex)
-                    // scrollToItem 只把最后一条的顶部对齐视口顶，最后一条比屏幕高时还没到底；
-                    // 再滚到真正的末尾（scrollBy 会按可滚动范围自动夹紧）
-                    listState.scrollBy(200_000f)
-                } finally {
-                    autoScrolling.set(false)
-                }
+            if (s.turns.isEmpty()) {
+                initialBottomDone = true
+                return@LaunchedEffect
             }
+            autoScrolling.set(true)
+            try {
+                // 冷启动/切会话时 LazyColumn 可能还没完成首帧测量：等 layoutInfo 里出现条目再滚（最多等 1 秒）
+                withTimeoutOrNull(1000L) {
+                    snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 }
+                }
+                listState.scrollToItem(s.turns.lastIndex)
+                // scrollToItem 只把最后一条的顶部对齐视口顶，最后一条比屏幕高时还没到底；
+                // 再滚到真正的末尾（scrollBy 会按可滚动范围自动夹紧）
+                listState.scrollBy(200_000f)
+                // Markdown 异步解析 / 图片 / WebView 卡片高度可能晚几帧才稳定，稍后再补一次
+                delay(120)
+                listState.scrollBy(200_000f)
+            } finally {
+                // 等滚动状态稳定再放开标志，避免残留 isScrollInProgress 被状态机误判为用户上滑
+                withTimeoutOrNull(300L) { snapshotFlow { listState.isScrollInProgress }.first { !it } }
+                autoScrolling.set(false)
+            }
+            initialBottomDone = true
         }
 
         LaunchedEffect(listState) {
@@ -447,7 +464,7 @@ fun AgyScreen(
         // 内容变化（新消息 / 流式文本 / 工具调用 / 报错卡片出现）时，只要处于贴底状态就滚到底部。
         // 关键：这些长度读取必须放在 snapshotFlow 里——写在 LaunchedEffect 的 key 里会让整张 AgyScreen
         // 在每个流式 flush 都重组（顶栏/底栏/overlay lambda 全部重建），是流式卡顿的主因。
-        LaunchedEffect(s.currentId, listState) {
+        LaunchedEffect(s.currentId, s.sessionsLoaded, listState) {
             snapshotFlow {
                 val t = s.turns.lastOrNull()
                 listOf(
@@ -467,6 +484,7 @@ fun AgyScreen(
                 // 等新内容完成一次测量后再滚，否则报错卡片/新气泡高度还没成型，滚不到真正的底部
                 delay(60)
                 if (!stickToBottom) return@collect
+                withTimeoutOrNull(500L) { snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 } }
                 autoScrolling.set(true)
                 try {
                     listState.scrollToItem(s.turns.lastIndex)
@@ -1032,6 +1050,17 @@ fun AgyScreen(
                                 }
                             }
                         }
+                        }
+                        if (!initialBottomDone) {
+                            // 首次定位完成前用占位遮住顶部首帧，滚到底后再撤掉
+                            RestoringSessionsPlaceholder(
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(
+                                        top = maxOf(padding.calculateTopPadding(), measuredTopDp, topBarMinDp),
+                                        bottom = maxOf(padding.calculateBottomPadding(), measuredBottomDp),
+                                    ),
+                            )
                         }
                         LaunchedEffect(jumpTurn, s.currentId) {
                             val target = jumpTurn ?: return@LaunchedEffect
