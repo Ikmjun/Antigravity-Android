@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -438,7 +439,8 @@ internal fun AiCardItem(card: AiCardSpec, onCopy: (String) -> Unit, modifier: Mo
     InlineCard(
         modifier.drawWithContent {
             graphicsLayer.record {
-                drawRect(shareBg)
+                // 按卡片圆角轮廓铺不透明底；不能 drawRect 整块（会把圆角外四角盖成直角）
+                drawOutline(InlineCardShape.createOutline(size, layoutDirection, this), shareBg)
                 this@drawWithContent.drawContent()
             }
             drawLayer(graphicsLayer)
