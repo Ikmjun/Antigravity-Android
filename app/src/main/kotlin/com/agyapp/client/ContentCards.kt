@@ -3,6 +3,7 @@ package com.agyapp.client
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -11,14 +12,23 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -55,14 +65,16 @@ internal fun InlineCardHeader(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = CouiPageDefaults.rowPadding, end = 8.dp),
+            .padding(start = CouiPageDefaults.rowPadding, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = title,
-            kind = CouiTextKind.GroupTitle,
-            color = cs.onSurfaceVariant,
+            kind = CouiTextKind.ItemTitle,
+            color = cs.onSurface,
             textAlign = TextAlign.Start,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         actions()
@@ -70,47 +82,80 @@ internal fun InlineCardHeader(
     if (showDivider) Divider()
 }
 
-/** 卡片内的轻量文字动作：COUI 排版 + 强调色，可点区域补足高度，不画胶囊底。 */
+/** 卡片内的轻量文字动作：COUI 排版 + 正文色，可点区域补足高度，带 COUI 按压反馈。 */
 @Composable
 internal fun InlineCardButton(text: String, onClick: () -> Unit) {
     val cs = CouiTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .clip(CouiShape(8.dp, 3f))
-            .clickable(onClick = onClick)
+            .couiButtonFeedback(dark = CouiTheme.isDark, interactionSource = interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = text, kind = CouiTextKind.GroupFooter, color = cs.accent)
+        Text(text = text, kind = CouiTextKind.GroupFooter, color = cs.onSurface)
     }
 }
 
-/** Markdown 原生块（callout / compare / sources / webview / 表格）的「收藏」文字动作。 */
+/** 卡头「⋯」更多菜单：把次要动作收进 COUI Menu。 */
 @Composable
-internal fun MdFavoriteAction(mdText: String, title: String) {
+internal fun InlineCardMore(actions: List<Pair<String, () -> Unit>>) {
+    if (actions.isEmpty()) return
+    val cs = CouiTheme.colorScheme
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            modifier = Modifier
+                .clip(CouiShape(8.dp, 3f))
+                .clickable { open = true }
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = "⋯", kind = CouiTextKind.GroupFooter, color = cs.onSurface)
+        }
+        Menu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            items = actions.map { (label, action) -> CouiMenuItem(action, label) },
+            onItemClick = { item ->
+                open = false
+                item.value.invoke()
+            },
+        )
+    }
+}
+
+/** 卡头统一动作：收藏 + ⋯（分享 + extra 里的其它动作）。 */
+@Composable
+internal fun MdCardHeaderActions(
+    mdText: String,
+    title: String,
+    extra: List<Pair<String, () -> Unit>> = emptyList(),
+) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val source = LocalCardSource.current
-    val st = androidx.compose.runtime.remember(mdText, CardFavorites.version) {
-        androidx.compose.runtime.mutableStateOf(CardFavorites.isFavoriteMd(ctx, mdText))
+    val st = remember(mdText, CardFavorites.version) {
+        mutableStateOf(CardFavorites.isFavoriteMd(ctx, mdText))
     }
     InlineCardButton(text = if (st.value) "已收藏" else "收藏") {
         val next = !st.value
         st.value = next
         CardFavorites.setFavoriteMd(ctx, mdText, title, next, source)
     }
-}
-
-/** Markdown 原生块 / WebView 卡片的「分享」文字动作（纯文本分享）。 */
-@Composable
-internal fun MdShareTextAction(text: String, title: String) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    InlineCardButton(text = "分享") {
-        runCatching {
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, text)
+    val menu = buildList {
+        add("分享" to {
+            runCatching {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, mdText)
+                }
+                ctx.startActivity(Intent.createChooser(send, title.ifBlank { "分享" }).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
-            ctx.startActivity(Intent.createChooser(send, title.ifBlank { "分享" }).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+            Unit
+        })
+        addAll(extra)
     }
+    InlineCardMore(menu)
 }

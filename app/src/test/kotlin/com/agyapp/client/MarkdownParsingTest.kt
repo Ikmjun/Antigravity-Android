@@ -75,4 +75,10 @@ class MarkdownParsingTest {
         assertEquals(listOf("A", "B"), t!!.header)
         assertEquals(listOf(listOf("1", "2")), t.rows)
     }
+
+    @Test
+    fun ruleLine_becomesRuleBlock() {
+        val blocks = parseMarkdown("上文\n\n---\n\n下文")
+        assertTrue(blocks.any { it is MdBlock.Rule })
+    }
 }

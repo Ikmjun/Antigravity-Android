@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -400,7 +402,7 @@ internal fun AiTableBody(card: AiCardSpec) {
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val needed = natural.sum() + 8f * (natural.size - 1) + 32f
+        val needed = natural.sum() + (natural.size - 1) + 16f
         val scrollable = needed > maxWidth.value + 6f
         val contentWidth = if (scrollable) needed.dp else maxWidth
         Box(if (scrollable) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth()) {
@@ -424,20 +426,28 @@ internal fun AiTableRow(
     header: Boolean,
 ) {
     val cs = CouiTheme.colorScheme
+    val lineColor = cs.outlineVariant
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = if (header) 9.dp else 8.dp),
+            .height(IntrinsicSize.Min),
     ) {
         natural.forEachIndexed { ci, nat ->
-            if (ci > 0) Spacer(Modifier.width(8.dp))
+            if (ci > 0) {
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(lineColor),
+                )
+            }
             val m = if (scrollable) Modifier.width(nat.dp) else Modifier.weight(nat)
             CouiText(
                 text = cells.getOrNull(ci).orEmpty(),
                 kind = if (header) CouiTextKind.GroupTitle else CouiTextKind.ItemSummary,
                 color = if (header) cs.onSurfaceVariant else cs.onSurface,
                 textAlign = if (numeric.getOrElse(ci) { false }) TextAlign.End else TextAlign.Start,
-                modifier = m,
+                modifier = m.padding(horizontal = 8.dp, vertical = if (header) 9.dp else 8.dp),
             )
         }
     }

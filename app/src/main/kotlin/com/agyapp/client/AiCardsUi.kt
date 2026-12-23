@@ -94,16 +94,7 @@ internal fun AiPill(text: String, tone: Color) {
 }
 
 @Composable
-internal fun AiAction(text: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .clip(CouiShape(8.dp, 3f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 9.dp),
-    ) {
-        CouiText(text = text, kind = CouiTextKind.GroupFooter, color = CouiTheme.colorScheme.accent)
-    }
-}
+internal fun AiAction(text: String, onClick: () -> Unit) = InlineCardButton(text = text, onClick = onClick)
 
 @Composable
 internal fun AiBullets(items: List<String>, bulletColor: Color) {
@@ -181,9 +172,13 @@ internal fun AiCardHead(
         )
         if (showActions) {
             AiAction(if (favorite) "已收藏" else "收藏", onFavorite)
-            AiAction("复制", onCopy)
-            AiAction("分享", onShare)
-            if (canExpand) AiAction(if (expanded) "收起" else "展开", onToggle)
+            InlineCardMore(
+                buildList {
+                    add("复制" to onCopy)
+                    add("分享" to onShare)
+                    if (canExpand) add((if (expanded) "收起" else "展开") to onToggle)
+                },
+            )
         }
     }
     Divider()

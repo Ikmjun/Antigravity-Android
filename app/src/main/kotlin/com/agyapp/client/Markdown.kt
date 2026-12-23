@@ -97,10 +97,12 @@ sealed interface MdBlock {
     data class Quote(val text: String) : MdBlock
     data class Table(val header: List<String>, val rows: List<List<String>>) : MdBlock
     data class Math(val body: String) : MdBlock
+    object Rule : MdBlock
 }
 
 private val orderedRe = Regex("""^(\d{1,3})\.\s+(.*)$""")
 private val taskRe = Regex("""^[-*]\s+\[([ xX])\]\s+(.*)$""")
+private val hrRe = Regex("^(?:-{3,}|\\*{3,}|_{3,})$")
 
 private val mdBlocksCache = LruCache<String, List<MdBlock>>(64)
 private val inlineMdCache = LruCache<String, AnnotatedString>(256)
@@ -338,6 +340,11 @@ private fun parseMarkdownUncached(srcRaw: String): List<MdBlock> {
                 flushPara()
                 val m = orderedRe.find(line.trimStart())!!
                 blocks.add(MdBlock.Ordered(m.groupValues[1], m.groupValues[2]))
+            }
+
+            hrRe.matches(line.trim()) -> {
+                flushPara()
+                blocks.add(MdBlock.Rule)
             }
 
             line.isBlank() -> flushPara()
@@ -1205,9 +1212,25 @@ fun MarkdownBody(
                 is MdBlock.UiCardError -> AiCardParseErrorCard(block.message, block.raw, onCopy)
 
                 is MdBlock.Callout -> {
+                    val fence = buildString {
+                        append("```callout\n").append(block.title)
+                        if (block.tag.isNotEmpty()) append("\n@").append(block.tag)
+                        if (block.note.isNotEmpty()) append("\n").append(block.note)
+                        append("\n```")
+                    }
                     InlineCard(
                         Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
                     ) {
+                        InlineCardHeader(
+                            title = "结论",
+                            actions = {
+                                MdCardHeaderActions(
+                                    mdText = fence,
+                                    title = block.title.ifBlank { "结论" },
+                                    extra = listOf("复制" to { onCopy(fence) }),
+                                )
+                            },
+                        )
                         Column(
                             Modifier.padding(
                                 horizontal = CouiPageDefaults.rowPadding,
@@ -1241,19 +1264,6 @@ fun MarkdownBody(
                                 )
                             }
                         }
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            val fence = buildString {
-                                append("```callout\n").append(block.title)
-                                if (block.tag.isNotEmpty()) append("\n@").append(block.tag)
-                                if (block.note.isNotEmpty()) append("\n").append(block.note)
-                                append("\n```")
-                            }
-                            MdFavoriteAction(fence, block.title.ifBlank { "结论" })
-                            MdShareTextAction(text = fence, title = block.title.ifBlank { "结论" })
-                        }
                     }
                 }
 
@@ -1273,11 +1283,13 @@ fun MarkdownBody(
                                     }
                                     append("```")
                                 }
-                                MdFavoriteAction(fence, block.title.ifBlank { "对比" })
-                                MdShareTextAction(text = fence, title = block.title.ifBlank { "对比" })
-                                InlineCardButton(text = "复制") {
-                                    onCopy(block.items.joinToString("\n") { ci -> listOf(ci.name, ci.summary, ci.tag).filter { s -> s.isNotBlank() }.joinToString(" | ") })
-                                }
+                                MdCardHeaderActions(
+                                    mdText = fence,
+                                    title = block.title.ifBlank { "对比" },
+                                    extra = listOf("复制" to {
+                                        onCopy(block.items.joinToString("\n") { ci -> listOf(ci.name, ci.summary, ci.tag).filter { s -> s.isNotBlank() }.joinToString(" | ") })
+                                    }),
+                                )
                             },
                         )
                         block.items.forEachIndexed { i, it ->
@@ -1354,11 +1366,13 @@ fun MarkdownBody(
                                     }
                                     append("```")
                                 }
-                                MdFavoriteAction(fence, "来源")
-                                MdShareTextAction(text = fence, title = "来源")
-                                InlineCardButton(text = "复制") {
-                                    onCopy(block.items.joinToString("\n") { s -> listOf(s.title, s.url).filter { it.isNotBlank() }.joinToString(" ") })
-                                }
+                                MdCardHeaderActions(
+                                    mdText = fence,
+                                    title = "来源",
+                                    extra = listOf("复制" to {
+                                        onCopy(block.items.joinToString("\n") { s2 -> listOf(s2.title, s2.url).filter { it.isNotBlank() }.joinToString(" ") })
+                                    }),
+                                )
                             },
                         )
                         block.items.forEachIndexed { i, it ->
@@ -1673,9 +1687,24 @@ fun MarkdownBody(
                             cells.isNotEmpty() && cells.all { it == "-" || it == "—" || numRe.matches(it) }
                         }
                     }
+                    val tableFence = buildString {
+                        append("| ").append(block.header.joinToString(" | ")).append(" |\n")
+                        append("| ").append(block.header.joinToString(" | ") { "---" }).append(" |\n")
+                        block.rows.forEach { r -> append("| ").append(r.joinToString(" | ")).append(" |\n") }
+                    }
                     InlineCard(
                         Modifier.padding(top = if (isFirst) 2.dp else 6.dp, bottom = if (isLast) 2.dp else 8.dp),
                     ) {
+                        InlineCardHeader(
+                            title = "表格",
+                            actions = {
+                                MdCardHeaderActions(
+                                    mdText = tableFence,
+                                    title = "表格",
+                                    extra = listOf("复制" to { onCopy(tableFence) }),
+                                )
+                            },
+                        )
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
                             val natural = colUnits.map { (it * 7.2f + 6f).coerceIn(46f, 300f) }
                             // 每列外宽 = 内容自然宽 + 两侧各 8dp；列间竖线 1dp；外层 Row 左右各 8dp（合计左右 16dp = rowPadding）
@@ -1741,18 +1770,6 @@ fun MarkdownBody(
                                             }
                                         }
                                     }
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                                        horizontalArrangement = Arrangement.End,
-                                    ) {
-                                        val fence = buildString {
-                                            append("| ").append(block.header.joinToString(" | ")).append(" |\n")
-                                            append("| ").append(block.header.joinToString(" | ") { "---" }).append(" |\n")
-                                            block.rows.forEach { r -> append("| ").append(r.joinToString(" | ")).append(" |\n") }
-                                        }
-                                        MdFavoriteAction(fence, "表格")
-                                        MdShareTextAction(text = fence, title = "表格")
-                                    }
                                 }
                             }
                         }
@@ -1768,6 +1785,12 @@ fun MarkdownBody(
                     isFirst = isFirst,
                     isLast = isLast,
                     onCopy = onCopy,
+                )
+
+                is MdBlock.Rule -> Divider(
+                    modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
+                    startIndent = 0.dp,
+                    endIndent = 0.dp,
                 )
 
                 is MdBlock.Paragraph -> Text(

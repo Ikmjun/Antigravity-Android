@@ -115,14 +115,16 @@ internal fun InlineWebViewBlock(
                 title = displayTitle,
                 actions = {
                     val mdFence = "```webview $heightDp" + (if (title.isNotBlank()) " " + title else "") + "\n" + html + "\n```"
-                    MdFavoriteAction(
+                    val zoom = openZoom
+                    MdCardHeaderActions(
                         mdText = mdFence,
                         title = displayTitle,
+                        extra = buildList {
+                            if (zoom != null) add("放大" to { zoom(WebViewZoomRequest(html, displayTitle)) })
+                            add("刷新" to { reloadKey++ })
+                            add("复制" to { onCopy() })
+                        },
                     )
-                    MdShareTextAction(text = mdFence, title = displayTitle)
-                    if (openZoom != null) InlineCardButton(text = "放大") { openZoom(WebViewZoomRequest(html, displayTitle)) }
-                    InlineCardButton(text = "刷新") { reloadKey++ }
-                    InlineCardButton(text = "复制") { onCopy() }
                 },
             )
             AndroidView(

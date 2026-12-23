@@ -69,6 +69,8 @@ internal fun ChatTopBarSection(
     TopAppBarSurface(
         modifier = modifier.fillMaxWidth(),
         gradientColor = cs.background,
+        fadeHeight = 120.dp,
+        bottomExtension = 16.dp,
         useCouiBlur = true,
         dark = dark,
     ) {
