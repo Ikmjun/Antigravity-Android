@@ -45,8 +45,7 @@ private class WvGestureState {
 }
 
 /** 只量内容高度（不改装样式）。 */
-private const val MEASURE_HEIGHT_JS =
-    "(function(){try{return Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);}catch(e){return 0;}})()"
+private const val MEASURE_HEIGHT_JS = """(function(){try{var h=Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);var b=document.body;if(b){var sy=(window.pageYOffset||0);for(var i=0;i<b.children.length;i++){var r=b.children[i].getBoundingClientRect();h=Math.max(h,Math.round(r.bottom+sy));}}return h;}catch(e){return 0;}})()"""
 
 /**
  * 对话正文里内嵌的 WebView 卡片：模型在回复里用
@@ -79,6 +78,7 @@ internal fun InlineWebViewBlock(
     val isDark = com.itos.coui.theme.CouiTheme.isDark
     val density = LocalDensity.current
     var overflow by remember(html) { mutableStateOf(false) }
+    var contentHeightDp by remember(html) { mutableStateOf(0) }
     // 卡片标题：围栏里给的 title > HTML 的 <title> > 兜底「可视化图表」
     val displayTitle = remember(title, html) {
         title.trim().ifBlank {
@@ -90,7 +90,9 @@ internal fun InlineWebViewBlock(
     val htmlKey = remember(html, isDark) { html.hashCode() }
     val htmlWithViewport = remember(html, isDark) { ensureViewport(rewriteCdnToLocal(adaptHtmlForTheme(html, isDark))) }
 
-    val targetH = heightDp.coerceIn(120, 900)
+    val baseH = heightDp.coerceIn(120, 900)
+    // 内容实测高度比声明高时自动长到内容高度（上限 1600dp），避免底部被裁
+    val targetH = if (contentHeightDp > 0) contentHeightDp.coerceIn(baseH, 1600) else baseH
 
     DisposableEffect(html) {
         onDispose {
@@ -225,6 +227,20 @@ internal fun InlineWebViewBlock(
                         setBackgroundColor(AndroidColor.TRANSPARENT)
                         isVerticalScrollBarEnabled = false
                         overScrollMode = View.OVER_SCROLL_NEVER
+                        // AndroidView 不一定吃 Compose 的 clip：让 WebView 自己按「下两角圆 24dp」裁轮廓
+                        outlineProvider = object : android.view.ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                                val r = 24f * view.resources.displayMetrics.density
+                                val p = android.graphics.Path()
+                                p.addRoundRect(
+                                    android.graphics.RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()),
+                                    floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r),
+                                    android.graphics.Path.Direction.CW,
+                                )
+                                outline.setPath(p)
+                            }
+                        }
+                        clipToOutline = true
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
                                 serveLocalAsset(view, request?.url?.toString())
@@ -244,13 +260,17 @@ internal fun InlineWebViewBlock(
                                             val px = raw?.trim('"')?.toFloatOrNull() ?: 0f
                                             if (px > 0f) {
                                                 val dp = px / density.density
-                                                overflow = dp > heightDp.coerceIn(120, 900) + 24f
+                                                if (dp >= 60f) {
+                                                    contentHeightDp = dp.toInt()
+                                                    overflow = dp > 1600f
+                                                }
                                             }
                                         }
                                     }, delayMs)
                                 }
                                 probe(120)
-                                probe(700)
+                                probe(500)
+                                probe(1200)
                             }
                         }
                         wvRef.value = this
@@ -261,6 +281,7 @@ internal fun InlineWebViewBlock(
                     if (w.tag != key) {
                         w.tag = key
                         overflow = false
+                        contentHeightDp = 0
                         w.loadDataWithBaseURL(null, htmlWithViewport, "text/html", "utf-8", null)
                     }
                 },
