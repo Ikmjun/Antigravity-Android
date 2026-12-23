@@ -49,7 +49,7 @@ echo "==> 开始构建（$TASK）"
 # 硬限制（防止构建把手机吃满）：
 #  - taskset 只用后 4 个核（0-3 留给前台 UI/系统）；CPU 不够 6 个时退化为后 2 核
 #  - nice 19 + ionice idle：所有子进程（Gradle daemon、Kotlin daemon、aapt2）继承
-#  - JVM 侧 ActiveProcessorCount=2 / workers.max=1（见 gradle.properties），Kotlin 只开 2 条编译线程
+#  - JVM 侧 ActiveProcessorCount=2 / workers.max=2（见 gradle.properties），Kotlin 只开 2 条编译线程
 LOWPRI=""
 command -v nice >/dev/null 2>&1 && LOWPRI="nice -n 19"
 if command -v ionice >/dev/null 2>&1; then
@@ -63,9 +63,9 @@ if command -v taskset >/dev/null 2>&1; then
         LOWPRI="$LOWPRI taskset -c 2-$((NC - 1))"
     fi
 fi
-echo "    限制：$LOWPRI --max-workers=1"
+echo "    限制：$LOWPRI --max-workers=2"
 START=$(date +%s)
-$LOWPRI sh build.sh --offline --max-workers=1 $TASK 2>&1 | grep -E "^e: |error:|BUILD|warning: " || true
+$LOWPRI sh build.sh --offline --max-workers=2 $TASK 2>&1 | grep -E "^e: |error:|BUILD|warning: " || true
 END=$(date +%s)
 echo "==> 耗时 $((END - START)) 秒"
 
