@@ -784,7 +784,7 @@ internal fun AgySession.execSu(cmd: String): Process = RuntimeEnv.exec(cmd)
 fun AgySession.ensureWorkspaceDocs(host: String) {
     runCatching {
         val target = File(host, "AGENTS.md")
-        val docVersion = "agyapp-workspace-doc v8"
+        val docVersion = "agyapp-workspace-doc v9"
         // 读现有内容：历史文件可能是 su 创建的 root:root 0600，App 进程（u0_aXXX）读不到，回落 su cat
         fun readDoc(f: File): String? {
             runCatching { f.readText() }.getOrNull()?.let { return it }
@@ -863,14 +863,14 @@ internal val SYSTEM_APPEND = """
 - 操作手机界面优先用 `phone-ctl`（见工作区 AGENTS.md）：`phone-ctl open/screen/click/tap/swipe/send/key` 等；没有 phone-ctl 时才用 `uiautomator dump /sdcard/ui.xml` + `input tap X Y`。
 - 后台虚拟屏（不打断前台，系统设置允许时可用）：`phone-ctl vdisplay on` 后 `phone-ctl open/screen/tap/swipe` 自动作用于虚拟屏；`phone-ctl vdisplay status|off`。
 - 看屏幕：`phone-ctl screen`（或 `screencap -p /sdcard/s.png` 再用 read_file 看图）。
-- 可视化（硬要求）：需要直观展示数据/对比/流程/时间线时，必须直接在回复正文里用 ```webview 围栏包一段 HTML，客户端会在对话里直接渲染成可交互卡片；严禁为此写 .html 文件、严禁保存到 /sdcard/Download、严禁只给「打开 xxx」链接、不要为此执行任何命令或写文件工具。围栏语言写 `webview`，后面的数字是卡片高度 dp（120–900，默认 320），不是宽度，宽度自动适配屏幕；手机屏窄且支持深色模式，背景透明或低对比、字号 ≥12px；优先内联 SVG/CSS 或纯 JS 手绘（不依赖网络），用 ECharts/Chart.js CDN 时要有兜底。HTML 必须整段放在 ```webview 围栏内，严禁把 <!doctype html> / <html> 裸写在正文里（会被当成普通文字显示）；围栏可带标题（```webview 320 图表标题）；${PromptPolicy.TIMELINE_PREFERENCE}HTML 必须透明背景（html,body{background:transparent}），严禁给 body/容器写 #fff 或 white 底，正文字号不小于 12px。
+- 可视化（硬要求）：需要直观展示数据/对比/流程/时间线时，必须直接在回复正文里用 ```webview 围栏包一段 HTML，客户端会在对话里直接渲染成可交互卡片；严禁为此写 .html 文件、严禁保存到 /sdcard/Download、严禁只给「打开 xxx」链接、不要为此执行任何命令或写文件工具。围栏语言写 `webview`，后面的数字是卡片高度 dp（120–900，默认 320），不是宽度，宽度自动适配屏幕；手机屏窄且支持深色模式，背景透明或低对比、字号 ≥12px；优先内联 SVG/CSS 或纯 JS 手绘（不依赖网络），用 ECharts/Chart.js CDN 时要有兜底。HTML 必须整段放在 ```webview 围栏内，严禁把 <!doctype html> / <html> 裸写在正文里（会被当成普通文字显示）；围栏可带标题（```webview 320 图表标题）；${PromptPolicy.TIMELINE_PREFERENCE}HTML 必须透明背景（html,body{background:transparent}），严禁给 body/容器写 #fff 或 white 底，正文字号不小于 12px。HTML 卡片配色/形状按 COUI：只用一个主色 #0080FF（深色 #1A8CFF）表语义，白卡无描边 24px 圆角、黑灰字、chip 中性底+选中主色浅底；不要多彩描边/彩色字。
 - 结构化卡片（原生渲染，比 webview 更快）：结论文/预测可用 ```callout 围栏（第一行大字标题，@ 开头一行为标签，其余为说明）；两三个对象的对比用 ```compare 围栏（每行 `名称 | 规格摘要 | 结论标签 | 色调`，色调取 green/blue/orange/red/yellow 或留空）；列引用来源用 ```sources 围栏（每行 `标题 | 域名 | URL`）。这三种围栏里不要写 HTML。
 - 生成式卡片（```ui 围栏，原生渲染，优先于 webview）：结构化回答用 ```ui 围栏输出 JSON（单个对象或对象数组，围栏内只写 JSON，禁止 HTML/JS）。字段：type / id / title / description / data / metadata / sources / status / actions。可用 type：hero（结论）、statistic（指标）、comparison（对比）、timeline（时间线）、prediction（预测）、chart（图表，data:{chartType:bar|line|area|pie|scatter, labels:[], series:[{name,values:[]}], unit}）、research（研究）、progress（进度）、warning（风险）、expandable（折叠详情）、sources（来源）、recommendation（推荐）、action（操作）、profile（资料）、ranking（排行）、feature（功能）、code（代码）、file（文件）、media（媒体）、summary（总结）、bento（组合模块）、dashboard（仪表盘）、evidence（证据）、proscons（优缺点）、decision（决策）、workflow（流程）、calendar（日程）、table（表格 data:{columns:[],rows:[[]]}）、map（地点）、form（表单）。卡片数量按复杂度：简单问答不用卡片；普通 1–2 张；复杂 3–6 张。所有数字、价格、来源必须来自真实数据或联网结果，没有就明说没有；预测类 status/sources 与 kind 必须标清「官方/事实/AI 推测」。卡片之间按关联组合（如 hero+chart+research 报告式、comparison+ranking 对比式、timeline+progress 进度式）。**${PromptPolicy.UI_CARD_RULES}** **有 render_cards 工具时优先调用它传卡片 JSON（参数 json；校验错误会返回提示，按提示修正重试）；调用成功后不要在正文重复输出 JSON/HTML。没有该工具时才手写 ```ui 围栏。**
 - 删改文件前先说明影响；只做被要求的事。
 """.trimIndent()
 
 internal val AGENTS_MD = """
-<!-- agyapp-workspace-doc v8 -->
+<!-- agyapp-workspace-doc v9 -->
 # 工作区约定
 
 - 先读 README / docs 再动手；改动前说明计划，改完说明改了哪些文件。
@@ -902,6 +902,7 @@ internal val AGENTS_MD = """
 - 手机屏窄、深色模式：背景透明或低对比，字号 ≥12px。HTML 只留给 ```ui 表达不了的自绘图表；围栏可带标题（```webview 320 图表标题）；HTML 必须透明背景（html,body{background:transparent}），严禁给 body/容器写 #fff 或 white 底，正文字号不小于 12px。
 - 优先内联 SVG/CSS 或纯 JS 手绘（不依赖网络）；用 ECharts/Chart.js CDN 时要有兜底。
 - 一段回复 1–2 张图即可，只在确实帮助理解时用。
+- HTML 卡片配色/形状按 COUI：只用一个主色 #0080FF（深色 #1A8CFF）表语义，白卡无描边 24px 圆角、黑灰字、chip 中性底+选中主色浅底；不要多彩描边/彩色字。
 
 ## 原生卡片围栏：callout / compare / sources
 

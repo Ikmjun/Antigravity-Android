@@ -382,8 +382,35 @@ internal fun adaptHtmlForTheme(html: String, dark: Boolean): String {
         "*:focus,*:focus-visible{outline:none!important;}" +
         "*{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important;}" +
         "input,textarea,select{-webkit-user-select:text!important;user-select:text!important;}"
-    val style = if (dark) "<style>html,body{background:transparent!important;color:#E6E6E6;color-scheme:dark;}$noChromeCss</style>"
-    else "<style>html,body{background:transparent!important;}$noChromeCss</style>"
+    // COUI 化覆盖：把模型写死的多彩描边/彩色字/小圆角尽量掰回 COUI（单主色、卡白无描边、24px 圆角、黑灰字、中性 chip）
+    val couiPrimary = if (dark) "#1A8CFF" else "#0080FF"
+    val couiOn = if (dark) "rgba(255,255,255,.9)" else "rgba(0,0,0,.9)"
+    val couiMuted = if (dark) "rgba(255,255,255,.56)" else "rgba(0,0,0,.55)"
+    val couiCss =
+        // 去掉所有彩色/粗描边（只保留无边框观感；若原样式用 border 区分选中的 chip，下面 chip 规则会补回）
+        "*,*::before,*::after{box-shadow:none!important;}" +
+        // 统一外卡：大圆角 + 无描边；背景在浅色下用白，深色下交给已有的 adaptWhiteBgRe/中性色处理
+        ".card,.box,.tile,.column,.era,.dynasty,.node,section.card,div.card{" +
+        "border:none!important;border-radius:24px!important;" + (if (dark) "" else "background:#fff!important;") + "}" +
+        // 小圆角统一 12px
+        "button,.chip,.tag,.pill,.btn,[role=button]{" +
+        "border:none!important;border-radius:999px!important;font-weight:500!important;}" +
+        // chip / 可点击项：未选中中性浅底灰字；用属性选择器兜选中态（aria-selected/active/selected）
+        "button,.chip,.tag,.pill,.btn,[role=button]{" +
+        "background:" + (if (dark) "rgba(255,255,255,.08)" else "rgba(0,0,0,.06)") + "!important;" +
+        "color:" + couiMuted + "!important;}" +
+        "button.active,.chip.active,.tag.active,.pill.active,.btn.active," +
+        "[role=button].active,[aria-selected=true],[aria-pressed=true],.selected,.on{" +
+        "background:" + (if (dark) "rgba(26,140,255,.22)" else "rgba(0,128,255,.14)") + "!important;" +
+        "color:" + couiPrimary + "!important;}" +
+        // 链接/强调字统一主色（如果原来是彩色）
+        "a{color:" + couiPrimary + "!important;text-decoration:none!important;}" +
+        // 页面左右留白（body 已有 padding-top/bottom 的保证不动）
+        "body{padding-left:16px!important;padding-right:16px!important;}" +
+        // 辅助小字（small/.sub/.muted/.meta）走灰
+        "small,.sub,.muted,.meta,.desc,.note{color:" + couiMuted + "!important;}"
+    val style = if (dark) "<style>html,body{background:transparent!important;color:#E6E6E6;color-scheme:dark;}$noChromeCss$couiCss</style>"
+    else "<style>html,body{background:transparent!important;}$noChromeCss$couiCss</style>"
     return if (adaptHeadRe.containsMatchIn(body)) adaptHeadRe.replace(body) { it.value + style } else style + body
 }
 
