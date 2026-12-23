@@ -5,6 +5,7 @@ import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.view.View
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -52,7 +53,7 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
         }.ifBlank { "可视化图表" }
     }
     var reloadKey by remember(html) { mutableStateOf(0) }
-    val htmlWithViewport = remember(html, isDark) { ensureViewport(adaptHtmlForTheme(html, isDark)) }
+    val htmlWithViewport = remember(html, isDark) { ensureViewport(rewriteCdnToLocal(adaptHtmlForTheme(html, isDark))) }
     val wvRef = remember { mutableStateOf<WebView?>(null) }
     val clipboard = LocalClipboardManager.current
     var textZoom by remember(html) { mutableStateOf(100) }
@@ -140,6 +141,8 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                         isVerticalScrollBarEnabled = true
                         overScrollMode = View.OVER_SCROLL_ALWAYS
                         webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+                                serveLocalAsset(view, request?.url?.toString())
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
                             @Deprecated("Deprecated in Java")
                             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = true

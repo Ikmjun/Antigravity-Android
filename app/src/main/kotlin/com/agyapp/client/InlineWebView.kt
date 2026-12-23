@@ -5,6 +5,7 @@ import android.graphics.Color as AndroidColor
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -87,7 +88,7 @@ internal fun InlineWebViewBlock(
     }
     // update lambda 每次重组都会跑：把 hash 和 viewport 包装结果记住，别每次重算正则/哈希
     val htmlKey = remember(html, isDark) { html.hashCode() }
-    val htmlWithViewport = remember(html, isDark) { ensureViewport(adaptHtmlForTheme(html, isDark)) }
+    val htmlWithViewport = remember(html, isDark) { ensureViewport(rewriteCdnToLocal(adaptHtmlForTheme(html, isDark))) }
 
     val targetH = heightDp.coerceIn(120, 900)
 
@@ -221,6 +222,8 @@ internal fun InlineWebViewBlock(
                         isVerticalScrollBarEnabled = false
                         overScrollMode = View.OVER_SCROLL_NEVER
                         webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+                                serveLocalAsset(view, request?.url?.toString())
                             // 页面里不许跳走：外链点和点自己都吞掉，卡片只负责展示
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
                             @Deprecated("Deprecated in Java")
@@ -328,4 +331,28 @@ internal fun adaptHtmlForTheme(html: String, dark: Boolean): String {
     val style = if (dark) "<style>html,body{background:transparent!important;color:#E6E6E6;color-scheme:dark;}</style>"
     else "<style>html,body{background:transparent!important;}</style>"
     return if (adaptHeadRe.containsMatchIn(body)) adaptHeadRe.replace(body) { it.value + style } else style + body
+}
+
+/** 模型 HTML 里的 ECharts / Chart.js CDN 地址改写成虚拟域名，由 shouldInterceptRequest 从 assets 本地返回。 */
+private val echartsCdnRe = Regex("https?://[^\"'\\s>]*(?i:echarts)[^\"'\\s>]*\\.js[^\"'\\s>]*")
+private val chartjsCdnRe = Regex("https?://[^\"'\\s>]*chart(?:\\.umd)?(?:\\.min)?\\.js[^\"'\\s>]*")
+
+internal fun rewriteCdnToLocal(html: String): String {
+    var s = echartsCdnRe.replace(html, "https://agyapp.local/echarts.min.js")
+    s = chartjsCdnRe.replace(s, "https://agyapp.local/chart.umd.min.js")
+    return s
+}
+
+/** shouldInterceptRequest：把虚拟域名请求从 assets 读出来（离线可用）。 */
+internal fun serveLocalAsset(view: WebView?, url: String?): WebResourceResponse? {
+    val ctx = view?.context ?: return null
+    val u = url ?: return null
+    if (!u.contains("agyapp.local/")) return null
+    val name = when {
+        u.endsWith("/echarts.min.js") -> "echarts.min.js"
+        u.endsWith("/chart.umd.min.js") -> "chart.umd.min.js"
+        else -> return null
+    }
+    val stream = runCatching { ctx.assets.open(name) }.getOrNull() ?: return null
+    return WebResourceResponse("application/javascript", "utf-8", stream)
 }
