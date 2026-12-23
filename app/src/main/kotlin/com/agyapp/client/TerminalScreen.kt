@@ -8,7 +8,6 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -49,15 +47,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.tappableElement
-import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.icons.CouiIcons
@@ -69,6 +62,9 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
+import com.itos.coui.button.Button
+import com.itos.coui.chip.Chip
+import com.itos.coui.chip.CouiChipDefaults
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -204,91 +200,169 @@ fun TerminalScreen(onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            // 卡片 A：环境状态（层级化信息头）
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CouiShape(24.dp, 3f))
+                    .background(cs.surface)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (running) cs.accent else cs.onSurfaceVariant.copy(alpha = 0.45f)),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = envTitle,
+                        kind = CouiTextKind.ItemTitle,
+                        color = cs.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        text = "复制",
+                        onClick = copyOutput,
+                        style = CouiButtonStyle.Transparent,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = envTitle,
+                    text = envDesc,
                     kind = CouiTextKind.GroupFooter,
                     color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp),
                 )
-                Button(text = "复制输出", onClick = copyOutput)
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = envDesc,
-                kind = CouiTextKind.GroupFooter,
-                color = cs.onSurfaceVariant,
-            )
 
             Spacer(Modifier.height(10.dp))
 
-            Box(
+            // 卡片 B：命令输出
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(CouiShape(14.dp, 3f))
+                    .clip(CouiShape(24.dp, 3f))
                     .background(cs.surface)
-                    .border(1.dp, cs.onSurfaceVariant.copy(alpha = 0.25f), CouiShape(14.dp, 3f))
-                    .padding(12.dp)
-                    .verticalScroll(scrollState),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                SelectionContainer {
-                    androidx.compose.material3.Text(
-                        text = output,
-                        color = cs.onSurface,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "输出",
+                        kind = CouiTextKind.GroupTitle,
+                        color = cs.onSurfaceVariant,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                quickCommands.forEach { (cmd, label) ->
                     Button(
-                        text = label,
+                        text = "清屏",
                         onClick = {
-                            command = cmd
-                            runCommand()
+                            output = ""
+                            command = ""
                         },
                         enabled = !running,
                         style = CouiButtonStyle.Transparent,
                     )
                 }
-            }
-
-            Spacer(Modifier.height(4.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+                Spacer(Modifier.height(4.dp))
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(CouiShape(12.dp, 3f))
-                        .background(cs.surface)
-                        .border(1.dp, cs.onSurfaceVariant.copy(alpha = 0.25f), CouiShape(12.dp, 3f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState),
+                ) {
+                    if (output.isEmpty()) {
+                        Text(
+                            text = "还没有输出 — 输入命令或点下方快捷命令开始",
+                            kind = CouiTextKind.GroupFooter,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    } else {
+                        SelectionContainer {
+                            androidx.compose.material3.Text(
+                                text = output,
+                                color = cs.onSurface,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 快捷命令：小号胶囊
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                quickCommands.forEach { (cmd, label) ->
+                    Chip(
+                        onClick = {
+                            if (!running) {
+                                command = cmd
+                                runCommand()
+                            }
+                        },
+                        colors = CouiChipDefaults.colors().copy(
+                            container = cs.onSurface.copy(alpha = 0.06f),
+                            content = cs.onSurfaceVariant,
+                        ),
+                    ) {
+                        Text(
+                            text = label,
+                            kind = CouiTextKind.GroupFooter,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // 输入行：单条紧凑终端行
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CouiShape(24.dp, 3f))
+                    .background(cs.surface)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Text(
+                    text = "$",
+                    color = cs.accent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
                     if (command.isEmpty()) {
                         androidx.compose.material3.Text(
-                            text = "输入 shell 命令，例如 ls /sdcard",
-                            color = cs.onSurfaceVariant,
+                            text = "输入 shell 命令",
+                            color = cs.onSurfaceVariant.copy(alpha = 0.8f),
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                         )
                     }
                     BasicTextField(
@@ -299,7 +373,7 @@ fun TerminalScreen(onBack: () -> Unit) {
                         textStyle = TextStyle(
                             color = cs.onSurface,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                         ),
                         cursorBrush = SolidColor(cs.accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -311,6 +385,8 @@ fun TerminalScreen(onBack: () -> Unit) {
                 Button(
                     text = if (running) "执行中" else "执行",
                     onClick = runCommand,
+                    enabled = !running,
+                    style = CouiButtonStyle.Primary,
                 )
             }
         }
