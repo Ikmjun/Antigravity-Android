@@ -376,8 +376,14 @@ private val adaptHeadRe = Regex("<head[^>]*>", RegexOption.IGNORE_CASE)
  */
 internal fun adaptHtmlForTheme(html: String, dark: Boolean): String {
     val body = if (!dark) html else adaptDarkTextRe.replace(adaptWhiteBgRe.replace(html, "background:transparent"), "color:#E6E6E6")
-    val style = if (dark) "<style>html,body{background:transparent!important;color:#E6E6E6;color-scheme:dark;}</style>"
-    else "<style>html,body{background:transparent!important;}</style>"
+    // 去掉 WebView 里点击/聚焦/选中产生的蓝色框：tap 高亮、focus outline、文本选中高亮
+    val noChromeCss =
+        "*{-webkit-tap-highlight-color:transparent!important;}" +
+        "*:focus,*:focus-visible{outline:none!important;}" +
+        "*{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important;}" +
+        "input,textarea,select{-webkit-user-select:text!important;user-select:text!important;}"
+    val style = if (dark) "<style>html,body{background:transparent!important;color:#E6E6E6;color-scheme:dark;}$noChromeCss</style>"
+    else "<style>html,body{background:transparent!important;}$noChromeCss</style>"
     return if (adaptHeadRe.containsMatchIn(body)) adaptHeadRe.replace(body) { it.value + style } else style + body
 }
 
