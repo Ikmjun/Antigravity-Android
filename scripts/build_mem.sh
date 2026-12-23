@@ -6,6 +6,7 @@
 #   sh scripts/build_mem.sh keep       构建完保留 daemon（连续多次构建时用，省一分钟冷启动）
 #   sh scripts/build_mem.sh selfdev    构建「自改版」：包名 com.agyapp.client.selfdev，可与主版共存（Codex 自改测试用）
 #   sh scripts/build_mem.sh fast       构建性能包（debuggable=false）
+#   sh scripts/build_mem.sh dev        开发包（不压缩，构建更快）
 #   sh scripts/build_mem.sh selfdev-keep / fast-keep 同上但保留 daemon
 #
 # 为什么需要它：
@@ -39,6 +40,7 @@ case "$MODE" in
         APK="app/build/outputs/apk/selfdev/app-selfdev.apk"
         ;;
     fast*) TASK="assembleFast"; APK="app/build/outputs/apk/fast/app-fast.apk" ;;
+    dev*) TASK="assembleDev"; APK="app/build/outputs/apk/dev/app-dev.apk" ;;
 esac
 KEEP=0
 case "$MODE" in *keep) KEEP=1 ;; esac

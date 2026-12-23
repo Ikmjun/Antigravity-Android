@@ -66,6 +66,15 @@ android {
             )
             signingConfig = releaseSigning
         }
+        // 开发验证包：与 debug 同签名/同 applicationId（可直接覆盖安装），唯一区别是不做 R8 压缩混淆，
+        // 改一行代码时省掉整轮 minify/资源压缩，构建明显更快。
+        create("dev") {
+            initWith(getByName("debug"))
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = releaseSigning
+            matchingFallbacks += listOf("debug")
+        }
         // 性能包：和 debug 同一套签名与混淆配置，唯一区别是 debuggable = false。
         // Compose 在 debuggable 下会额外做大量调试记录，这是「装完很卡」的主要来源。
         create("fast") {
