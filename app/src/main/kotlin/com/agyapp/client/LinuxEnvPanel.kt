@@ -36,8 +36,16 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 const val AGY_LINUX_SCRIPT = "/data/local/tmp/agy/agy-linux.sh"
-const val AGY_LINUX_ROOTFS = "/data/local/tmp/agy/linux/rootfs"
-const val AGY_LINUX_WORKSPACE = "/data/local/tmp/agy/linux/workspace"
+private const val AGY_LINUX_DIR = "/data/local/tmp/agy/linux"
+const val AGY_LINUX_ROOTFS = "$AGY_LINUX_DIR/rootfs"
+const val AGY_LINUX_WORKSPACE = "$AGY_LINUX_DIR/workspace"
+
+/** 统计容器占用：-x 不跨文件系统（跳过 rootfs 里挂着的 proc/sys），awk 只取大小列。 */
+private const val LINUX_DISK_CMD = "du -sh -x $AGY_LINUX_DIR 2>/dev/null | awk '{print \$1}'"
+
+/** du -sh 输出应形如 4.2G / 812M；任何异常文本（报错、乱码）一律回落 "--"。 */
+internal fun sanitizeDuSize(raw: String): String =
+    raw.trim().takeIf { Regex("^[0-9]+([.][0-9]+)?[KMGTP]?$").matches(it) } ?: "--"
 
 data class LinuxEnvInfo(
     val installed: Boolean = false,
@@ -55,14 +63,29 @@ fun isAgyLinuxInstalled(): Boolean {
 
 private suspend fun runLinuxProbeCmd(cmd: String, timeoutSec: Long = 8L): String = withContext(Dispatchers.IO) {
     runCatching {
-        val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+        val p = ProcessBuilder("su", "-c", cmd)
+            .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
+            .start()
         try {
-            val text = p.inputStream.bufferedReader().readText().trim()
+            val out = StringBuilder()
+            val reader = Thread {
+                runCatching {
+                    p.inputStream.bufferedReader().use { r ->
+                        val buf = CharArray(4096)
+                        while (true) {
+                            val n = r.read(buf)
+                            if (n < 0) break
+                            synchronized(out) { if (out.length < 4096) out.append(buf, 0, n) }
+                        }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
             if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {
                 p.destroyForcibly()
                 return@runCatching ""
             }
-            text
+            reader.join(500)
+            synchronized(out) { out.toString().trim() }
         } finally {
             if (p.isAlive) p.destroyForcibly()
         }
@@ -72,7 +95,7 @@ private suspend fun runLinuxProbeCmd(cmd: String, timeoutSec: Long = 8L): String
 suspend fun probeLinuxEnv(): LinuxEnvInfo {
     val installed = isAgyLinuxInstalled()
     if (!installed) return LinuxEnvInfo(installed = false)
-    val disk = runLinuxProbeCmd("du -sh /data/local/tmp/agy/linux 2>/dev/null | awk '{print \$1}'").ifBlank { "--" }
+    val disk = sanitizeDuSize(runLinuxProbeCmd(LINUX_DISK_CMD))
     val raw = runLinuxProbeCmd(
         "sh $AGY_LINUX_SCRIPT /bin/sh -c 'echo NODE=\$(node -v 2>/dev/null); echo FF=\$(ffmpeg -version 2>/dev/null | head -n1 | awk \"{print \\\$3}\"); echo PY=\$(python3 -V 2>/dev/null | awk \"{print \\\$2}\")'",
     )
@@ -101,7 +124,7 @@ suspend fun probeLinuxEnv(): LinuxEnvInfo {
 suspend fun probeLinuxSummary(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
     val installed = isAgyLinuxInstalled()
     if (!installed) return@withContext (false to "")
-    val disk = runLinuxProbeCmd("du -sh /data/local/tmp/agy/linux 2>/dev/null | awk '{print \\$1}'").ifBlank { "--" }
+    val disk = sanitizeDuSize(runLinuxProbeCmd(LINUX_DISK_CMD))
     installed to disk
 }
 

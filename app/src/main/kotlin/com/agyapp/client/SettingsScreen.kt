@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import com.itos.coui.icon.Icon
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -599,6 +600,7 @@ internal fun SettingItem(
                     text = value,
                     kind = CouiTextKind.ItemValue,
                     color = valueColor,
+                    modifier = Modifier.widthIn(max = 180.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
