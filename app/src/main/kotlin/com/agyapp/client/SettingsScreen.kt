@@ -124,6 +124,7 @@ internal enum class SettingsPage(val title: String, val depth: Int = 1) {
     AddWorkspace("添加自定义工作区", depth = 2),
     Advanced("高级"),
     Flows("录制脚本"),
+    OpenAiCompat("自定义 OpenAI 兼容"),
     About("关于应用"),
 }
 
@@ -433,6 +434,8 @@ internal fun SettingsScreen(
                     SettingsPage.Flows -> FlowsPanel(s = s, pad = pad)
 
                     SettingsPage.Backends -> BackendsPanel(s = s, pad = pad, onNavigate = { navigateTo(it) })
+
+                    SettingsPage.OpenAiCompat -> OpenAiCompatPanel(s = s, pad = pad, onDone = { navigateBack() })
 
                     SettingsPage.About -> AboutPanel(s = s, pad = pad)
                 }

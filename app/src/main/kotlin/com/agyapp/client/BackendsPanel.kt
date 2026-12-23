@@ -77,13 +77,6 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues, onNavigate: (Setti
     var loggedIn by remember { mutableStateOf<Set<String>?>(null) }
     /** 正在打开登录/凭据弹窗的后端（null = 无）。 */
     var loginTarget by remember { mutableStateOf<BackendSpec?>(null) }
-    /** 自定义 OpenAI 兼容后端的本地表单状态。 */
-    val openAiCfg = remember { Backends.openAiConfig(ctx) }
-    var baseUrl by remember { mutableStateOf(openAiCfg.baseUrl) }
-    var apiKey by remember { mutableStateOf(openAiCfg.apiKey) }
-    var modelName by remember { mutableStateOf(openAiCfg.model) }
-    /** 自定义 OpenAI 兼容表单是否展开（默认折叠）。 */
-    var openAiExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(refresh, s.backendId) {
         specs = Backends.allSpecs(ctx)
@@ -170,105 +163,16 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues, onNavigate: (Setti
         }
 
         item {
-            Group(
-                title = "自定义 OpenAI 兼容",
-                footer = "直接调用 Base URL 的 /chat/completions（流式），不需要安装 CLI 或 Linux 环境；API Key 只保存在本机。",
-            ) {
-                val statusLine = if (openAiCfg.configured || baseUrl.isNotBlank() || modelName.isNotBlank()) {
-                    "已填写：${modelName.ifBlank { baseUrl }}"
-                } else {
-                    "未配置 · 填 Base URL / API Key / 模型名"
-                }
-                Item(
-                    title = {
-                        Text(
-                            text = if (openAiExpanded) "收起配置" else "展开配置",
-                            kind = CouiTextKind.ItemTitle,
-                            color = cs.accent,
-                        )
-                    },
-                    summary = {
-                        Text(
-                            text = (if (s.backendId == Backends.OPENAI_ID) "使用中 · " else "") + statusLine,
-                            kind = CouiTextKind.ItemSummary,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    trailing = {
-                        Icon(
-                            imageVector = CouiIcons.Outlined.Next,
-                            contentDescription = if (openAiExpanded) "收起" else "展开",
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .graphicsLayer { rotationZ = if (openAiExpanded) -90f else 90f },
-                        )
-                    },
-                    onClick = { openAiExpanded = !openAiExpanded },
+            val cfg = Backends.openAiConfig(ctx)
+            Group(title = "自定义 OpenAI 兼容") {
+                SettingItem(
+                    title = "配置与使用",
+                    value = if (s.backendId == Backends.OPENAI_ID) "使用中" else if (cfg.configured) "已配置" else "未配置",
+                    valueColor = if (s.backendId == Backends.OPENAI_ID || cfg.configured) cs.accent else cs.onSurfaceVariant,
+                    summary = "直接调用 Base URL 的 /chat/completions（流式）；填 Base URL、API Key、模型名即可，不用装 CLI 或 Linux 环境",
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.OpenAiCompat) },
                 )
-                if (openAiExpanded) {
-                    Divider()
-                    Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TextField(
-                        value = baseUrl,
-                        onValueChange = { baseUrl = it },
-                        title = "Base URL",
-                        placeholder = "https://api.openai.com/v1",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        title = "API Key",
-                        placeholder = "sk-...",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TextField(
-                        value = modelName,
-                        onValueChange = { modelName = it },
-                        title = "模型名",
-                        placeholder = "gpt-4o-mini / deepseek-chat …",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (s.backendId == Backends.OPENAI_ID) {
-                        Text(text = "当前正在使用 OpenAI 兼容后端", kind = CouiTextKind.GroupFooter, color = cs.accent)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(
-                            text = "保存",
-                            style = CouiButtonStyle.Secondary,
-                            modifier = Modifier.weight(1f),
-                            enabled = baseUrl.isNotBlank(),
-                            onClick = {
-                                Backends.saveOpenAiConfig(
-                                    ctx,
-                                    OpenAiConfig(baseUrl.trim(), apiKey.trim(), modelName.trim()),
-                                )
-                                Toast.makeText(ctx, "已保存 OpenAI 兼容配置", Toast.LENGTH_SHORT).show()
-                            },
-                        )
-                        Button(
-                            text = if (s.backendId == Backends.OPENAI_ID) "使用中" else "保存并使用",
-                            style = CouiButtonStyle.Primary,
-                            modifier = Modifier.weight(1f),
-                            enabled = baseUrl.trim().isNotEmpty() && apiKey.trim().isNotEmpty() && modelName.trim().isNotEmpty(),
-                            onClick = {
-                                Backends.saveOpenAiConfig(
-                                    ctx,
-                                    OpenAiConfig(baseUrl.trim(), apiKey.trim(), modelName.trim()),
-                                )
-                                s.switchBackend(Backends.OPENAI_ID)
-                                Toast.makeText(ctx, "已切换到 OpenAI 兼容", Toast.LENGTH_SHORT).show()
-                            },
-                        )
-                    }
-                    }
-                }
             }
         }
 
