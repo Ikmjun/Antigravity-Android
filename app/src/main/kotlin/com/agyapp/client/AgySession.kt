@@ -593,11 +593,6 @@ class AgySession(internal val context: Context) {
         save()
     }
 
-    /** 在当前会话里派发一个子代理任务：把定义里的提示词与任务拼成一条 prompt 发送，回复落在当前会话。 */
-    fun runSubagent(def: SubagentDef, task: String) {
-        send(SubagentStore.dispatchPrompt(def, task), emptyList())
-    }
-
     fun togglePinSession(id: String) {
         val idx = sessions.indexOfFirst { it.id == id }
         if (idx < 0) return

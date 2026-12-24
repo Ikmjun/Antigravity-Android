@@ -364,6 +364,7 @@ internal fun StreamingPulseCursor(accent: Color, modifier: Modifier = Modifier) 
 internal fun submit(s: AgySession, state: TextFieldState, attachments: List<Uri>, onSent: () -> Unit) {
     val text = state.text.toString().trim()
     if (text.isEmpty() && attachments.isEmpty()) return
+    s.currentId?.let { SubagentTracker.clearFinished(it) }
     s.send(text, attachments)
     state.clearText()
     onSent()

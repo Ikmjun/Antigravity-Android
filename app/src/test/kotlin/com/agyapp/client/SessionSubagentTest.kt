@@ -56,22 +56,4 @@ class SessionSubagentTest {
             dir.deleteRecursively()
         }
     }
-
-    @Test
-    fun subagentDispatchPromptIncludesDefinitionAndTask() {
-        val def = SubagentDef(
-            name = "研究员",
-            description = "查资料",
-            body = "你是一个严谨的研究助手。",
-        )
-        val prompt = SubagentStore.dispatchPrompt(def, "总结今天的新闻")
-        assertTrue(prompt.contains("研究员"))
-        assertTrue(prompt.contains("查资料"))
-        assertTrue(prompt.contains("你是一个严谨的研究助手。"))
-        assertTrue(prompt.contains("总结今天的新闻"))
-
-        val blankTask = SubagentStore.dispatchPrompt(def, "   ")
-        assertTrue(blankTask.contains("[任务]"))
-        assertTrue(blankTask.contains("结论"))
-    }
 }

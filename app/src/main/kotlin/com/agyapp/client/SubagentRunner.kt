@@ -24,6 +24,112 @@ internal data class SubagentStoreData(
     val agents: Map<String, List<SubagentTurn>> = emptyMap(),
 )
 
+internal data class SubagentActivity(
+    val parentSessionId: String,
+    val id: String,
+    val description: String,
+    val readonly: Boolean,
+    val fork: Boolean,
+    val status: String, // running | done | failed | cancelled
+    val startedAt: Long,
+    val finishedAt: Long = 0L,
+    val rounds: Int = 0,
+    val resultChars: Int = 0,
+    val resultPreview: String = "",
+    val error: String = "",
+)
+
+/** 模型调用子代理的活动注册表：供聊天页实时轮询与单独停止。 */
+internal object SubagentTracker {
+    private val lock = Any()
+    private val byParent = LinkedHashMap<String, LinkedHashMap<String, SubagentActivity>>()
+    private val cancelFlags = HashSet<String>()
+
+    private fun key(parentSessionId: String, id: String) = "$parentSessionId:$id"
+
+    fun snapshot(): List<SubagentActivity> = synchronized(lock) {
+        byParent.values.flatMap { it.values.toList() }
+    }
+
+    fun snapshotFor(parentSessionId: String): List<SubagentActivity> = synchronized(lock) {
+        byParent[parentSessionId]?.values?.toList().orEmpty()
+    }
+
+    fun start(
+        parentSessionId: String,
+        id: String,
+        description: String,
+        readonly: Boolean,
+        fork: Boolean,
+    ): SubagentActivity {
+        val act = SubagentActivity(
+            parentSessionId = parentSessionId,
+            id = id,
+            description = description,
+            readonly = readonly,
+            fork = fork,
+            status = "running",
+            startedAt = System.currentTimeMillis(),
+        )
+        synchronized(lock) {
+            byParent.getOrPut(parentSessionId) { LinkedHashMap() }[id] = act
+            cancelFlags.remove(key(parentSessionId, id))
+        }
+        return act
+    }
+
+    fun progress(parentSessionId: String, id: String, rounds: Int) {
+        synchronized(lock) {
+            val m = byParent[parentSessionId] ?: return
+            val cur = m[id] ?: return
+            m[id] = cur.copy(rounds = rounds)
+        }
+    }
+
+    fun finish(
+        parentSessionId: String,
+        id: String,
+        status: String,
+        result: String = "",
+        error: String = "",
+    ) {
+        synchronized(lock) {
+            val m = byParent[parentSessionId] ?: return
+            val cur = m[id] ?: return
+            m[id] = cur.copy(
+                status = status,
+                finishedAt = System.currentTimeMillis(),
+                resultChars = result.length,
+                resultPreview = result.take(200),
+                error = error.take(300),
+            )
+            cancelFlags.remove(key(parentSessionId, id))
+        }
+    }
+
+    fun requestCancel(parentSessionId: String, id: String) {
+        synchronized(lock) { cancelFlags.add(key(parentSessionId, id)) }
+    }
+
+    fun isCancelRequested(parentSessionId: String, id: String): Boolean =
+        synchronized(lock) { key(parentSessionId, id) in cancelFlags }
+
+    fun clear(parentSessionId: String) {
+        synchronized(lock) {
+            byParent.remove(parentSessionId)
+            cancelFlags.removeAll { it.startsWith("$parentSessionId:") }
+        }
+    }
+
+    fun clearFinished(parentSessionId: String) {
+        synchronized(lock) {
+            val m = byParent[parentSessionId] ?: return
+            m.entries.removeAll { it.value.status != "running" }
+            if (m.isEmpty()) byParent.remove(parentSessionId)
+        }
+    }
+}
+
 internal object SubagentRunner {
     const val TOOL_NAME = "subagent"
     private const val MAX_ROUNDS = 8
@@ -333,18 +439,23 @@ internal object SubagentRunner {
             }
         }
 
+        SubagentTracker.start(parentSessionId, agentId, spec.description, spec.readonly, spec.fork)
+        fun cancelled(): Boolean = isCancelled() || SubagentTracker.isCancelRequested(parentSessionId, agentId)
+
         var finalText = ""
         try {
             val payload = initialPayload(protocol, turns, sys)
             var conn: HttpURLConnection? = null
             var round = 0
             while (round < MAX_ROUNDS) {
-                if (isCancelled()) {
+                if (cancelled()) {
                     persistFinal(finalText)
+                    SubagentTracker.finish(parentSessionId, agentId, "cancelled", result = finalText)
                     onNote("[子代理 $agentId 已取消]")
                     return finalText.ifBlank { "子代理已取消" }
                 }
                 round++
+                SubagentTracker.progress(parentSessionId, agentId, round)
                 val body = buildBody(cfg, protocol, payload, tools, sys)
                 val url = protoEndpoint(cfg.baseUrl, protocol, cfg.model)
                 val c = openSubHttpConnection(url)
@@ -367,14 +478,16 @@ internal object SubagentRunner {
                             val e = o.optJSONObject("error")
                             e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
                         }.getOrNull().orEmpty().ifEmpty { err.trim() }
+                        val errMsg = "HTTP $code ${errText.take(200)}"
                         persistFinal(finalText)
+                        SubagentTracker.finish(parentSessionId, agentId, "failed", error = errMsg)
                         onNote("[子代理 $agentId 失败]")
-                        return "子代理失败：HTTP $code ${errText.take(200)}"
+                        return "子代理失败：$errMsg"
                     }
                     val reader = c.inputStream.bufferedReader()
                     try {
                         while (true) {
-                            if (isCancelled()) break
+                            if (cancelled()) break
                             val line = reader.readLine() ?: break
                             val d = parseSubSseLine(protocol, line) ?: continue
                             if (d.done) break
@@ -394,8 +507,9 @@ internal object SubagentRunner {
                     conn = null
                 }
                 runCatching { conn?.disconnect() }
-                if (isCancelled()) {
+                if (cancelled()) {
                     persistFinal(finalText)
+                    SubagentTracker.finish(parentSessionId, agentId, "cancelled", result = finalText)
                     onNote("[子代理 $agentId 已取消]")
                     return roundText.toString().ifBlank { "子代理已取消" }
                 }
@@ -410,6 +524,7 @@ internal object SubagentRunner {
                 if (calls.isEmpty()) {
                     val result = roundText.toString().ifBlank { finalText }.trim().ifEmpty { "(子代理未返回内容)" }
                     persistFinal(result)
+                    SubagentTracker.finish(parentSessionId, agentId, "done", result = result)
                     onNote("[子代理 $agentId 完成（${result.length} 字）]")
                     return result
                 }
@@ -511,12 +626,15 @@ internal object SubagentRunner {
             }
             val result = finalText.trim().ifEmpty { "(子代理未返回内容)" }
             persistFinal(result)
+            SubagentTracker.finish(parentSessionId, agentId, "done", result = result)
             onNote("[子代理 $agentId 完成（${result.length} 字）]")
             return result
         } catch (t: Throwable) {
+            val msg = t.message ?: t.javaClass.simpleName
             persistFinal(finalText)
+            SubagentTracker.finish(parentSessionId, agentId, "failed", error = msg)
             onNote("[子代理 $agentId 失败]")
-            return "子代理失败：${t.message ?: t.javaClass.simpleName}"
+            return "子代理失败：$msg"
         }
     }
 }
