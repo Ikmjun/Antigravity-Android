@@ -111,21 +111,31 @@ internal fun AgySession.executeOpenAiTool(name: String, argsJson: String): Strin
 
 /** 拉取 OpenAI 兼容接口的模型列表 GET {base}/models。 */
 internal fun fetchOpenAiModels(s: AgySession, cfg: OpenAiConfig): List<String> {
-    val url = openAiModelsEndpoint(cfg.baseUrl)
+    val url = protoModelsEndpoint(cfg.baseUrl, cfg.protocol)
     val c = s.openHttpConnection(url) as HttpURLConnection
     try {
         c.connectTimeout = 10_000
         c.readTimeout = 20_000
         c.requestMethod = "GET"
         c.useCaches = false
-        c.setRequestProperty("Authorization", "Bearer ${cfg.apiKey}")
+        applyProtoHeaders(c, cfg.apiKey, cfg.protocol)
         c.setRequestProperty("Accept", "application/json")
-        c.setRequestProperty("User-Agent", "agyapp")
         val code = c.responseCode
         val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()
             ?.use { it.readText() }.orEmpty()
         if (code !in 200..299) error("HTTP $code ${text.take(120)}")
-        val arr = JSONObject(text).optJSONArray("data") ?: error("响应缺少 data")
+        val root = JSONObject(text)
+        if (cfg.protocol == ProviderProtocol.Gemini) {
+            val arr = root.optJSONArray("models") ?: error("响应缺少 models")
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val name = arr.optJSONObject(i)?.optStringOrEmpty("name").orEmpty()
+                    val id = name.removePrefix("models/")
+                    if (id.isNotBlank()) add(id)
+                }
+            }
+        }
+        val arr = root.optJSONArray("data") ?: error("响应缺少 data")
         return buildList {
             for (i in 0 until arr.length()) {
                 val id = arr.optJSONObject(i)?.optStringOrEmpty("id").orEmpty()
@@ -147,6 +157,10 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
     val cfg = Backends.openAiConfig(context)
     if (!cfg.configured) {
         fail(session, "OpenAI 兼容后端未配置：请在 设置 → AI 后端 填写 Base URL、API Key、模型名")
+        return
+    }
+    if (cfg.protocol != ProviderProtocol.OpenAiChat) {
+        runProtocolCompat(session, prompt, imageFiles, cfg)
         return
     }
     val ctx = runs[session.id] ?: return
@@ -329,6 +343,365 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             cancelled = true
         } else {
             fail(session, "OpenAI 兼容请求失败：${t.message ?: t.javaClass.simpleName}")
+            return
+        }
+    } finally {
+        runCatching { conn?.disconnect() }
+        runCatching {
+            val logLine = "t=" + t0 +
+                " firstThoughtΔ=" + (if (firstThoughtAt > 0) firstThoughtAt - t0 else -1L) + "ms" +
+                " firstContentΔ=" + (if (firstContentAt > 0) firstContentAt - t0 else -1L) + "ms" +
+                " total=" + (System.currentTimeMillis() - t0) + "ms" +
+                " thoughtChunks=" + thoughtChunks +
+                " contentChunks=" + contentChunks +
+                " cancelled=" + (cancelled || ctx.cancelRequested)
+            val f = File(context.filesDir, "openai_stream.log")
+            if (f.length() > 131072) f.delete()
+            f.appendText(logLine + "\n")
+            android.util.Log.i("OpenAiCompat", logLine)
+        }
+    }
+
+    val wasCancelled = cancelled || ctx.cancelRequested
+    main.post {
+        flushToolUpdates(session.id)
+        runs.remove(session.id)
+        runningSessions.remove(session.id)
+        if (runs.isEmpty()) {
+            RunService.stop(context)
+            (context.applicationContext as? AgyApp)?.setTaskRunning(false)
+            releaseVirtualDisplayIfIdle()
+        }
+        val text = ctx.acc.toString()
+        getTurn(session.id, ctx.index)?.let { old ->
+            setTurn(
+                session.id, ctx.index, old.copy(
+                    text = clampStreamText(text),
+                    thoughtText = clampStreamText(ctx.thoughtAcc.toString().trim()),
+                    meta = if (wasCancelled) "openai · 已停止" else "openai · 完成",
+                    status = if (wasCancelled) RunStatus.CANCELLED else RunStatus.FINISHED,
+                    snapshotRef = ctx.snapshotRef,
+                    snapshotHost = ctx.snapshotHost,
+                ),
+            )
+        }
+        save()
+        pumpWaiting(session.id)
+        if (!wasCancelled && text.isNotBlank()) {
+            RunService.notifyDone(context, "agy 回复好了", text.take(120), session.id)
+        }
+    }
+}
+
+private fun appendProtoImages(target: JSONArray, imageFiles: List<Pair<String, String>>, style: String) {
+    for ((path, mime) in imageFiles) {
+        val f = File(path)
+        if (!f.exists()) continue
+        val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
+        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        when (style) {
+            "responses" -> target.put(
+                JSONObject().put("type", "input_image").put("image_url", "data:$mime;base64,$b64"),
+            )
+            "anthropic" -> target.put(
+                JSONObject().put("type", "image")
+                    .put(
+                        "source",
+                        JSONObject().put("type", "base64").put("media_type", mime).put("data", b64),
+                    ),
+            )
+            "gemini" -> target.put(
+                JSONObject().put("inlineData", JSONObject().put("mimeType", mime).put("data", b64)),
+            )
+        }
+    }
+}
+
+internal fun AgySession.runProtocolCompat(
+    session: Session,
+    prompt: String,
+    imageFiles: List<Pair<String, String>>,
+    cfg: OpenAiConfig,
+) {
+    val ctx = runs[session.id] ?: return
+    val protocol = cfg.protocol
+    val latch = CountDownLatch(1)
+    var snapshot: List<Turn> = emptyList()
+    main.post {
+        snapshot = if (session.id == currentId) turns.toList() else session.turns.toList()
+        latch.countDown()
+    }
+    latch.await(2, TimeUnit.SECONDS)
+    val hist = snapshot.dropLast(1).let { if (it.lastOrNull()?.role == Role.User) it.dropLast(1) else it }
+
+    val payload = JSONArray()
+    when (protocol) {
+        ProviderProtocol.OpenAiResponses -> {
+            for (t in hist) {
+                if (t.text.isBlank()) continue
+                val role = if (t.role == Role.User) "user" else "assistant"
+                val type = if (t.role == Role.User) "input_text" else "output_text"
+                payload.put(
+                    JSONObject().put("role", role).put(
+                        "content",
+                        JSONArray().put(JSONObject().put("type", type).put("text", t.text)),
+                    ),
+                )
+            }
+            val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", prompt))
+            appendProtoImages(content, imageFiles, "responses")
+            payload.put(JSONObject().put("role", "user").put("content", content))
+        }
+        ProviderProtocol.AnthropicMessages -> {
+            for (t in hist) {
+                if (t.text.isBlank()) continue
+                payload.put(
+                    JSONObject().put("role", if (t.role == Role.User) "user" else "assistant")
+                        .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", t.text))),
+                )
+            }
+            val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
+            appendProtoImages(content, imageFiles, "anthropic")
+            payload.put(JSONObject().put("role", "user").put("content", content))
+        }
+        ProviderProtocol.Gemini -> {
+            for (t in hist) {
+                if (t.text.isBlank()) continue
+                payload.put(
+                    JSONObject().put("role", if (t.role == Role.User) "user" else "model")
+                        .put("parts", JSONArray().put(JSONObject().put("text", t.text))),
+                )
+            }
+            val parts = JSONArray().put(JSONObject().put("text", prompt))
+            appendProtoImages(parts, imageFiles, "gemini")
+            payload.put(JSONObject().put("role", "user").put("parts", parts))
+        }
+        else -> {}
+    }
+
+    var conn: HttpURLConnection? = null
+    var cancelled = false
+    val t0 = System.currentTimeMillis()
+    var firstThoughtAt = -1L
+    var firstContentAt = -1L
+    var lastChunkAt = t0
+    var thoughtChunks = 0
+    var contentChunks = 0
+    try {
+        var round = 0
+        while (round < 5) {
+            if (ctx.cancelRequested) {
+                cancelled = true
+                break
+            }
+            round++
+            val body = JSONObject()
+            when (protocol) {
+                ProviderProtocol.OpenAiResponses -> body
+                    .put("model", cfg.model)
+                    .put("stream", true)
+                    .put("input", payload)
+                    .put("tools", protoToolsJson(protocol))
+                    .put("tool_choice", "auto")
+                ProviderProtocol.AnthropicMessages -> body
+                    .put("model", cfg.model)
+                    .put("max_tokens", 8192)
+                    .put("stream", true)
+                    .put("messages", payload)
+                    .put("tools", protoToolsJson(protocol))
+                ProviderProtocol.Gemini -> body
+                    .put("contents", payload)
+                    .put("tools", protoToolsJson(protocol))
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
+                else -> break
+            }
+            val c = openHttpConnection(protoEndpoint(cfg.baseUrl, protocol, cfg.model)) as HttpURLConnection
+            conn = c
+            c.connectTimeout = 15_000
+            c.readTimeout = 120_000
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.useCaches = false
+            applyProtoHeaders(c, cfg.apiKey, protocol)
+            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val err = runCatching {
+                    (c.errorStream ?: c.inputStream).bufferedReader().use { it.readText() }
+                }.getOrDefault("")
+                runCatching { c.disconnect() }
+                val errText = runCatching {
+                    val o = JSONObject(err)
+                    val e = o.optJSONObject("error")
+                    e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
+                }.getOrNull().orEmpty().ifEmpty { err.trim() }
+                fail(session, "${protocol.label} 接口失败：HTTP $code ${errText.take(200)}")
+                return
+            }
+            val toolAcc = sortedMapOf<Int, OpenAiToolAcc>()
+            var finishReason = ""
+            val roundText = StringBuilder()
+            val reader = c.inputStream.bufferedReader()
+            try {
+                while (true) {
+                    if (ctx.cancelRequested) {
+                        cancelled = true
+                        break
+                    }
+                    val line = reader.readLine() ?: break
+                    val d = when (protocol) {
+                        ProviderProtocol.OpenAiResponses -> parseResponsesSseLine(line)
+                        ProviderProtocol.AnthropicMessages -> parseAnthropicSseLine(line)
+                        ProviderProtocol.Gemini -> parseGeminiSseLine(line)
+                        else -> null
+                    } ?: continue
+                    if (d.done) break
+                    val now = System.currentTimeMillis()
+                    if (d.finishReason.isNotEmpty()) finishReason = d.finishReason
+                    if (d.reasoning.isNotEmpty()) {
+                        if (firstThoughtAt < 0) firstThoughtAt = now
+                        thoughtChunks++
+                        lastChunkAt = now
+                    }
+                    if (d.content.isNotEmpty()) {
+                        if (firstContentAt < 0) firstContentAt = now
+                        contentChunks++
+                        lastChunkAt = now
+                    }
+                    var appended = false
+                    if (d.content.isNotEmpty()) {
+                        synchronized(ctx) { ctx.acc.append(d.content) }
+                        roundText.append(d.content)
+                        appended = true
+                    }
+                    if (d.reasoning.isNotEmpty()) {
+                        synchronized(ctx) { ctx.thoughtAcc.append(d.reasoning) }
+                        appended = true
+                    }
+                    for (tc in d.toolCalls) {
+                        val acc = toolAcc.getOrPut(tc.index) { OpenAiToolAcc() }
+                        if (tc.id.isNotEmpty()) acc.id = tc.id
+                        if (tc.name.isNotEmpty()) acc.name.append(tc.name)
+                        if (tc.argsChunk.isNotEmpty()) acc.args.append(tc.argsChunk)
+                        appended = true
+                    }
+                    if (appended) scheduleStreamFlush(session.id, ctx)
+                }
+            } finally {
+                runCatching { reader.close() }
+                runCatching { c.disconnect() }
+                conn = null
+            }
+            if (ctx.cancelRequested) {
+                cancelled = true
+                break
+            }
+            val calls = toolAcc.values.filter { it.name.isNotBlank() }
+            if (calls.isEmpty()) break
+
+            val prepared = calls.mapIndexed { i, acc ->
+                val id = acc.id.ifBlank { "call_${round}_$i" }
+                val name = acc.name.toString()
+                val args = acc.args.toString().ifBlank { "{}" }
+                Triple(id, name, args)
+            }
+            when (protocol) {
+                ProviderProtocol.OpenAiResponses -> {
+                    for ((id, name, args) in prepared) {
+                        payload.put(
+                            JSONObject().put("type", "function_call")
+                                .put("call_id", id)
+                                .put("name", name)
+                                .put("arguments", args),
+                        )
+                    }
+                }
+                ProviderProtocol.AnthropicMessages -> {
+                    val content = JSONArray()
+                    if (roundText.isNotBlank()) {
+                        content.put(JSONObject().put("type", "text").put("text", roundText.toString()))
+                    }
+                    for ((id, name, args) in prepared) {
+                        val inputObj = runCatching { JSONObject(args) }.getOrElse { JSONObject() }
+                        content.put(
+                            JSONObject().put("type", "tool_use")
+                                .put("id", id)
+                                .put("name", name)
+                                .put("input", inputObj),
+                        )
+                    }
+                    payload.put(JSONObject().put("role", "assistant").put("content", content))
+                }
+                ProviderProtocol.Gemini -> {
+                    val parts = JSONArray()
+                    if (roundText.isNotBlank()) parts.put(JSONObject().put("text", roundText.toString()))
+                    for ((_, name, args) in prepared) {
+                        val argsObj = runCatching { JSONObject(args) }.getOrElse { JSONObject() }
+                        parts.put(
+                            JSONObject().put(
+                                "functionCall",
+                                JSONObject().put("name", name).put("args", argsObj),
+                            ),
+                        )
+                    }
+                    payload.put(JSONObject().put("role", "model").put("parts", parts))
+                }
+                else -> {}
+            }
+            val outputs = ArrayList<Triple<String, String, String>>()
+            for ((id, name, args) in prepared) {
+                synchronized(ctx) {
+                    ctx.thoughtAcc.append("\n[调用 $name: ${args.take(160)}]\n")
+                }
+                val out = executeOpenAiTool(name, args)
+                outputs.add(Triple(id, name, out))
+            }
+            when (protocol) {
+                ProviderProtocol.OpenAiResponses -> {
+                    for ((id, _, out) in outputs) {
+                        payload.put(
+                            JSONObject().put("type", "function_call_output")
+                                .put("call_id", id)
+                                .put("output", out),
+                        )
+                    }
+                }
+                ProviderProtocol.AnthropicMessages -> {
+                    val content = JSONArray()
+                    for ((id, _, out) in outputs) {
+                        content.put(
+                            JSONObject().put("type", "tool_result")
+                                .put("tool_use_id", id)
+                                .put("content", out),
+                        )
+                    }
+                    payload.put(JSONObject().put("role", "user").put("content", content))
+                }
+                ProviderProtocol.Gemini -> {
+                    val parts = JSONArray()
+                    for ((_, name, out) in outputs) {
+                        parts.put(
+                            JSONObject().put(
+                                "functionResponse",
+                                JSONObject().put("name", name)
+                                    .put("response", JSONObject().put("output", out)),
+                            ),
+                        )
+                    }
+                    payload.put(JSONObject().put("role", "user").put("parts", parts))
+                }
+                else -> {}
+            }
+            scheduleStreamFlush(session.id, ctx)
+            android.util.Log.i("OpenAiCompat", "round $round tool calls=${prepared.size} finish=$finishReason")
+        }
+        if (ctx.cancelRequested) cancelled = true
+    } catch (t: Throwable) {
+        if (ctx.cancelRequested) {
+            cancelled = true
+        } else {
+            fail(session, "${protocol.label} 请求失败：${t.message ?: t.javaClass.simpleName}")
             return
         }
     } finally {

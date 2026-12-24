@@ -53,6 +53,7 @@ data class OpenAiConfig(
     val baseUrl: String = "",
     val apiKey: String = "",
     val model: String = "",
+    val protocol: ProviderProtocol = ProviderProtocol.OpenAiChat,
 ) {
     val configured: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank()
 }
@@ -64,6 +65,7 @@ data class OpenAiProfile(
     val baseUrl: String = "",
     val apiKey: String = "",
     val model: String = "",
+    val protocol: ProviderProtocol = ProviderProtocol.OpenAiChat,
 )
 
 object Backends {
@@ -79,6 +81,7 @@ object Backends {
     private const val KEY_OPENAI_BASE_URL = "openai_base_url"
     private const val KEY_OPENAI_API_KEY = "openai_api_key"
     private const val KEY_OPENAI_MODEL = "openai_model"
+    private const val KEY_OPENAI_PROTOCOL = "openai_protocol"
     private const val KEY_OPENAI_PROFILES = "openai_profiles"
     private const val KEY_OPENAI_ACTIVE = "openai_active_profile"
 
@@ -99,6 +102,8 @@ object Backends {
                             baseUrl = o.optString("baseUrl"),
                             apiKey = o.optString("apiKey"),
                             model = o.optString("model"),
+                            protocol = runCatching { ProviderProtocol.valueOf(o.optString("protocol")) }
+                                .getOrDefault(ProviderProtocol.OpenAiChat),
                         ),
                     )
                 }
@@ -115,7 +120,8 @@ object Backends {
                     .put("label", p.label)
                     .put("baseUrl", p.baseUrl)
                     .put("apiKey", p.apiKey)
-                    .put("model", p.model),
+                    .put("model", p.model)
+                    .put("protocol", p.protocol.name),
             )
         }
         ctx.getSharedPreferences(PREFS, 0).edit().putString(KEY_OPENAI_PROFILES, arr.toString()).apply()
@@ -159,6 +165,8 @@ object Backends {
             baseUrl = base,
             apiKey = sp.getString(KEY_OPENAI_API_KEY, null).orEmpty(),
             model = sp.getString(KEY_OPENAI_MODEL, null).orEmpty(),
+            protocol = runCatching { ProviderProtocol.valueOf(sp.getString(KEY_OPENAI_PROTOCOL, null).orEmpty()) }
+                .getOrDefault(ProviderProtocol.OpenAiChat),
         )
         saveOpenAiProfiles(ctx, listOf(p))
         setActiveOpenAiProfileId(ctx, p.id)
@@ -168,12 +176,14 @@ object Backends {
         ensureOpenAiProfiles(ctx)
         val profiles = listOpenAiProfiles(ctx)
         val active = profiles.firstOrNull { it.id == activeOpenAiProfileId(ctx) } ?: profiles.firstOrNull()
-        if (active != null) return OpenAiConfig(active.baseUrl, active.apiKey, active.model)
+        if (active != null) return OpenAiConfig(active.baseUrl, active.apiKey, active.model, active.protocol)
         val sp = ctx.getSharedPreferences(PREFS, 0)
         return OpenAiConfig(
             baseUrl = sp.getString(KEY_OPENAI_BASE_URL, null).orEmpty(),
             apiKey = sp.getString(KEY_OPENAI_API_KEY, null).orEmpty(),
             model = sp.getString(KEY_OPENAI_MODEL, null).orEmpty(),
+            protocol = runCatching { ProviderProtocol.valueOf(sp.getString(KEY_OPENAI_PROTOCOL, null).orEmpty()) }
+                .getOrDefault(ProviderProtocol.OpenAiChat),
         )
     }
 
@@ -182,13 +192,14 @@ object Backends {
             .putString(KEY_OPENAI_BASE_URL, c.baseUrl)
             .putString(KEY_OPENAI_API_KEY, c.apiKey)
             .putString(KEY_OPENAI_MODEL, c.model)
+            .putString(KEY_OPENAI_PROTOCOL, c.protocol.name)
             .apply()
         val list = listOpenAiProfiles(ctx).toMutableList()
         if (list.isNotEmpty()) {
             val id = activeOpenAiProfileId(ctx).takeIf { aid -> list.any { it.id == aid } } ?: list.first().id
             val idx = list.indexOfFirst { it.id == id }
             if (idx >= 0) {
-                list[idx] = list[idx].copy(baseUrl = c.baseUrl, apiKey = c.apiKey, model = c.model)
+                list[idx] = list[idx].copy(baseUrl = c.baseUrl, apiKey = c.apiKey, model = c.model, protocol = c.protocol)
                 saveOpenAiProfiles(ctx, list)
                 setActiveOpenAiProfileId(ctx, id)
             }
@@ -229,7 +240,7 @@ object Backends {
         command = "",
         args = emptyList(),
         capabilities = setOf(CAP_MODELS),
-        hint = "直接调用 OpenAI 兼容接口（/chat/completions），无需安装 CLI。",
+        hint = "直接调用模型提供商接口，支持 Chat / Responses / Messages / Gemini 协议。",
     )
 
     private val AGY_CAPS = setOf(CAP_SYSTEM_PROMPT, CAP_MODELS, CAP_MCP)

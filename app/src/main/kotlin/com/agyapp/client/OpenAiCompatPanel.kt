@@ -85,23 +85,14 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
     fun activate(p: ProviderDef, key: String, model: String) {
         ProviderStore.setApiKey(ctx, p.id, key)
         ProviderStore.setChosenModel(ctx, p.id, model)
-        if (p.protocol != ProviderProtocol.OpenAiChat) {
-            toast("该协议暂未接入，仅 OpenAI Chat 可设为当前")
-            refresh++
-            return
-        }
         ProviderStore.setActiveProviderId(ctx, p.id)
-        Backends.saveOpenAiConfig(ctx, OpenAiConfig(p.baseUrl, key.trim(), model.trim()))
+        Backends.saveOpenAiConfig(ctx, OpenAiConfig(p.baseUrl, key.trim(), model.trim(), p.protocol))
         s.switchBackend(Backends.OPENAI_ID)
         toast("已切换到 ${p.name}")
         refresh++
     }
 
     fun onPickProvider(p: ProviderDef) {
-        if (p.protocol != ProviderProtocol.OpenAiChat) {
-            toast("该协议暂未接入，仅 OpenAI Chat 可设为当前")
-            return
-        }
         val key = ProviderStore.apiKey(ctx, p.id)
         val model = ProviderStore.chosenModel(ctx, p.id)
         if (key.isBlank() || model.isBlank()) {
@@ -566,7 +557,7 @@ private fun ProviderConfigDialog(
         confirmAction = CouiDialogAction(
             text = "保存并使用",
             style = CouiButtonStyle.Primary,
-            enabled = key.trim().isNotEmpty() && model.trim().isNotEmpty() && p.protocol == ProviderProtocol.OpenAiChat,
+            enabled = key.trim().isNotEmpty() && model.trim().isNotEmpty(),
             onClick = { onSave(key.trim(), model.trim()) },
         ),
     ) {
@@ -580,13 +571,6 @@ private fun ProviderConfigDialog(
         ) {
             ProviderDialogHeader(p)
             Divider()
-            if (p.protocol != ProviderProtocol.OpenAiChat) {
-                Text(
-                    text = "⚠ 该协议暂未接入，仅 OpenAI Chat 可设为当前；这里可先保存 Key 与模型。",
-                    kind = CouiTextKind.GroupFooter,
-                    color = CouiDestructive,
-                )
-            }
             TextField(
                 value = key,
                 onValueChange = { key = it },
@@ -631,7 +615,7 @@ private fun ProviderConfigDialog(
                             fetching = true
                             Thread {
                                 val r = runCatching {
-                                    fetchOpenAiModels(s, OpenAiConfig(p.baseUrl.trim(), key.trim(), model.trim()))
+                                    fetchOpenAiModels(s, OpenAiConfig(p.baseUrl.trim(), key.trim(), model.trim(), p.protocol))
                                 }
                                 Handler(Looper.getMainLooper()).post {
                                     fetching = false
