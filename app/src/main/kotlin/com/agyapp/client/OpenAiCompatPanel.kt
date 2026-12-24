@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +40,10 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
@@ -46,6 +53,8 @@ import com.itos.coui.dialog.Dialog
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import com.itos.coui.radiobutton.CouiRadioButtonDefaults
+import com.itos.coui.radiobutton.RadioButton
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -244,26 +253,48 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
                 onClick = { showModelsDev = false },
             ),
         ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "来自 models.dev 社区目录，点添加加入自定义提供商",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                )
                 when {
-                    mdLoading -> Text(text = "正在拉取 models.dev 目录…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                    mdLoading -> Text(
+                        text = "正在拉取 models.dev 目录…",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                    )
                     mdError != null -> {
-                        Text(text = "拉取失败：${mdError}", kind = CouiTextKind.ItemSummary, color = CouiDestructive)
-                        Button(
-                            text = "重试",
-                            style = CouiButtonStyle.Secondary,
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { startModelsDevFetch() },
+                        Text(
+                            text = "拉取失败：${mdError}",
+                            kind = CouiTextKind.ItemSummary,
+                            color = CouiDestructive,
                         )
+                        Button(
+                            style = CouiButtonStyle.Secondary,
+                            onClick = { startModelsDevFetch() },
+                        ) {
+                            Text(text = "重试", kind = CouiTextKind.Button)
+                        }
                     }
-                    mdList.isEmpty() -> Text(text = "没有可用条目", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                    mdList.isEmpty() -> Text(
+                        text = "没有可用条目",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                    )
                     else -> Column(
                         Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                     ) {
                         mdList.forEachIndexed { idx, md ->
                             if (idx > 0) Divider()
                             Row(
-                                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                Modifier.fillMaxWidth().padding(vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -288,7 +319,8 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
                                     kind = CouiTextKind.ItemValue,
                                     color = cs.accent,
                                     modifier = Modifier
-                                        .clip(CouiShape(6.dp, 3f))
+                                        .clip(CouiShape(8.dp, 3f))
+                                        .background(cs.accent.copy(alpha = 0.16f))
                                         .clickable {
                                             val p = ProviderStore.addCustomProvider(
                                                 ctx,
@@ -301,7 +333,7 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
                                             refresh++
                                             toast("已添加 ${p.name}")
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
                                 )
                             }
                         }
@@ -418,6 +450,101 @@ private fun ProviderRow(
 }
 
 @Composable
+private fun ProviderDialogHeader(p: ProviderDef) {
+    val cs = CouiTheme.colorScheme
+    val dark = cs.background.luminance() < 0.5f
+    val brand = Color(p.badgeColor.toInt())
+    val tint = if (brand.luminance() < 0.3f) (if (dark) Color.White else brand) else brand
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(brand.copy(alpha = if (dark) 0.22f else 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (p.iconRes != 0) {
+                Image(
+                    painter = painterResource(p.iconRes),
+                    contentDescription = p.name,
+                    modifier = Modifier.size(24.dp),
+                    colorFilter = ColorFilter.tint(tint),
+                )
+            } else {
+                Text(
+                    text = p.badge,
+                    kind = CouiTextKind.ItemTitle,
+                    color = Color.White,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tint)
+                        .wrapContentSize(Alignment.Center),
+                )
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = p.name,
+                kind = CouiTextKind.ItemTitle,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${p.protocol.label} · ${p.baseUrl}",
+                kind = CouiTextKind.GroupFooter,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CouiRadioRow(
+    text: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val radioColors = CouiRadioButtonDefaults.colors(cs.controlAccent, CouiTheme.isDark)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(CouiShape(8.dp, 3f))
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = text,
+            kind = CouiTextKind.ItemSummary,
+            color = if (selected) cs.accent else cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        RadioButton(selected = selected, enabled = enabled, colors = radioColors)
+    }
+}
+
+@Composable
 private fun ProviderConfigDialog(
     s: AgySession,
     p: ProviderDef,
@@ -431,10 +558,10 @@ private fun ProviderConfigDialog(
     var model by remember(p.id) { mutableStateOf(ProviderStore.chosenModel(ctx, p.id)) }
     var models by remember(p.id) { mutableStateOf(ProviderStore.modelsFor(ctx, p.id)) }
     var fetching by remember(p.id) { mutableStateOf(false) }
+    var showKey by remember(p.id) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
-        title = p.name,
         dismissAction = CouiDialogAction("取消", onClick = onDismiss),
         confirmAction = CouiDialogAction(
             text = "保存并使用",
@@ -444,17 +571,18 @@ private fun ProviderConfigDialog(
         ),
     ) {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "${p.protocol.label} · ${p.baseUrl}",
-                kind = CouiTextKind.GroupFooter,
-                color = cs.onSurfaceVariant,
-            )
+            ProviderDialogHeader(p)
+            Divider()
             if (p.protocol != ProviderProtocol.OpenAiChat) {
                 Text(
-                    text = "该协议暂未接入，仅 OpenAI Chat 可设为当前；这里可先保存 Key 与模型。",
+                    text = "⚠ 该协议暂未接入，仅 OpenAI Chat 可设为当前；这里可先保存 Key 与模型。",
                     kind = CouiTextKind.GroupFooter,
                     color = CouiDestructive,
                 )
@@ -464,6 +592,18 @@ private fun ProviderConfigDialog(
                 onValueChange = { key = it },
                 title = "API Key",
                 placeholder = "sk-...",
+                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailing = {
+                    Text(
+                        text = if (showKey) "隐藏" else "显示",
+                        kind = CouiTextKind.GroupFooter,
+                        color = cs.accent,
+                        modifier = Modifier
+                            .clip(CouiShape(6.dp, 3f))
+                            .clickable { showKey = !showKey }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
             TextField(
@@ -473,57 +613,70 @@ private fun ProviderConfigDialog(
                 placeholder = "模型名",
                 modifier = Modifier.fillMaxWidth(),
             )
-            Button(
-                text = if (fetching) "拉取中…" else "拉取模型列表",
-                style = CouiButtonStyle.Secondary,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = p.baseUrl.trim().isNotEmpty() && !fetching,
-                onClick = {
-                    fetching = true
-                    Thread {
-                        val r = runCatching {
-                            fetchOpenAiModels(s, OpenAiConfig(p.baseUrl.trim(), key.trim(), model.trim()))
-                        }
-                        Handler(Looper.getMainLooper()).post {
-                            fetching = false
-                            r.onSuccess { list ->
-                                if (list.isNotEmpty()) {
-                                    models = list
-                                    ProviderStore.setCachedModels(ctx, p.id, list)
-                                    Toast.makeText(ctx, "已拉取 ${list.size} 个模型", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(ctx, "接口未返回模型", Toast.LENGTH_SHORT).show()
+            val pullEnabled = p.baseUrl.trim().isNotEmpty() && !fetching
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (models.isEmpty()) "模型列表" else "模型列表（${models.size}）",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (fetching) "拉取中…" else "拉取模型列表",
+                    kind = CouiTextKind.ItemValue,
+                    color = if (pullEnabled) cs.accent else cs.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(CouiShape(6.dp, 3f))
+                        .clickable(enabled = pullEnabled) {
+                            fetching = true
+                            Thread {
+                                val r = runCatching {
+                                    fetchOpenAiModels(s, OpenAiConfig(p.baseUrl.trim(), key.trim(), model.trim()))
                                 }
-                            }.onFailure {
-                                Toast.makeText(ctx, "拉取失败：${it.message ?: "未知错误"}", Toast.LENGTH_SHORT).show()
-                            }
+                                Handler(Looper.getMainLooper()).post {
+                                    fetching = false
+                                    r.onSuccess { list ->
+                                        if (list.isNotEmpty()) {
+                                            models = list
+                                            ProviderStore.setCachedModels(ctx, p.id, list)
+                                            Toast.makeText(ctx, "已拉取 ${list.size} 个模型", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(ctx, "接口未返回模型", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }.onFailure {
+                                        Toast.makeText(ctx, "拉取失败：${it.message ?: "未知错误"}", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }.apply { isDaemon = true }.start()
                         }
-                    }.apply { isDaemon = true }.start()
-                },
-            )
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
             if (models.isNotEmpty()) {
-                Text(text = "点选模型（${models.size}）", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-                Column(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                        .selectableGroup(),
+                ) {
                     models.take(80).forEach { m ->
-                        Text(
-                            text = (if (m == model) "✓ " else "") + m,
-                            kind = CouiTextKind.ItemSummary,
-                            color = if (m == model) cs.accent else cs.onSurface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(CouiShape(6.dp, 3f))
-                                .clickable { model = m }
-                                .padding(vertical = 5.dp),
-                        )
+                        CouiRadioRow(text = m, selected = m == model, onClick = { model = m })
                     }
                 }
             }
             if (onRequestDelete != null) {
-                Button(
+                Divider()
+                Text(
                     text = "删除提供商",
-                    style = CouiButtonStyle.Secondary,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onRequestDelete,
+                    kind = CouiTextKind.ItemValue,
+                    color = CouiDestructive,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CouiShape(8.dp, 3f))
+                        .clickable { onRequestDelete() }
+                        .padding(vertical = 10.dp),
                 )
             }
         }
@@ -557,9 +710,18 @@ private fun AddCustomProviderDialog(
         ),
     ) {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Text(
+                text = "支持 Messages、Responses、Chat 与 Gemini 协议",
+                kind = CouiTextKind.GroupFooter,
+                color = cs.onSurfaceVariant,
+            )
             TextField(
                 value = name,
                 onValueChange = { name = it },
@@ -575,18 +737,12 @@ private fun AddCustomProviderDialog(
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(text = "协议", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-            Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().selectableGroup()) {
                 ProviderProtocol.entries.forEach { proto ->
-                    val selected = proto == protocol
-                    Text(
-                        text = (if (selected) "✓ " else "") + proto.label,
-                        kind = CouiTextKind.ItemSummary,
-                        color = if (selected) cs.accent else cs.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CouiShape(6.dp, 3f))
-                            .clickable { protocol = proto }
-                            .padding(vertical = 6.dp),
+                    CouiRadioRow(
+                        text = proto.label,
+                        selected = proto == protocol,
+                        onClick = { protocol = proto },
                     )
                 }
             }
