@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.agyapp.client.AgyApp
 import com.agyapp.client.AgySession
+import com.agyapp.client.CronHistoryStore
 import com.agyapp.client.Role
 import com.agyapp.client.RunService
 import com.agyapp.client.RunStatus
@@ -203,6 +204,15 @@ internal object ScheduledTaskRunner {
         }
 
         if (previous != null) {
+            runCatching {
+                CronHistoryStore.record(
+                    ctx = ctx,
+                    taskId = taskId,
+                    taskName = previous.name.ifBlank { taskId },
+                    success = status.isSuccess,
+                    summary = summary,
+                )
+            }
             notifyResult(ctx, previous, status, summary, sessionId)
         }
         Log.i(TAG, "任务 $taskId 结束：${status.wireValue} $summary")

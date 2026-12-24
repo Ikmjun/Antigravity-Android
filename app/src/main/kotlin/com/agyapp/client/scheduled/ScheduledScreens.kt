@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.agyapp.client.CouiDestructive
+import com.agyapp.client.CronHistoryStore
 import com.itos.coui.layout.Group
 import com.agyapp.client.SettingItem
 import com.agyapp.client.SettingsLazyList
@@ -598,6 +599,50 @@ fun ScheduledTaskEditor(
                     checked = enabled,
                     onChange = { enabled = it },
                 )
+            }
+        }
+        if (draft.createdAt > 0L) {
+            item {
+                val ctx = LocalContext.current
+                val history = remember(key) {
+                    CronHistoryStore.forTask(ctx, draft.id).take(5)
+                }
+                val fmt = remember { java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()) }
+                Group(title = "运行历史（最近 ${history.size} 条）") {
+                    if (history.isEmpty()) {
+                        com.itos.coui.layout.Item(
+                            title = {
+                                Text(
+                                    text = "暂无运行记录",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                        )
+                    } else {
+                        history.forEachIndexed { idx, e ->
+                            if (idx > 0) com.itos.coui.layout.Divider()
+                            com.itos.coui.layout.Item(
+                                title = {
+                                    Text(
+                                        text = "${fmt.format(java.util.Date(e.timestamp))}  ${if (e.success) "✓ 成功" else "✗ 失败"}",
+                                        kind = CouiTextKind.ItemTitle,
+                                        color = if (e.success) cs.onSurface else CouiDestructive,
+                                    )
+                                },
+                                summary = {
+                                    Text(
+                                        text = e.summary.ifBlank { "（无输出）" },
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
         if (onDelete != null && draft.createdAt > 0L) {

@@ -345,6 +345,15 @@ internal fun HomePanel(
                     showArrow = true,
                     onClick = { onNavigate(SettingsPage.Memory) },
                 )
+                Divider()
+                SettingItem(
+                    title = "输入模板",
+                    value = "${PromptTemplateStore.load(ctx).size} 个",
+                    valueColor = cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.Pen,
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.PromptTemplates) },
+                )
             }
         }
 

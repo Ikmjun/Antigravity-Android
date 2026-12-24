@@ -153,4 +153,38 @@ internal object CardFavorites {
 
     /** 只取 AI 卡片（兼容入口）。 */
     fun load(ctx: Context): List<AiCardSpec> = loadEntries(ctx).mapNotNull { it.card }
+    /** 导出全部收藏为 JSON 文本（与磁盘格式一致，可直接再导入）。 */
+    fun exportJson(ctx: Context): String = read(ctx).toString()
+
+    /** 从 JSON 文本导入，遇到已存在的 key 跳过；返回新增条数。 */
+    fun importJson(ctx: Context, text: String): Int {
+        val incoming = runCatching { JSONArray(text.trim()) }.getOrNull() ?: return 0
+        val arr = read(ctx)
+        val existing = HashSet<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            existing.add(o.optString("key"))
+        }
+        var added = 0
+        for (i in 0 until incoming.length()) {
+            val o = incoming.optJSONObject(i) ?: continue
+            val key = o.optString("key").trim()
+            if (key.isEmpty() || key in existing) continue
+            if (o.optString("raw").isBlank() && o.optString("md").isBlank()) continue
+            val copy = JSONObject(o.toString())
+            if (copy.optLong("savedAt", 0L) <= 0L) copy.put("savedAt", System.currentTimeMillis())
+            arr.put(copy)
+            existing.add(key)
+            added++
+            if (key.startsWith(PREFIX)) {
+                ctx.getSharedPreferences(PREFS, 0).edit().putBoolean(key, true).apply()
+            }
+        }
+        if (added > 0) {
+            write(ctx, arr)
+            version++
+        }
+        return added
+    }
+
 }

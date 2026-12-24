@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,6 +55,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.theme.CouiTheme
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
+import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
 import kotlinx.coroutines.launch
@@ -101,6 +105,10 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
     val wvRef = remember { mutableStateOf<WebView?>(null) }
     val clipboard = LocalClipboardManager.current
     var textZoom by remember(html) { mutableStateOf(100) }
+    var showFind by remember(html) { mutableStateOf(false) }
+    var findQuery by remember(html) { mutableStateOf("") }
+    var findTotal by remember(html) { mutableStateOf(0) }
+    var findIdx by remember(html) { mutableStateOf(0) }
     val listState = rememberLazyListState()
     val gesture = remember { ZoomGestureState() }
     val scope = rememberCoroutineScope()
@@ -115,6 +123,17 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
         wvRef.value?.let { w ->
             w.settings.textZoom = textZoom
             w.reload()
+        }
+    }
+
+    LaunchedEffect(showFind, findQuery) {
+        val w = wvRef.value ?: return@LaunchedEffect
+        if (!showFind || findQuery.isBlank()) {
+            w.clearMatches()
+            findTotal = 0
+            findIdx = 0
+        } else {
+            w.findAllAsync(findQuery)
         }
     }
 
@@ -169,6 +188,7 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                         listOf(
                             "字号 －" to { textZoom = (textZoom - 10).coerceAtLeast(70) },
                             "字号 ＋" to { textZoom = (textZoom + 10).coerceAtMost(160) },
+                            "查找文字" to { showFind = !showFind },
                             "复制原文" to { clipboard.setText(AnnotatedString(html)) },
                         ),
                     )
@@ -181,6 +201,50 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding()),
         ) {
+            if (showFind) {
+                item(key = "findbar") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        UnderlinedTextField(
+                            modifier = Modifier.weight(1f),
+                            value = findQuery,
+                            onValueChange = { findQuery = it },
+                            placeholder = "在页面中查找",
+                            clearable = findQuery.isNotEmpty(),
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            text = "${if (findTotal > 0) findIdx else 0}/$findTotal",
+                            kind = CouiTextKind.GroupFooter,
+                            color = cs.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "下一个",
+                            kind = CouiTextKind.ItemValue,
+                            color = cs.accent,
+                            modifier = Modifier
+                                .clickable { wvRef.value?.findNext(true) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                        Text(
+                            text = "关闭",
+                            kind = CouiTextKind.ItemValue,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier
+                                .clickable {
+                                    showFind = false
+                                    findQuery = ""
+                                    wvRef.value?.clearMatches()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
             item(key = "html") {
                 AndroidView(
                     modifier = Modifier
@@ -307,6 +371,10 @@ internal fun WebViewZoomScreen(html: String, title: String, onBack: () -> Unit) 
                                     probe(500)
                                     probe(1200)
                                 }
+                            }
+                            setFindListener { ordinal, total, _ ->
+                                findIdx = ordinal
+                                findTotal = total
                             }
                             wvRef.value = this
                         }

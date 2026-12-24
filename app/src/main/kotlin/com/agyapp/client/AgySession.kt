@@ -904,6 +904,33 @@ class AgySession(internal val context: Context) {
         if (idx >= 0) sessions[idx] = sessions[idx].copy(title = autoTitle, updatedAt = now)
     }
 
+    /** 首轮回答完成后，如果标题还是自动生成（默认/提示词前缀），用回答首行启发式改标题。 */
+    internal fun applyAnswerTitle(sessionId: String, prompt: String, answer: String) {
+        val session = sessionOf(sessionId) ?: return
+        val title = session.title.trim()
+        val promptTitle = extractAutoTitle(prompt, 12)
+        val rawPromptTitle = prompt.trim().replace(Regex("\\s+"), " ").take(12)
+        val stillAuto = isDefaultSessionTitle(title) ||
+            (prompt.isNotBlank() && (title == promptTitle || title == rawPromptTitle))
+        if (!stillAuto) return
+        val line = answer.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("```") }
+            ?: return
+        val cleaned = line
+            .replace(Regex("^[#>*\\-\\s]+"), "")
+            .replace("**", "")
+            .replace("`", "")
+            .trim()
+        val newTitle = extractAutoTitle(cleaned, 16)
+        if (newTitle.isBlank() || newTitle == "新对话") return
+        val now = System.currentTimeMillis()
+        session.title = newTitle
+        session.updatedAt = now
+        val idx = sessions.indexOfFirst { it.id == session.id }
+        if (idx >= 0) sessions[idx] = sessions[idx].copy(title = newTitle, updatedAt = now)
+    }
+
     fun currentPersona(): Persona =
         personas.firstOrNull { it.id == activePersonaId }
             ?: personas.firstOrNull()

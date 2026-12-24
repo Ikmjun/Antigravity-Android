@@ -226,3 +226,189 @@ private fun SearchHitRow(hit: SearchHit, onClick: () -> Unit) {
         )
     }
 }
+
+private data class GlobalHit(
+    val sessionId: String,
+    val sessionTitle: String,
+    val turnIndex: Int,
+    val snippet: String,
+    val matchStart: Int,
+    val matchLen: Int,
+    val fromUser: Boolean,
+    val timeLabel: String,
+)
+
+private fun searchAllSessions(sessions: List<Session>, q: String): List<GlobalHit> = buildList {
+    for (sess in sessions) {
+        if (size >= 40) break
+        val sessionTitle = sess.title.ifBlank { "（无标题）" }
+        sess.turns.forEachIndexed { idx, turn ->
+            if (size >= 40) return@forEachIndexed
+            val src = when {
+                turn.text.contains(q, ignoreCase = true) -> turn.text
+                turn.thoughtText.contains(q, ignoreCase = true) -> turn.thoughtText
+                else -> null
+            } ?: return@forEachIndexed
+            val clean = src
+                .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1")
+                .replace("**", "")
+                .replace("`", "")
+                .replace('\r', ' ')
+            val at = clean.indexOf(q, ignoreCase = true).coerceAtLeast(0)
+            val start = (at - 30).coerceAtLeast(0)
+            val end = (at + q.length + 70).coerceAtMost(clean.length)
+            val body = clean.substring(start, end).replace('\n', ' ')
+            val lead = if (start > 0) "…" else ""
+            val tail = if (end < clean.length) "…" else ""
+            val snippet = lead + body + tail
+            add(
+                GlobalHit(
+                    sessionId = sess.id,
+                    sessionTitle = sessionTitle,
+                    turnIndex = idx,
+                    snippet = snippet,
+                    matchStart = lead.length + (at - start),
+                    matchLen = q.length,
+                    fromUser = turn.role == Role.User,
+                    timeLabel = turn.meta.removePrefix("你 · ").removePrefix("agy · ").ifBlank { "—" },
+                ),
+            )
+        }
+    }
+}
+
+/** 跨会话全局搜索：搜所有会话的消息正文与思考内容，点命中跳到对应会话的那一条。 */
+@Composable
+internal fun GlobalSearchSheet(
+    visible: MutableState<Boolean>,
+    s: AgySession,
+    onOpen: (String, Int) -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    var query by remember { mutableStateOf("") }
+    var hits by remember { mutableStateOf<List<GlobalHit>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(visible.value, query) {
+        val q = query.trim()
+        if (!visible.value || q.isEmpty()) {
+            hits = emptyList()
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        delay(150)
+        val found = withContext(Dispatchers.Default) { searchAllSessions(s.sessions.toList(), q) }
+        hits = found
+        searching = false
+    }
+    BottomSheet(
+        visible = visible,
+        sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp,
+        showDragHandle = true,
+        material = null,
+        leadingButton = CouiSheetButton(label = "关闭", onClick = { visible.value = false }),
+        titleContent = { Text(text = "全局搜索", kind = CouiTextKind.SheetTitle) },
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 6.dp, bottom = 12.dp),
+        ) {
+            UnderlinedTextField(
+                modifier = Modifier.fillMaxWidth(),
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "搜索全部会话的消息…",
+                clearable = query.isNotEmpty(),
+            )
+            Spacer(Modifier.height(8.dp))
+            when {
+                query.isBlank() -> Text(
+                    text = "输入关键词，搜索全部会话的消息。",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                searching && hits.isEmpty() -> Text(
+                    text = "搜索中…",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                hits.isEmpty() -> Text(
+                    text = "没有命中",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                else -> {
+                    Text(
+                        text = "命中 · ${hits.size}${if (hits.size >= 40) "（最多显示 40 条）" else ""}",
+                        kind = CouiTextKind.GroupTitle,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                    val overscroll = rememberCouiOverscrollEffect()
+                    LazyColumn(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.56f).dp),
+                        overscrollEffect = overscroll,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        items(hits, key = { it.sessionId + "#" + it.turnIndex }) { hit ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onOpen(hit.sessionId, hit.turnIndex)
+                                        visible.value = false
+                                    }
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = hit.sessionTitle,
+                                        kind = CouiTextKind.ItemTitle,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = hit.timeLabel,
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = if (hit.fromUser) cs.accent.copy(alpha = 0.85f) else cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                androidx.compose.material3.Text(
+                                    text = buildAnnotatedString {
+                                        append(hit.snippet)
+                                        val st = hit.matchStart.coerceIn(0, hit.snippet.length)
+                                        val en = (st + hit.matchLen).coerceAtMost(hit.snippet.length)
+                                        if (en > st) {
+                                            addStyle(
+                                                SpanStyle(color = cs.accent, background = cs.accent.copy(alpha = 0.16f)),
+                                                st,
+                                                en,
+                                            )
+                                        }
+                                    },
+                                    color = cs.onSurfaceVariant,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

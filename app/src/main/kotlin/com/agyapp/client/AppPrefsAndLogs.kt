@@ -158,14 +158,27 @@ object PromptTemplateStore {
 
 object CronHistoryStore {
     private const val FILE_NAME = "cron_history.json"
-    private const val MAX_ITEMS = 50
+    private const val MAX_ITEMS = 200
+    private const val MAX_PER_TASK = 20
+
+    fun forTask(ctx: Context, taskId: String): List<CronHistoryEntry> =
+        load(ctx).filter { it.taskId == taskId }
 
     fun record(ctx: Context, taskId: String, taskName: String, success: Boolean, summary: String) {
         runCatching {
             val list = load(ctx).toMutableList()
             list.add(0, CronHistoryEntry(System.currentTimeMillis(), taskId, taskName, success, summary.take(200)))
+            val kept = ArrayList<CronHistoryEntry>()
+            val counts = HashMap<String, Int>()
+            for (e in list) {
+                val n = counts[e.taskId] ?: 0
+                if (n >= MAX_PER_TASK) continue
+                counts[e.taskId] = n + 1
+                kept.add(e)
+                if (kept.size >= MAX_ITEMS) break
+            }
             val arr = JSONArray()
-            list.take(MAX_ITEMS).forEach { e ->
+            kept.forEach { e ->
                 arr.put(
                     JSONObject()
                         .put("timestamp", e.timestamp)

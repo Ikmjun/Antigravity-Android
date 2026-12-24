@@ -1,6 +1,9 @@
 package com.agyapp.client
 
 import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,6 +58,8 @@ import com.itos.coui.topappbar.TopAppBarButton
 import com.itos.coui.button.CouiButtonColors
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu
 
 @Composable
 internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit = {}) {
@@ -66,7 +71,39 @@ internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> 
     var filterType by remember { mutableStateOf("") }
     var manage by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var backupMenu by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val res = runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { o ->
+                    o.write(CardFavorites.exportJson(ctx).toByteArray(Charsets.UTF_8))
+                }
+            }
+            Toast.makeText(
+                ctx,
+                if (res.isSuccess) "已导出 ${entries.size} 条收藏" else "导出失败",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (text == null) {
+                Toast.makeText(ctx, "读取文件失败", Toast.LENGTH_SHORT).show()
+            } else {
+                val n = CardFavorites.importJson(ctx, text)
+                Toast.makeText(ctx, "导入 $n 条", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val filtered = remember(entries, query, filterType) {
         val q = query.trim().lowercase()
@@ -119,6 +156,48 @@ internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> 
                     }
                 },
                 actions = {
+                    Box {
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            TopAppBarButton(onClick = { backupMenu = true }) {
+                                androidx.compose.material3.Text(
+                                    text = "备份",
+                                    color = CouiTheme.colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .clip(CircleShape)
+                                    .clickable { backupMenu = true }
+                                    .padding(8.dp),
+                            ) {
+                                androidx.compose.material3.Text(
+                                    text = "备份",
+                                    color = CouiTheme.colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                )
+                            }
+                        }
+                        if (backupMenu) {
+                            Menu(
+                                expanded = true,
+                                onDismissRequest = { backupMenu = false },
+                                items = listOf(
+                                    CouiMenuItem("export", "导出收藏"),
+                                    CouiMenuItem("import", "导入收藏"),
+                                ),
+                                onItemClick = { clicked ->
+                                    backupMenu = false
+                                    when (clicked.value) {
+                                        "export" -> exportLauncher.launch("card-favorites.json")
+                                        "import" -> importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                    }
+                                },
+                            )
+                        }
+                    }
                     if (entries.isNotEmpty()) {
                         if (Build.VERSION.SDK_INT >= 34) {
                             TopAppBarButton(onClick = {

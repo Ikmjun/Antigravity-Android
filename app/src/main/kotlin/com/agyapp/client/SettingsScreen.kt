@@ -124,6 +124,7 @@ internal enum class SettingsPage(val title: String, val depth: Int = 1) {
     AddWorkspace("添加自定义工作区", depth = 2),
     Advanced("高级"),
     Flows("录制脚本"),
+    PromptTemplates("输入模板"),
     OpenAiCompat("自定义 OpenAI 兼容"),
     About("关于应用"),
 }
@@ -340,6 +341,11 @@ internal fun SettingsScreen(
                         openLogs = openLogs,
                         onImportSessions = { importLauncher.launch("application/json") },
                         onNavigate = { navigateTo(it) },
+                    )
+
+                    SettingsPage.PromptTemplates -> PromptTemplatesPanel(
+                        ctx = ctx,
+                        pad = pad,
                     )
 
                     SettingsPage.Cron -> CronPanel(

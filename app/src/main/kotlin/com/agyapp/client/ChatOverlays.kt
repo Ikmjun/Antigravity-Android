@@ -183,6 +183,7 @@ internal fun ChatOverlayHost(
     onDismissDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenFavorites: () -> Unit,
+    onOpenGlobalSearch: () -> Unit = {},
     onJumpToTurn: (Int) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
@@ -269,6 +270,7 @@ internal fun ChatOverlayHost(
                 onNew = { s.newSession(); onDismissDrawer() },
                 onSettings = { onDismissDrawer(); onOpenSettings() },
                 onOpenFavorites = { onDismissDrawer(); onOpenFavorites() },
+                onOpenGlobalSearch = { onDismissDrawer(); onOpenGlobalSearch() },
                 onClose = { onDismissDrawer() },
             )
 
