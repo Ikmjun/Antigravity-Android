@@ -114,6 +114,10 @@ internal fun TurnRow(
     onOpenSettings: () -> Unit = {},
     /** 非 agy 后端：错误卡快捷条显示「去登录」，直接打开当前后端的登录弹窗。 */
     onOpenBackendLogin: (() -> Unit)? = null,
+    multiSelect: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onEnterMultiSelect: () -> Unit = {},
 ) {
     if (turn.role != Role.User && turn.tools.isEmpty() && turn.imagePaths.isEmpty() && turn.imagePath == null) {
         val trimmed = turn.text.trim()
@@ -135,22 +139,35 @@ internal fun TurnRow(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.End,
         ) {
+            val userBubbleAlpha = when {
+                selected -> if (CouiTheme.isDark) 0.42f else 0.26f
+                else -> if (CouiTheme.isDark) 0.22f else 0.12f
+            }
             Column(
                 Modifier
                     .widthIn(max = 300.dp)
                     .clip(userBubbleShape)
-                    .background(cs.accent.copy(alpha = if (CouiTheme.isDark) 0.22f else 0.12f))
+                    .background(cs.accent.copy(alpha = userBubbleAlpha))
+                    .then(if (selected) Modifier.border(1.5.dp, cs.accent, userBubbleShape) else Modifier)
                     .combinedClickable(
                         // 按压不叠加 ripple 蒙层：气泡是半透明渐变，蒙层会让整条消息明显变暗
                         interactionSource = null,
                         indication = null,
                         onClick = {
-                            AgentHaptics.tap(hapticCtx)
-                            showActions = !showActions
+                            if (multiSelect) {
+                                onToggleSelect()
+                            } else {
+                                AgentHaptics.tap(hapticCtx)
+                                showActions = !showActions
+                            }
                         },
                         onLongClick = {
-                            AgentHaptics.tap(hapticCtx)
-                            showActions = !showActions
+                            if (multiSelect) {
+                                onToggleSelect()
+                            } else {
+                                AgentHaptics.tap(hapticCtx)
+                                showActions = !showActions
+                            }
                         },
                     )
                     .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -260,6 +277,7 @@ internal fun TurnRow(
                     if (turn.text.isNotBlank()) {
                         MessageActionChip(icon = CouiIcons.Outlined.LayoutSpliced, label = "复制", onClick = { showActions = false; onCopy() })
                     }
+                    MessageActionChip(icon = CouiIcons.Outlined.ListFilter, label = "多选", onClick = { showActions = false; onEnterMultiSelect() })
                     MessageActionChip(icon = CouiIcons.Outlined.Pen, label = "编辑", onClick = { showActions = false; onEdit() })
                     MessageActionChip(icon = CouiIcons.Outlined.Delete, label = "删除", tint = errColor, onClick = { showActions = false; onDelete() })
                 }
@@ -277,13 +295,16 @@ internal fun TurnRow(
     Column(
         Modifier
             .fillMaxWidth()
+            .then(
+                if (selected) Modifier.background(cs.accent.copy(alpha = 0.08f)) else Modifier,
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp)
             // 整段消息可长按，但按压不该把整块（含长文本）压暗
             .combinedClickable(
                 interactionSource = null,
                 indication = null,
-                onClick = {},
-                onLongClick = { showActions = !showActions },
+                onClick = { if (multiSelect) onToggleSelect() },
+                onLongClick = { if (multiSelect) onToggleSelect() else showActions = !showActions },
             ),
     ) {
         // 对话里不再显示 "agy" 署名：思考卡/正文自带语境，顶上挂个名字反而多一层噪音
@@ -684,6 +705,7 @@ internal fun TurnRow(
                 if (turn.text.isNotBlank()) {
                     MessageActionChip(icon = CouiIcons.Outlined.LayoutSpliced, label = "复制", onClick = { showActions = false; onCopy() })
                 }
+                MessageActionChip(icon = CouiIcons.Outlined.ListFilter, label = "多选", onClick = { showActions = false; onEnterMultiSelect() })
                 if (showRegenerate) {
                     MessageActionChip(icon = CouiIcons.Outlined.WandSpark, label = "重新生成", onClick = { showActions = false; onRegenerate() })
                 }

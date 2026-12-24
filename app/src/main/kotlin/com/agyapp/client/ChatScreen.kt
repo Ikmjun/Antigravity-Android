@@ -232,6 +232,8 @@ fun AgyScreen(
         var listening by remember { mutableStateOf(false) }
         var voiceTick by remember { mutableStateOf(0) }
         var toastMsg by remember { mutableStateOf<String?>(null) }
+        var multiSelect by remember { mutableStateOf(false) }
+        val multiSelected = remember { mutableStateListOf<Int>() }
         val promptTemplates = remember { PromptTemplateStore.load(ctx) }
 
 
@@ -308,7 +310,7 @@ fun AgyScreen(
 
         // 兜底：任何浮层开着时，返回键只关闭最上面那层，绝不退出应用。
         // 各个浮层内部（BottomSheet / Dialog / 抽屉 / 大图）也有自己的处理，这里是漏网之鱼的保险。
-        val hasOverlay = overlays.previewImage != null ||
+        val hasOverlay = multiSelect || overlays.previewImage != null ||
             actions.showAllFilesHint ||
             overlays.renameTarget != null ||
             overlays.deleteTarget != null ||
@@ -326,6 +328,10 @@ fun AgyScreen(
             drawerOpen
         BackHandler(enabled = hasOverlay) {
             when {
+                multiSelect -> {
+                    multiSelect = false
+                    multiSelected.clear()
+                }
                 overlays.previewImage != null -> overlays.previewImage = null
                 actions.showAllFilesHint -> actions.dismissAllFilesHint()
                 overlays.renameTarget != null -> overlays.renameTarget = null
@@ -654,21 +660,48 @@ fun AgyScreen(
                             if (tier.isBlank()) family else "$family $tier"
                         }
                     }
-                    ChatTopBarSection(
-                        modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
-                        title = currentTitle,
-                        modelName = modelLabel,
-                        quotaText = s.quota,
-                        dark = dark,
-                        showTopMenu = showTopMenu,
-                        onOpenDrawer = { drawerOpen = true },
-                        onOpenModelPicker = { modelPicker = true },
-                        onShowTopMenuChange = { showTopMenu = it },
-                        onNewSession = { s.newSession() },
-                        onOpenTerminal = { subPage = "terminal" },
-                        onOpenQuotaSheet = { overlays.showQuotaSheet.value = true },
-                        onOpenSearch = { searchVisible.value = true },
-                    )
+                    if (multiSelect) {
+                        MultiSelectTopBarSection(
+                            modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
+                            count = multiSelected.size,
+                            dark = dark,
+                            onCancel = {
+                                multiSelect = false
+                                multiSelected.clear()
+                            },
+                            onCopy = {
+                                val items = multiSelected.sorted().mapNotNull { idx ->
+                                    val t = s.turns.getOrNull(idx) ?: return@mapNotNull null
+                                    (if (t.role == Role.User) "用户" else "助手") to stripNextTag(t.text)
+                                }
+                                val merged = buildMultiCopyText(items)
+                                if (merged.isBlank()) {
+                                    showToast("没有可复制的消息")
+                                } else {
+                                    copy(merged)
+                                    showToast("已复制 ${items.count { it.second.isNotBlank() }} 条")
+                                }
+                                multiSelect = false
+                                multiSelected.clear()
+                            },
+                        )
+                    } else {
+                        ChatTopBarSection(
+                            modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
+                            title = currentTitle,
+                            modelName = modelLabel,
+                            quotaText = s.quota,
+                            dark = dark,
+                            showTopMenu = showTopMenu,
+                            onOpenDrawer = { drawerOpen = true },
+                            onOpenModelPicker = { modelPicker = true },
+                            onShowTopMenuChange = { showTopMenu = it },
+                            onNewSession = { s.newSession() },
+                            onOpenTerminal = { subPage = "terminal" },
+                            onOpenQuotaSheet = { overlays.showQuotaSheet.value = true },
+                            onOpenSearch = { searchVisible.value = true },
+                        )
+                    }
                 },
                 bottomBar = {
                     val imeBottomPx = WindowInsets.ime.getBottom(density)
@@ -1136,6 +1169,15 @@ fun AgyScreen(
                                             onOpenBackendLogin = if (s.backendId != Backends.DEFAULT_ID) {
                                                 { s.requestBackendLogin = s.backendId }
                                             } else null,
+                                            multiSelect = multiSelect,
+                                            selected = multiSelected.contains(i),
+                                            onToggleSelect = {
+                                                if (!multiSelected.remove(i)) multiSelected.add(i)
+                                            },
+                                            onEnterMultiSelect = {
+                                                multiSelect = true
+                                                if (!multiSelected.contains(i)) multiSelected.add(i)
+                                            },
                                         )
                                     }
                                 }

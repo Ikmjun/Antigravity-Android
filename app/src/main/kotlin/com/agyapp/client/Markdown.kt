@@ -1135,19 +1135,6 @@ private fun inlineMarkdownUncached(text: String, codeBg: Color, link: Color): An
     }
 }
 
-private val codeKeywords = setOf(
-    "fun", "val", "var", "class", "object", "interface", "enum", "data", "sealed",
-    "override", "private", "public", "protected", "internal", "companion", "suspend",
-    "if", "else", "when", "switch", "case", "default", "for", "while", "do",
-    "break", "continue", "return", "import", "package", "from", "as", "in", "is",
-    "try", "catch", "finally", "throw", "def", "lambda", "pass", "with", "yield",
-    "None", "True", "False", "true", "false", "null", "nil", "undefined",
-    "const", "let", "function", "async", "await", "export", "new", "this", "super",
-    "static", "void", "int", "long", "float", "double", "boolean", "string",
-    "struct", "impl", "fn", "mut", "pub", "use", "mod", "match", "type",
-    "go", "defer", "chan", "select", "echo", "fi", "then", "elif", "done", "esac",
-)
-
 fun highlightCode(code: String, lang: String, isDark: Boolean): AnnotatedString {
     val key = "${isDark}_${lang}_$code"
     highlightCodeCache.get(key)?.let { return it }
@@ -1156,85 +1143,33 @@ fun highlightCode(code: String, lang: String, isDark: Boolean): AnnotatedString 
     return built
 }
 
-private fun highlightCodeUncached(code: String, lang: String, isDark: Boolean): AnnotatedString = buildAnnotatedString {
+private fun highlightCodeUncached(code: String, lang: String, isDark: Boolean): AnnotatedString {
     val kwColor = if (isDark) ThemeTokens.CodeKeywordDark else ThemeTokens.CodeKeywordLight
     val strColor = if (isDark) ThemeTokens.CodeStringDark else ThemeTokens.CodeStringLight
     val cmtColor = if (isDark) ThemeTokens.CodeCommentDark else ThemeTokens.CodeCommentLight
     val numColor = if (isDark) ThemeTokens.CodeNumberDark else ThemeTokens.CodeNumberLight
+    val fnColor = if (isDark) ThemeTokens.CodeFunctionDark else ThemeTokens.CodeFunctionLight
 
     val kwStyle = SpanStyle(color = kwColor, fontWeight = FontWeight.Medium)
     val strStyle = SpanStyle(color = strColor)
     val cmtStyle = SpanStyle(color = cmtColor, fontStyle = FontStyle.Italic)
     val numStyle = SpanStyle(color = numColor)
+    val fnStyle = SpanStyle(color = fnColor)
 
-    val n = code.length
-    var i = 0
-    while (i < n) {
-        val c = code[i]
-        when {
-            // // 单行注释
-            c == '/' && i + 1 < n && code[i + 1] == '/' -> {
-                val end = code.indexOf('\n', i).let { if (it < 0) n else it }
-                withStyle(cmtStyle) { append(code.substring(i, end)) }
-                i = end
-            }
-
-            // /* 多行注释 */
-            c == '/' && i + 1 < n && code[i + 1] == '*' -> {
-                val end = code.indexOf("*/", i + 2).let { if (it < 0) n else it + 2 }
-                withStyle(cmtStyle) { append(code.substring(i, end)) }
-                i = end
-            }
-
-            // # 单行注释
-            c == '#' -> {
-                val end = code.indexOf('\n', i).let { if (it < 0) n else it }
-                withStyle(cmtStyle) { append(code.substring(i, end)) }
-                i = end
-            }
-
-            // 字符串字面量 "..." 或 '...'
-            c == '"' || c == '\'' -> {
-                val quote = c
-                var j = i + 1
-                while (j < n && code[j] != '\n') {
-                    if (code[j] == '\\' && j + 1 < n) {
-                        j += 2
-                    } else if (code[j] == quote) {
-                        j++
-                        break
-                    } else {
-                        j++
-                    }
+    val lines = highlightCode(code, lang)
+    return buildAnnotatedString {
+        lines.forEachIndexed { lineIdx, line ->
+            if (lineIdx > 0) append('\n')
+            line.forEach { tok ->
+                val style = when (tok.kind) {
+                    CodeTokenKind.Plain -> null
+                    CodeTokenKind.Keyword -> kwStyle
+                    CodeTokenKind.String -> strStyle
+                    CodeTokenKind.Comment -> cmtStyle
+                    CodeTokenKind.Number -> numStyle
+                    CodeTokenKind.Function -> fnStyle
                 }
-                withStyle(strStyle) { append(code.substring(i, j)) }
-                i = j
-            }
-
-            // 数字字面量
-            c.isDigit() && (i == 0 || (!code[i - 1].isLetterOrDigit() && code[i - 1] != '_')) -> {
-                var j = i + 1
-                while (j < n && (code[j].isLetterOrDigit() || code[j] == '.' || code[j] == '_')) j++
-                withStyle(numStyle) { append(code.substring(i, j)) }
-                i = j
-            }
-
-            // 标识符 / 关键字
-            c.isLetter() || c == '_' -> {
-                var j = i + 1
-                while (j < n && (code[j].isLetterOrDigit() || code[j] == '_')) j++
-                val word = code.substring(i, j)
-                if (word in codeKeywords) {
-                    withStyle(kwStyle) { append(word) }
-                } else {
-                    append(word)
-                }
-                i = j
-            }
-
-            else -> {
-                append(c)
-                i++
+                if (style == null) append(tok.text) else withStyle(style) { append(tok.text) }
             }
         }
     }

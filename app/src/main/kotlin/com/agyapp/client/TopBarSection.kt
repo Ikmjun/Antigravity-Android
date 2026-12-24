@@ -208,6 +208,63 @@ internal fun ChatTopBarSection(
     }
 }
 
+/** 多选模式顶栏：左「取消」、中「已选 N 条」、右「复制」。与 [ChatTopBarSection] 同一套 COUI 面材质。 */
+@Composable
+internal fun MultiSelectTopBarSection(
+    modifier: Modifier = Modifier,
+    count: Int,
+    dark: Boolean,
+    onCopy: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    TopAppBarSurface(
+        modifier = modifier.fillMaxWidth(),
+        gradientColor = cs.background,
+        fadeHeight = 120.dp,
+        bottomExtension = 16.dp,
+        useCouiBlur = true,
+        dark = dark,
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(CouiTopAppBarDefaults.windowInsets)
+                .height(CouiTopAppBarDefaults.height)
+                .padding(horizontal = TopBarHorizontalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "取消",
+                kind = CouiTextKind.ItemTitle,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(CouiCapsuleShape)
+                    .clickable { onCancel() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            Text(
+                text = "已选 $count 条",
+                kind = CouiTextKind.ItemTitle,
+                color = cs.onSurface,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
+            )
+            val canCopy = count > 0
+            Text(
+                text = "复制",
+                kind = CouiTextKind.ItemTitle,
+                color = if (canCopy) cs.accent else cs.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .clip(CouiCapsuleShape)
+                    .clickable(enabled = canCopy) { onCopy() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
 /**
  * 顶栏圆钮：API 34+ 直接用 COUI `TopAppBarButton`（自带两层混色材质、边光与按压反馈）；
  * 低版本退到同形状的轻量按钮，避免 `@RequiresApi(34)` 的崩溃。

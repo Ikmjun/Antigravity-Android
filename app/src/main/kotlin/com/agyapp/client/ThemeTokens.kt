@@ -49,6 +49,8 @@ object ThemeTokens {
     val CodeCommentLight = Color(0xFF6B7280)
     val CodeNumberDark = Color(0xFFF78C6C)
     val CodeNumberLight = Color(0xFFD97706)
+    val CodeFunctionDark = Color(0xFF82AAFF)
+    val CodeFunctionLight = Color(0xFF2563EB)
 
     // 遮罩与叠加层
     val ScrimHeavy = Color(0xEB000000)
