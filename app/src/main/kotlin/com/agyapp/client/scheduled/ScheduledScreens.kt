@@ -264,6 +264,7 @@ fun ScheduledTaskEditor(
     var minute by remember(key) { mutableStateOf(draft.schedule.minute) }
     var cron by remember(key) { mutableStateOf(draft.schedule.cronExpression) }
     var intervalMinutes by remember(key) { mutableStateOf(draft.schedule.intervalMinutes) }
+    var intervalText by remember(key) { mutableStateOf(draft.schedule.intervalMinutes.toString()) }
     var days by remember(key) { mutableStateOf(draft.schedule.daysOfWeek) }
     var onceAt by remember(key) { mutableStateOf(draft.schedule.triggerAtEpochMs ?: defaultOnceAtMs()) }
     var delivery by remember(key) { mutableStateOf(draft.deliveryMode) }
@@ -449,11 +450,28 @@ fun ScheduledTaskEditor(
                                 listOf(30, 60, 180).forEach { m ->
                                     Button(
                                         text = "${m}分",
-                                        onClick = { intervalMinutes = m },
+                                        onClick = {
+                                            intervalMinutes = m
+                                            intervalText = m.toString()
+                                        },
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
+                            com.itos.coui.textfield.TextField(
+                                value = intervalText,
+                                onValueChange = { raw ->
+                                    val filtered = raw.filter { it.isDigit() }.take(6)
+                                    intervalText = filtered
+                                    if (filtered.isEmpty()) {
+                                        intervalMinutes = 0
+                                    } else {
+                                        filtered.toIntOrNull()?.let { intervalMinutes = it }
+                                    }
+                                },
+                                placeholder = "自定义间隔分钟数（至少 5）",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                         ScheduledTaskTriggerKind.CRON -> {
                             com.itos.coui.textfield.TextField(

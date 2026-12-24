@@ -3,6 +3,8 @@ package com.agyapp.client
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -82,7 +84,41 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
     var mdError by remember { mutableStateOf<String?>(null) }
     var mdList by remember { mutableStateOf<List<ModelsDevProvider>>(emptyList()) }
 
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportIncludeKeys by remember { mutableStateOf(true) }
+
     fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val res = runCatching {
+                val json = ProviderStore.exportProvidersJson(ctx, exportIncludeKeys)
+                ctx.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+            }
+            toast(if (res.isSuccess) "已导出提供商配置" else "导出失败：${res.exceptionOrNull()?.message ?: "未知错误"}")
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (text == null) {
+                toast("读取文件失败")
+            } else {
+                runCatching { ProviderStore.importProvidersJson(ctx, text) }
+                    .onSuccess { msg ->
+                        refresh++
+                        toast(msg)
+                    }
+                    .onFailure { e -> toast("导入失败：${e.message ?: "JSON 格式错误"}") }
+            }
+        }
+    }
 
     fun activate(p: ProviderDef, key: String, model: String) {
         ProviderStore.setApiKey(ctx, p.id, key)
@@ -154,6 +190,27 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
                         showModelsDev = true
                         startModelsDevFetch()
                     },
+                )
+            }
+        }
+        item {
+            Group(title = "备份") {
+                Item(
+                    title = { Text(text = "导出提供商配置", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    summary = {
+                        Text(text = "导出自定义提供商与已配置的内置项为 JSON 文件", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                    },
+                    trailing = {},
+                    onClick = { showExportDialog = true },
+                )
+                Divider()
+                Item(
+                    title = { Text(text = "导入提供商配置", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    summary = {
+                        Text(text = "从 JSON 文件恢复提供商、API Key 与模型选择", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                    },
+                    trailing = {},
+                    onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) },
                 )
             }
         }
@@ -278,6 +335,44 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
                 toast("已删除 ${target.name}")
             },
         )
+    }
+
+    if (showExportDialog) {
+        Dialog(
+            onDismissRequest = { showExportDialog = false },
+            title = "导出提供商配置",
+            dismissAction = CouiDialogAction("取消", onClick = { showExportDialog = false }),
+            confirmAction = CouiDialogAction(
+                text = "含 Key 导出",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    exportIncludeKeys = true
+                    showExportDialog = false
+                    exportLauncher.launch("agyapp-providers.json")
+                },
+            ),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "导出自定义提供商与已配置的内置项。含 Key 导出会把 API Key 以明文写入 JSON 文件，请注意保管。",
+                    kind = CouiTextKind.ItemSummary,
+                    color = cs.onSurfaceVariant,
+                )
+                Button(
+                    text = "不含 Key 导出",
+                    style = CouiButtonStyle.Secondary,
+                    onClick = {
+                        exportIncludeKeys = false
+                        showExportDialog = false
+                        exportLauncher.launch("agyapp-providers.json")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
 
     if (showModelsDev) {

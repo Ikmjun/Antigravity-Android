@@ -293,6 +293,137 @@ object ProviderStore {
     fun modelsFor(ctx: Context, id: String): List<String> =
         cachedModels(ctx, id).ifEmpty { allProviders(ctx).firstOrNull { it.id == id }?.models ?: emptyList() }
 
+    /** 导出全部提供商配置为 JSON（自定义全部 + 有 Key/模型配置的内置项）。 */
+    fun exportProvidersJson(ctx: Context, includeKeys: Boolean = false): String {
+        val arr = JSONArray()
+        customProviders(ctx).forEach { p ->
+            val o = JSONObject()
+                .put("id", p.id)
+                .put("name", p.name)
+                .put("baseUrl", p.baseUrl)
+                .put("protocol", p.protocol.name)
+                .put("builtin", false)
+                .put("badge", p.badge)
+                .put("badgeColor", p.badgeColor)
+                .put("models", JSONArray(p.models))
+            if (includeKeys) {
+                val key = apiKey(ctx, p.id)
+                if (key.isNotBlank()) o.put("apiKey", key)
+            }
+            val model = sp(ctx).getString(KEY_MODEL_PREFIX + p.id, null).orEmpty()
+            if (model.isNotBlank()) o.put("model", model)
+            arr.put(o)
+        }
+        builtin().forEach { p ->
+            val storedKey = sp(ctx).getString(KEY_KEY_PREFIX + p.id, null).orEmpty()
+            val storedModel = sp(ctx).getString(KEY_MODEL_PREFIX + p.id, null).orEmpty()
+            if (storedKey.isBlank() && storedModel.isBlank()) return@forEach
+            val o = JSONObject()
+                .put("id", p.id)
+                .put("name", p.name)
+                .put("baseUrl", p.baseUrl)
+                .put("protocol", p.protocol.name)
+                .put("builtin", true)
+                .put("badge", p.badge)
+                .put("badgeColor", p.badgeColor)
+                .put("models", JSONArray(p.models))
+            if (includeKeys) {
+                val key = apiKey(ctx, p.id)
+                if (key.isNotBlank()) o.put("apiKey", key)
+            }
+            if (storedModel.isNotBlank()) o.put("model", storedModel)
+            arr.put(o)
+        }
+        return JSONObject().put("version", 1).put("providers", arr).toString(2)
+    }
+
+    /**
+     * 从 JSON 导入提供商配置：自定义项按 id 新增或更新，内置项按 id 写入 Key / 模型选择。
+     * 返回给人看的摘要；JSON 非法时抛 [IllegalArgumentException]。
+     */
+    fun importProvidersJson(ctx: Context, json: String): String {
+        val root = runCatching { JSONObject(json) }.getOrElse { throw IllegalArgumentException("不是有效的 JSON 文件") }
+        val arr = root.optJSONArray("providers") ?: throw IllegalArgumentException("缺少 providers 列表")
+        val builtinById = builtin().associateBy { it.id }
+        val custom = customProviders(ctx).toMutableList()
+        var addedCustom = 0
+        var updatedCustom = 0
+        var updatedKeys = 0
+        var updatedModels = 0
+        var skipped = 0
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id").trim()
+            val baseUrl = o.optString("baseUrl").trim()
+            val protoRaw = o.optString("protocol").trim()
+            val protocol = ProviderProtocol.entries.firstOrNull { it.name == protoRaw } ?: ProviderProtocol.OpenAiChat
+            val modelsArr = o.optJSONArray("models")
+            val models = buildList {
+                if (modelsArr != null) for (j in 0 until modelsArr.length()) {
+                    val m = modelsArr.optString(j).trim()
+                    if (m.isNotEmpty()) add(m)
+                }
+            }
+            val apiKey = o.optString("apiKey").trim()
+            val model = o.optString("model").trim()
+            val looksBuiltin = o.optBoolean("builtin", false) || id in builtinById
+            if (looksBuiltin) {
+                val target = builtinById[id]
+                if (target == null) {
+                    skipped++
+                    continue
+                }
+                if (apiKey.isNotEmpty()) {
+                    setApiKey(ctx, target.id, apiKey)
+                    updatedKeys++
+                }
+                if (model.isNotEmpty()) {
+                    setChosenModel(ctx, target.id, model)
+                    updatedModels++
+                }
+                if (models.isNotEmpty()) setCachedModels(ctx, target.id, models)
+                continue
+            }
+            if (id.isEmpty() || baseUrl.isEmpty()) {
+                skipped++
+                continue
+            }
+            val cleanName = o.optString("name").trim().ifBlank { "自定义提供商" }
+            val badge = o.optString("badge").trim().ifBlank { cleanName.take(1).ifBlank { "?" } }
+            val def = ProviderDef(
+                id = id,
+                name = cleanName,
+                baseUrl = baseUrl,
+                protocol = protocol,
+                models = models,
+                builtin = false,
+                badge = badge,
+                badgeColor = o.optLong("badgeColor", 0xFF5A5A5E),
+            )
+            val idx = custom.indexOfFirst { it.id == id }
+            if (idx >= 0) {
+                custom[idx] = def
+                updatedCustom++
+            } else {
+                custom.add(def)
+                addedCustom++
+            }
+            if (apiKey.isNotEmpty()) {
+                setApiKey(ctx, id, apiKey)
+                updatedKeys++
+            }
+            if (model.isNotEmpty()) setChosenModel(ctx, id, model)
+            if (models.isNotEmpty()) setCachedModels(ctx, id, models)
+        }
+        saveCustomProviders(ctx, custom)
+        val parts = ArrayList<String>()
+        parts.add("新增 $addedCustom 个自定义提供商")
+        parts.add("更新 $updatedCustom 个")
+        parts.add("更新 $updatedKeys 个 API Key")
+        if (skipped > 0) parts.add("跳过 $skipped 项")
+        return "已导入：" + parts.joinToString("，")
+    }
+
     /** 拉 models.dev 社区目录（https://models.dev/api.json）。调用方负责切到后台线程。 */
     fun fetchModelsDev(s: AgySession): List<ModelsDevProvider> {
         val conn = s.openHttpConnection("https://models.dev/api.json")

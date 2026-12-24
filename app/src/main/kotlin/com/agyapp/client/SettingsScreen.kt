@@ -126,6 +126,7 @@ internal enum class SettingsPage(val title: String, val depth: Int = 1) {
     Flows("录制脚本"),
     PromptTemplates("输入模板"),
     OpenAiCompat("模型提供商"),
+    UsageStats("用量统计"),
     About("关于应用"),
 }
 
@@ -442,6 +443,8 @@ internal fun SettingsScreen(
                     SettingsPage.Backends -> BackendsPanel(s = s, pad = pad, onNavigate = { navigateTo(it) })
 
                     SettingsPage.OpenAiCompat -> OpenAiCompatPanel(s = s, pad = pad, onDone = { navigateBack() })
+
+                    SettingsPage.UsageStats -> UsageStatsPanel(pad = pad)
 
                     SettingsPage.About -> AboutPanel(s = s, pad = pad)
                 }

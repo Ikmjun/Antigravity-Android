@@ -373,6 +373,20 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             releaseVirtualDisplayIfIdle()
         }
         val text = ctx.acc.toString()
+        runCatching {
+            UsageStats.record(
+                context,
+                UsageRecord(
+                    ts = System.currentTimeMillis(),
+                    backendId = Backends.activeId(context),
+                    backendLabel = Backends.active(context).label,
+                    model = cfg.model,
+                    elapsedMs = System.currentTimeMillis() - t0,
+                    promptChars = prompt.length,
+                    replyChars = text.length,
+                ),
+            )
+        }
         getTurn(session.id, ctx.index)?.let { old ->
             setTurn(
                 session.id, ctx.index, old.copy(
@@ -732,6 +746,20 @@ internal fun AgySession.runProtocolCompat(
             releaseVirtualDisplayIfIdle()
         }
         val text = ctx.acc.toString()
+        runCatching {
+            UsageStats.record(
+                context,
+                UsageRecord(
+                    ts = System.currentTimeMillis(),
+                    backendId = Backends.activeId(context),
+                    backendLabel = Backends.active(context).label,
+                    model = cfg.model,
+                    elapsedMs = System.currentTimeMillis() - t0,
+                    promptChars = prompt.length,
+                    replyChars = text.length,
+                ),
+            )
+        }
         getTurn(session.id, ctx.index)?.let { old ->
             setTurn(
                 session.id, ctx.index, old.copy(

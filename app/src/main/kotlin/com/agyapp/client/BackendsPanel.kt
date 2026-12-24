@@ -176,6 +176,15 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues, onNavigate: (Setti
                     showArrow = true,
                     onClick = { onNavigate(SettingsPage.OpenAiCompat) },
                 )
+                Divider()
+                SettingItem(
+                    title = "用量统计",
+                    value = "近 7 天",
+                    valueColor = cs.onSurfaceVariant,
+                    summary = "查看模型调用次数、耗时与字符数（仅本地记录）",
+                    showArrow = true,
+                    onClick = { onNavigate(SettingsPage.UsageStats) },
+                )
             }
         }
 
