@@ -1,0 +1,23 @@
+package com.agyapp.client
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class AcpLoadFailurePlanTest {
+    @Test fun timeoutMessageKeepsSessionPointer() {
+        assertEquals(LoadFailurePlan.KEEP, loadFailurePlan("request timed out"))
+        assertEquals(LoadFailurePlan.KEEP, loadFailurePlan("Timeout waiting for session/load"))
+        assertEquals(LoadFailurePlan.KEEP, loadFailurePlan("读取会话超时"))
+    }
+
+    @Test fun busySessionRetriesAfterCleanup() {
+        assertEquals(LoadFailurePlan.RETRY_AFTER_CLEANUP, loadFailurePlan("thread 123 already has an active writer"))
+        assertEquals(LoadFailurePlan.RETRY_AFTER_CLEANUP, loadFailurePlan("Session is in use by another client"))
+    }
+
+    @Test fun notFoundRebuilds() {
+        assertEquals(LoadFailurePlan.REBUILD, loadFailurePlan("no rollout found for thread id abc"))
+        assertEquals(LoadFailurePlan.REBUILD, loadFailurePlan("Session not found"))
+        assertEquals(LoadFailurePlan.REBUILD, loadFailurePlan(""))
+    }
+}

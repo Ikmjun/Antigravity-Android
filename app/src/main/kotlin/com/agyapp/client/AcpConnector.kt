@@ -570,12 +570,24 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         android.util.Log.i("agy", "[ACP.$method.req] $base")
         // 非 agy 后端冷启动慢（codex app-server 要拉模型表、同步插件、连 MCP，网络差时 20 秒必超时，
         // 表现为切过去后模型表/会话一直起不来）；给 45 秒
-        val sessionTimeout = if (spec.id == Backends.DEFAULT_ID) 20000L else 45000L
+        // 冷启动慢（codex app-server 要拉模型表、同步插件、连 MCP；agy 冷启动 + 慢网实测 load 可到 90 秒），
+        // 统一给 60 秒
+        val sessionTimeout = 60_000L
         var resp = rpc(method, base, sessionTimeout)
+        // session/load 超时（rpc 无响应返回 null）：服务端可能只是冷启动慢，不能当会话失效清指针，
+        // 否则会白丢上下文、下一轮直接 session/new 新建空会话。保留原指针，本轮报错，下轮重试 load。
+        if (method == "session/load" && resp == null) {
+            android.util.Log.w("agy", "[ACP.load.timeout] ${spec.id}:  ${sessionTimeout}ms 内无响应，保留原会话指针")
+            lastSessionFailure = "读取会话超时：session/load 在 ${sessionTimeout / 1000} 秒内没有返回，稍后再试（已保留原会话）"
+            main.post { acpState = "读取会话超时（已保留原会话）" }
+            if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
+            return null
+        }
         // load 失败统一在这里兜底，按错误类型分两种处理（详见 loadFailurePlan）：
         //  - "占用型"（thread_active_writer / in use by another client）：先清掉我们自己的残留 ACP 进程，
         //    再 load 一次；还失败才新建。这类错误清进程后通常能救回来，直接新建会白丢上下文。
-        //  - "查无此会话"（no rollout found / Session not found / 超时 / 进程退出）：直接新建。
+        //  - "超时"（timeout / timed out）：保留原会话指针，本轮失败返回 null，下轮重试 load。
+        //  - "查无此会话"（no rollout found / Session not found / 进程退出）：直接新建。
         if (method == "session/load" && resp?.optJSONObject("result") == null) {
             val loadErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
             val plan = loadFailurePlan(loadErr)
@@ -588,6 +600,13 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
                     val retry = rpc("session/load", base, sessionTimeout)
                     if (retry?.optJSONObject("result") != null) resp = retry
                 }
+            }
+            if (resp?.optJSONObject("result") == null && plan == LoadFailurePlan.KEEP) {
+                lastSessionFailure = "读取会话超时：session/load 未完成" +
+                    (if (loadErr.isNotEmpty()) "（$loadErr）" else "") + "，稍后再试（已保留原会话）"
+                main.post { acpState = "读取会话超时（已保留原会话）" }
+                if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
+                return null
             }
             if (resp?.optJSONObject("result") == null) {
                 // 只清掉「当前后端」这一条死指针，别的后端存的会话 id 不动
@@ -789,6 +808,9 @@ internal enum class LoadFailurePlan {
 
     /** 「会话被占用」：thread_active_writer 等 → 清掉我们自己的残留 ACP 进程后重试一次 */
     RETRY_AFTER_CLEANUP,
+
+    /** 「超时/无响应」：会话可能只是冷启动慢 → 保留原会话指针，本轮失败返回 null，下轮重试 load */
+    KEEP,
 }
 
 /**
@@ -798,6 +820,7 @@ internal enum class LoadFailurePlan {
  */
 internal fun loadFailurePlan(err: String): LoadFailurePlan {
     val e = err.lowercase()
+    if (e.contains("timeout") || e.contains("timed out") || e.contains("超时")) return LoadFailurePlan.KEEP
     val busy = e.contains("already has an active writer") ||
         e.contains("thread_active_writer") ||
         e.contains("in use by another") ||
