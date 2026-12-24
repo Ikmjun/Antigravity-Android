@@ -100,7 +100,7 @@ object Backends {
                             id = id,
                             label = o.optString("label").ifBlank { "未命名配置" },
                             baseUrl = o.optString("baseUrl"),
-                            apiKey = o.optString("apiKey"),
+                            apiKey = SecretStore.decrypt(ctx, o.optString("apiKey")),
                             model = o.optString("model"),
                             protocol = runCatching { ProviderProtocol.valueOf(o.optString("protocol")) }
                                 .getOrDefault(ProviderProtocol.OpenAiChat),
@@ -119,7 +119,7 @@ object Backends {
                     .put("id", p.id)
                     .put("label", p.label)
                     .put("baseUrl", p.baseUrl)
-                    .put("apiKey", p.apiKey)
+                    .put("apiKey", if (p.apiKey.isEmpty()) "" else SecretStore.encrypt(ctx, p.apiKey))
                     .put("model", p.model)
                     .put("protocol", p.protocol.name),
             )
@@ -163,7 +163,7 @@ object Backends {
             id = "default",
             label = "默认配置",
             baseUrl = base,
-            apiKey = sp.getString(KEY_OPENAI_API_KEY, null).orEmpty(),
+            apiKey = SecretStore.decrypt(ctx, sp.getString(KEY_OPENAI_API_KEY, null).orEmpty()),
             model = sp.getString(KEY_OPENAI_MODEL, null).orEmpty(),
             protocol = runCatching { ProviderProtocol.valueOf(sp.getString(KEY_OPENAI_PROTOCOL, null).orEmpty()) }
                 .getOrDefault(ProviderProtocol.OpenAiChat),
@@ -173,6 +173,16 @@ object Backends {
     }
 
     fun openAiConfig(ctx: Context): OpenAiConfig {
+        ProviderStore.migrateLegacyIfNeeded(ctx)
+        val provider = ProviderStore.storedActiveProvider(ctx)
+        if (provider != null) {
+            return OpenAiConfig(
+                baseUrl = provider.baseUrl,
+                apiKey = ProviderStore.apiKey(ctx, provider.id),
+                model = ProviderStore.chosenModel(ctx, provider.id),
+                protocol = provider.protocol,
+            )
+        }
         ensureOpenAiProfiles(ctx)
         val profiles = listOpenAiProfiles(ctx)
         val active = profiles.firstOrNull { it.id == activeOpenAiProfileId(ctx) } ?: profiles.firstOrNull()
@@ -180,7 +190,7 @@ object Backends {
         val sp = ctx.getSharedPreferences(PREFS, 0)
         return OpenAiConfig(
             baseUrl = sp.getString(KEY_OPENAI_BASE_URL, null).orEmpty(),
-            apiKey = sp.getString(KEY_OPENAI_API_KEY, null).orEmpty(),
+            apiKey = SecretStore.decrypt(ctx, sp.getString(KEY_OPENAI_API_KEY, null).orEmpty()),
             model = sp.getString(KEY_OPENAI_MODEL, null).orEmpty(),
             protocol = runCatching { ProviderProtocol.valueOf(sp.getString(KEY_OPENAI_PROTOCOL, null).orEmpty()) }
                 .getOrDefault(ProviderProtocol.OpenAiChat),
@@ -188,9 +198,10 @@ object Backends {
     }
 
     fun saveOpenAiConfig(ctx: Context, c: OpenAiConfig) {
+        val encKey = if (c.apiKey.isEmpty()) "" else SecretStore.encrypt(ctx, c.apiKey)
         ctx.getSharedPreferences(PREFS, 0).edit()
             .putString(KEY_OPENAI_BASE_URL, c.baseUrl)
-            .putString(KEY_OPENAI_API_KEY, c.apiKey)
+            .putString(KEY_OPENAI_API_KEY, encKey)
             .putString(KEY_OPENAI_MODEL, c.model)
             .putString(KEY_OPENAI_PROTOCOL, c.protocol.name)
             .apply()

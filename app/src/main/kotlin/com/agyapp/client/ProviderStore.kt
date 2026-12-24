@@ -41,6 +41,10 @@ object ProviderStore {
     private const val KEY_KEY_PREFIX = "provider_key_"
     private const val KEY_MODEL_PREFIX = "provider_model_"
     private const val KEY_MODELS_PREFIX = "provider_models_"
+    private const val KEY_SORT = "provider_sort"
+    private const val LEGACY_BASE_URL = "openai_base_url"
+    private const val LEGACY_API_KEY = "openai_api_key"
+    private const val LEGACY_MODEL = "openai_model"
 
     fun builtin(): List<ProviderDef> = listOf(
         ProviderDef("openai", "OpenAI", "https://api.openai.com/v1", ProviderProtocol.OpenAiResponses,
@@ -160,6 +164,24 @@ object ProviderStore {
         return p
     }
 
+    /** 更新一条自定义提供商（按 id 替换；内置项不可改，原样忽略）。 */
+    fun updateCustomProvider(ctx: Context, updated: ProviderDef) {
+        if (updated.builtin) return
+        val list = customProviders(ctx)
+        val idx = list.indexOfFirst { it.id == updated.id }
+        if (idx < 0) return
+        val cleanName = updated.name.trim().ifBlank { "自定义提供商" }
+        val normalized = updated.copy(
+            name = cleanName,
+            baseUrl = updated.baseUrl.trim(),
+            badge = cleanName.take(1).ifBlank { "?" },
+        )
+        val next = list.toMutableList()
+        next[idx] = normalized
+        saveCustomProviders(ctx, next)
+        if (normalized.models.isNotEmpty()) setCachedModels(ctx, normalized.id, normalized.models)
+    }
+
     fun removeCustomProvider(ctx: Context, id: String) {
         saveCustomProviders(ctx, customProviders(ctx).filterNot { it.id == id })
         val e = sp(ctx).edit()
@@ -170,17 +192,50 @@ object ProviderStore {
         e.apply()
     }
 
-    /** 当前选中的提供商 id；没存过时按已配置的 OpenAI 兼容 baseUrl 反查，再回落 deepseek。 */
+    /** 已持久化的当前 provider（provider_active 命中才返回，不做默认回落）。 */
+    fun storedActiveProvider(ctx: Context): ProviderDef? {
+        val stored = sp(ctx).getString(KEY_ACTIVE, null).orEmpty()
+        if (stored.isBlank()) return null
+        return allProviders(ctx).firstOrNull { it.id == stored }
+    }
+
+    /** 把旧版 openai_* prefs 迁移进 ProviderStore（仅当 provider_active 为空且 baseUrl 能匹配到提供商）。 */
+    fun migrateLegacyIfNeeded(ctx: Context) {
+        val prefs = sp(ctx)
+        if (prefs.getString(KEY_ACTIVE, null).orEmpty().isNotBlank()) return
+        val cfgUrl = prefs.getString(LEGACY_BASE_URL, null).orEmpty().trimEnd('/')
+        if (cfgUrl.isBlank()) return
+        val match = allProviders(ctx).firstOrNull { it.baseUrl.trimEnd('/') == cfgUrl } ?: return
+        val e = prefs.edit()
+        if (prefs.getString(KEY_KEY_PREFIX + match.id, null).orEmpty().isBlank()) {
+            val legacyKey = SecretStore.decrypt(ctx, prefs.getString(LEGACY_API_KEY, null).orEmpty()).trim()
+            if (legacyKey.isNotBlank()) e.putString(KEY_KEY_PREFIX + match.id, SecretStore.encrypt(ctx, legacyKey))
+        }
+        if (prefs.getString(KEY_MODEL_PREFIX + match.id, null).orEmpty().isBlank()) {
+            val legacyModel = prefs.getString(LEGACY_MODEL, null).orEmpty().trim()
+            if (legacyModel.isNotBlank()) e.putString(KEY_MODEL_PREFIX + match.id, legacyModel)
+        }
+        e.putString(KEY_ACTIVE, match.id)
+        e.apply()
+    }
+
+    /** 当前选中的提供商 id；没存过时按已配置的旧 OpenAI baseUrl 反查，再回落 deepseek。 */
     fun activeProviderId(ctx: Context): String {
+        migrateLegacyIfNeeded(ctx)
         val stored = sp(ctx).getString(KEY_ACTIVE, null).orEmpty()
         if (stored.isNotBlank()) {
             if (allProviders(ctx).any { it.id == stored }) return stored
         }
-        val cfgUrl = runCatching { Backends.openAiConfig(ctx).baseUrl }.getOrDefault("").trimEnd('/')
+        val cfgUrl = sp(ctx).getString(LEGACY_BASE_URL, null).orEmpty().trimEnd('/')
         if (cfgUrl.isNotBlank()) {
             allProviders(ctx).firstOrNull { it.baseUrl.trimEnd('/') == cfgUrl }?.let { return it.id }
         }
         return "deepseek"
+    }
+
+    fun activeProvider(ctx: Context): ProviderDef? {
+        val id = activeProviderId(ctx)
+        return allProviders(ctx).firstOrNull { it.id == id }
     }
 
     fun setActiveProviderId(ctx: Context, id: String?) {
@@ -189,10 +244,20 @@ object ProviderStore {
         e.apply()
     }
 
-    fun apiKey(ctx: Context, id: String): String = sp(ctx).getString(KEY_KEY_PREFIX + id, null).orEmpty()
+    fun sortMode(ctx: Context): String =
+        sp(ctx).getString(KEY_SORT, "default").orEmpty().ifBlank { "default" }
+
+    fun setSortMode(ctx: Context, mode: String) {
+        sp(ctx).edit().putString(KEY_SORT, if (mode == "name") "name" else "default").apply()
+    }
+
+    fun apiKey(ctx: Context, id: String): String =
+        SecretStore.decrypt(ctx, sp(ctx).getString(KEY_KEY_PREFIX + id, null).orEmpty())
 
     fun setApiKey(ctx: Context, id: String, key: String) {
-        sp(ctx).edit().putString(KEY_KEY_PREFIX + id, key.trim()).apply()
+        val trimmed = key.trim()
+        val stored = if (trimmed.isEmpty()) "" else SecretStore.encrypt(ctx, trimmed)
+        sp(ctx).edit().putString(KEY_KEY_PREFIX + id, stored).apply()
     }
 
     fun chosenModel(ctx: Context, id: String): String {

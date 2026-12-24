@@ -76,6 +76,8 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
     var configTarget by remember { mutableStateOf<ProviderDef?>(null) }
     var pendingDelete by remember { mutableStateOf<ProviderDef?>(null) }
     var showModelsDev by remember { mutableStateOf(false) }
+    var editTarget by remember { mutableStateOf<ProviderDef?>(null) }
+    var sortMode by remember { mutableStateOf(ProviderStore.sortMode(ctx)) }
     var mdLoading by remember { mutableStateOf(false) }
     var mdError by remember { mutableStateOf<String?>(null) }
     var mdList by remember { mutableStateOf<List<ModelsDevProvider>>(emptyList()) }
@@ -86,7 +88,6 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
         ProviderStore.setApiKey(ctx, p.id, key)
         ProviderStore.setChosenModel(ctx, p.id, model)
         ProviderStore.setActiveProviderId(ctx, p.id)
-        Backends.saveOpenAiConfig(ctx, OpenAiConfig(p.baseUrl, key.trim(), model.trim(), p.protocol))
         s.switchBackend(Backends.OPENAI_ID)
         toast("已切换到 ${p.name}")
         refresh++
@@ -120,7 +121,7 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
     val activeId = remember(refresh) { ProviderStore.activeProviderId(ctx) }
     val list = all.filter {
         query.isBlank() || it.name.contains(query, true) || it.baseUrl.contains(query, true)
-    }
+    }.let { filtered -> if (sortMode == "name") filtered.sortedBy { it.name.lowercase() } else filtered }
 
     SettingsLazyList(pad) {
         item {
@@ -152,6 +153,26 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
                     onClick = {
                         showModelsDev = true
                         startModelsDevFetch()
+                    },
+                )
+            }
+        }
+        item {
+            Group(title = "排序") {
+                Item(
+                    title = { Text(text = "排序方式", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    summary = {
+                        Text(
+                            text = if (sortMode == "name") "按名称排序" else "默认顺序",
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurfaceVariant,
+                        )
+                    },
+                    trailing = {},
+                    onClick = {
+                        val next = if (sortMode == "name") "default" else "name"
+                        ProviderStore.setSortMode(ctx, next)
+                        sortMode = next
                     },
                 )
             }
@@ -197,6 +218,26 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
         )
     }
 
+    editTarget?.let { target ->
+        AddCustomProviderDialog(
+            initial = target,
+            onDismiss = { editTarget = null },
+            onAdd = { name, url, proto, key, models ->
+                ProviderStore.updateCustomProvider(
+                    ctx,
+                    target.copy(name = name, baseUrl = url, protocol = proto, models = models),
+                )
+                val trimmedKey = key.trim()
+                if (trimmedKey.isNotEmpty() && trimmedKey != ProviderStore.apiKey(ctx, target.id)) {
+                    ProviderStore.setApiKey(ctx, target.id, trimmedKey)
+                }
+                editTarget = null
+                refresh++
+                toast("已更新 ${name}")
+            },
+        )
+    }
+
     configTarget?.let { p ->
         ProviderConfigDialog(
             s = s,
@@ -206,6 +247,12 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
                 configTarget = null
                 activate(p, key, model)
             },
+            onRequestEdit = if (!p.builtin) {
+                {
+                    configTarget = null
+                    editTarget = p
+                }
+            } else null,
             onRequestDelete = if (!p.builtin) {
                 {
                     configTarget = null
@@ -541,6 +588,7 @@ private fun ProviderConfigDialog(
     p: ProviderDef,
     onDismiss: () -> Unit,
     onSave: (key: String, model: String) -> Unit,
+    onRequestEdit: (() -> Unit)?,
     onRequestDelete: (() -> Unit)?,
 ) {
     val ctx = LocalContext.current
@@ -649,6 +697,20 @@ private fun ProviderConfigDialog(
                     }
                 }
             }
+            if (onRequestEdit != null) {
+                Divider()
+                Text(
+                    text = "编辑名称 / Base URL / 协议",
+                    kind = CouiTextKind.ItemValue,
+                    color = cs.accent,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CouiShape(8.dp, 3f))
+                        .clickable { onRequestEdit() }
+                        .padding(vertical = 10.dp),
+                )
+            }
             if (onRequestDelete != null) {
                 Divider()
                 Text(
@@ -669,22 +731,24 @@ private fun ProviderConfigDialog(
 
 @Composable
 private fun AddCustomProviderDialog(
+    initial: ProviderDef? = null,
     onDismiss: () -> Unit,
     onAdd: (name: String, baseUrl: String, protocol: ProviderProtocol, key: String, models: List<String>) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    var name by remember { mutableStateOf("") }
-    var baseUrl by remember { mutableStateOf("") }
-    var protocol by remember { mutableStateOf(ProviderProtocol.OpenAiChat) }
-    var key by remember { mutableStateOf("") }
-    var modelText by remember { mutableStateOf("") }
+    val editing = initial != null
+    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var baseUrl by remember(initial?.id) { mutableStateOf(initial?.baseUrl ?: "") }
+    var protocol by remember(initial?.id) { mutableStateOf(initial?.protocol ?: ProviderProtocol.OpenAiChat) }
+    var key by remember(initial?.id) { mutableStateOf("") }
+    var modelText by remember(initial?.id) { mutableStateOf(initial?.models?.joinToString(", ") ?: "") }
 
     Dialog(
         onDismissRequest = onDismiss,
-        title = "添加自定义提供商",
+        title = if (editing) "编辑自定义提供商" else "添加自定义提供商",
         dismissAction = CouiDialogAction("取消", onClick = onDismiss),
         confirmAction = CouiDialogAction(
-            text = "添加",
+            text = if (editing) "保存" else "添加",
             style = CouiButtonStyle.Primary,
             enabled = name.trim().isNotEmpty() && baseUrl.trim().isNotEmpty(),
             onClick = {
@@ -733,7 +797,7 @@ private fun AddCustomProviderDialog(
             TextField(
                 value = key,
                 onValueChange = { key = it },
-                title = "API Key（可空）",
+                title = if (editing) "API Key（留空则保持不变）" else "API Key（可空）",
                 placeholder = "sk-...",
                 modifier = Modifier.fillMaxWidth(),
             )
