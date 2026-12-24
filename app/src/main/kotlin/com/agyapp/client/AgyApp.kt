@@ -52,6 +52,8 @@ class AgyApp : Application() {
         // 定时任务：进程起来时把闹钟补回日程表。升级安装、强制停止、改系统时间之后
         // 系统会把 AlarmManager 里的待触发项清掉，不补一次用户会以为任务「不灵了」。
         Thread({ runCatching { ScheduledTaskAlarmScheduler.rescheduleAll(this) } }, "agy-scheduled-resync").apply { isDaemon = true }.start()
+        // 后台每日静默检查应用更新（结果写 prefs，不弹窗）
+        Thread({ runCatching { AppUpdateCheck.maybeRun(this) } }, "agy-update-check").apply { isDaemon = true }.start()
     }
 
     /** 上次运行留下的崩溃记录：只打日志，不弹窗，避免干扰启动流程。 */

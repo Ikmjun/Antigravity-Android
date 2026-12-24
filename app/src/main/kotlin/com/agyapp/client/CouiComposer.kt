@@ -6,6 +6,12 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,12 +33,24 @@ internal fun CouiChatComposer(
     state: TextFieldState,
     placeholder: String,
     onSubmit: () -> Unit,
+    enterToSend: Boolean = false,
     footerLeadingAction: CouiMessageInputAction? = null,
     footerPrimaryAction: CouiMessageInputAction? = null,
     footer: (@Composable () -> Unit)? = null,
 ) {
+    val keyModifier = if (enterToSend) {
+        Modifier.onPreviewKeyEvent { ev ->
+            if (ev.type == KeyEventType.KeyDown &&
+                (ev.key == Key.Enter || ev.key == Key.NumPadEnter) &&
+                !ev.isShiftPressed
+            ) {
+                onSubmit()
+                true
+            } else false
+        }
+    } else Modifier
     MessageInputBar(
-        modifier = modifier,
+        modifier = modifier.then(keyModifier),
         state = state,
         onSubmit = onSubmit,
         shape = CouiShape(24.dp, 3f),

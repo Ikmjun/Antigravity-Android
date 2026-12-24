@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 
 import android.app.Activity
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -128,7 +129,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiSingleChoiceItem
+import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.InputDialog
 import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.menu.CouiMenuItem
@@ -210,6 +213,7 @@ fun AgyScreen(
         var drawerOpen by remember { mutableStateOf(false) }
         var subPage by remember { mutableStateOf<String?>(null) }
         var webZoom by remember { mutableStateOf<WebViewZoomRequest?>(null) }
+        var pendingLink by remember { mutableStateOf<String?>(null) }
         var showTopMenu by remember { mutableStateOf(false) }
         val modelPickerState = remember { mutableStateOf(false) }
         var modelPicker by modelPickerState
@@ -282,8 +286,20 @@ fun AgyScreen(
 
         fun tryOpenFile(raw: String) =
             actions.openFile(raw) { missing -> storagePermLauncher.launch(missing) }
-        val safeUriHandler = remember(actions) {
+        val rawUriHandler = remember(actions) {
             actions.uriHandler { missing -> storagePermLauncher.launch(missing) }
+        }
+        val safeUriHandler = remember(rawUriHandler) {
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    val t = uri.trim()
+                    if (t.startsWith("http://", true) || t.startsWith("https://", true)) {
+                        pendingLink = t
+                    } else {
+                        rawUriHandler.openUri(uri)
+                    }
+                }
+            }
         }
 
         // 兜底：任何浮层开着时，返回键只关闭最上面那层，绝不退出应用。
@@ -410,6 +426,7 @@ fun AgyScreen(
             CouiMenuItem("image", "相册", icon = CouiIcons.Outlined.Album),
             CouiMenuItem("file", "文件", icon = CouiIcons.Filled.ScanDocument),
             CouiMenuItem("camera", "拍照", icon = CouiIcons.Outlined.Camera),
+            CouiMenuItem("paste", "粘贴图片", icon = CouiIcons.Outlined.Photo),
         )
 
         // 「+」菜单与低版本操作行共用的分发逻辑
@@ -435,6 +452,19 @@ fun AgyScreen(
                     } else {
                         cameraPermLauncher.launch(Manifest.permission.CAMERA)
                     }
+                }
+                "paste" -> {
+                    runCatching {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        val clip = cm.primaryClip
+                        val item = if (clip != null && clip.itemCount > 0) clip.getItemAt(0) else null
+                        val uri = item?.uri
+                        if (uri != null) {
+                            addAttachments(listOf(uri))
+                        } else {
+                            showToast("剪贴板里没有图片")
+                        }
+                    }.onFailure { showToast("读取剪贴板失败") }
                 }
             }
         }
@@ -848,6 +878,7 @@ fun AgyScreen(
                             CouiChatComposer(
                                 modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                                 state = input,
+                                enterToSend = AppPrefs.enterToSend,
                                 placeholder = when {
                                     s.running -> "正在运行，可继续输入…"
                                     s.isPaused -> "已暂停，输入指令继续…"
@@ -1137,6 +1168,28 @@ fun AgyScreen(
                             }
                         }
                     }
+                }
+            }
+
+            pendingLink?.let { link ->
+                Dialog(
+                    onDismissRequest = { pendingLink = null },
+                    title = "打开链接",
+                    dismissAction = CouiDialogAction("复制链接", onClick = {
+                        actions.copy(link)
+                        pendingLink = null
+                        showToast("已复制链接")
+                    }),
+                    confirmAction = CouiDialogAction("打开", style = CouiButtonStyle.Primary, onClick = {
+                        pendingLink = null
+                        runCatching { rawUriHandler.openUri(link) }
+                    }),
+                ) {
+                    Text(
+                        text = link,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        kind = CouiTextKind.ItemSummary,
+                    )
                 }
             }
 

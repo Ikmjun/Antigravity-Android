@@ -171,6 +171,33 @@ internal object MemoryStore {
     /** 整份文件字数。 */
     fun totalCharCount(ctx: Context): Int = read(ctx).length
 
+    /** 去掉核心区里重复的 “- xxx” 行，返回移除条数。 */
+    fun dedupe(ctx: Context): Int = runCatching {
+        val full = read(ctx)
+        val lines = full.lines().toMutableList()
+        val seen = HashSet<String>()
+        var removed = 0
+        val out = ArrayList<String>(lines.size)
+        var inCore = false
+        for (line in lines) {
+            if (line.startsWith("# ") && !line.startsWith("## ")) {
+                inCore = line.trimStart().startsWith(CORE_MARKER)
+                out.add(line)
+                continue
+            }
+            if (inCore && line.trim().startsWith("- ")) {
+                val key = line.trim().lowercase()
+                if (!seen.add(key)) {
+                    removed++
+                    continue
+                }
+            }
+            out.add(line)
+        }
+        if (removed > 0) write(ctx, out.joinToString("\n"))
+        removed
+    }.getOrDefault(0)
+
     /** 写入一段新内容到核心区末尾。 */
     fun appendToCore(ctx: Context, text: String): Boolean {
         val clean = text.trim().replace("\n", " ")

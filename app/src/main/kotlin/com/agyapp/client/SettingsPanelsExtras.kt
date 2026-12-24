@@ -1,5 +1,9 @@
 package com.agyapp.client
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.rememberCoroutineScope
 import com.itos.coui.shape.CouiShape
 import android.app.Activity
 import android.content.Intent
@@ -232,6 +236,9 @@ internal fun McpPanel(
     onNavigate: (SettingsPage) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
+    var health by remember { mutableStateOf(McpHealthStore.load(ctx)) }
+    var checking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     SettingsLazyList(pad) {
                         item {
                             Group(title = "MCP 服务") {
@@ -241,12 +248,33 @@ internal fun McpPanel(
                                     valueColor = cs.onSurfaceVariant,
                                     onClick = { s.refreshExtras() },
                                 )
+                                SettingItem(
+                                    title = "检测 MCP 连通性",
+                                    summary = "对带 URL 的服务测连通与延迟",
+                                    value = if (checking) "检测中…" else "健康检查",
+                                    valueColor = cs.accent,
+                                    onClick = {
+                                        if (!checking) {
+                                            checking = true
+                                            val list = s.mcpServers.toList()
+                                            scope.launch {
+                                                val r = withContext(Dispatchers.IO) { McpHealthStore.checkAll(ctx, list) }
+                                                health = r
+                                                checking = false
+                                            }
+                                        }
+                                    },
+                                )
                                 s.mcpServers.forEach { mcp ->
                                     Divider()
                                     val mcpParts = mcp.split(Regex("\\s{2,}")).filter { it.isNotBlank() }
+                                    val h = health[mcpParts.firstOrNull().orEmpty()]
                                     SettingItem(
                                         title = mcpParts.firstOrNull().orEmpty(),
-                                        summary = mcpParts.drop(1).joinToString(" · ").ifBlank { null },
+                                        summary = listOfNotNull(
+                                            mcpParts.drop(1).joinToString(" · ").ifBlank { null },
+                                            h,
+                                        ).joinToString(" · ").ifBlank { null },
                                         value = "移除",
                                         valueColor = CouiDestructive,
                                         onClick = { dlg.pendingDeleteMcp = mcp },
@@ -397,4 +425,57 @@ internal fun PersonasPanel(
                             }
                         }
                     }
+}
+
+
+
+/** MCP 健康检查：提取服务配置里的 URL 测连通与延迟，结果存 prefs `mcp_health`。 */
+internal object McpHealthStore {
+    private const val PREFS = "agy"
+    private const val KEY = "mcp_health"
+    private val urlRe = Regex("https?://[^\\s\"']+")
+
+    fun load(ctx: Context): Map<String, String> {
+        val raw = ctx.getSharedPreferences(PREFS, 0).getString(KEY, null).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val o = org.json.JSONObject(raw)
+            buildMap {
+                val it = o.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    put(k, o.optString(k))
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun checkAll(ctx: Context, servers: List<String>): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (raw in servers) {
+            val name = raw.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+            if (name.isEmpty()) continue
+            val url = urlRe.find(raw)?.value.orEmpty()
+            if (url.isEmpty()) {
+                out[name] = "✗ 无 URL"
+                continue
+            }
+            out[name] = runCatching {
+                val t0 = System.currentTimeMillis()
+                val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 4000
+                c.readTimeout = 4000
+                c.requestMethod = "GET"
+                c.instanceFollowRedirects = false
+                val code = c.responseCode
+                c.disconnect()
+                val ms = System.currentTimeMillis() - t0
+                if (code in 200..499) "✓ ${ms}ms" else "✗ HTTP $code"
+            }.getOrElse { "✗ ${it.javaClass.simpleName}" }
+        }
+        val arr = org.json.JSONObject()
+        out.forEach { (k, v) -> arr.put(k, v) }
+        ctx.getSharedPreferences(PREFS, 0).edit().putString(KEY, arr.toString()).apply()
+        return out
+    }
 }

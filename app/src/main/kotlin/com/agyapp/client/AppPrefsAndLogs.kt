@@ -41,12 +41,15 @@ object AppPrefs {
     private const val KEY_BODY_SP = "body_font_sp"
     private const val KEY_CODE_SP = "code_font_sp"
     private const val KEY_DRAFT_PREFIX = "draft_"
+    private const val KEY_ENTER_TO_SEND = "enter_to_send"
 
     var themeMode by mutableStateOf(ThemeMode.SYSTEM)
         private set
     var bodyFontSp by mutableFloatStateOf(15f)
         private set
     var codeFontSp by mutableFloatStateOf(12.5f)
+        private set
+    var enterToSend by mutableStateOf(false)
         private set
 
     fun init(ctx: Context) {
@@ -57,6 +60,13 @@ object AppPrefs {
         }.getOrDefault(ThemeMode.SYSTEM)
         bodyFontSp = sp.getFloat(KEY_BODY_SP, 15f).coerceIn(12f, 22f)
         codeFontSp = sp.getFloat(KEY_CODE_SP, 12.5f).coerceIn(10f, 18f)
+        enterToSend = sp.getBoolean(KEY_ENTER_TO_SEND, false)
+    }
+
+    fun updateEnterToSend(ctx: Context, enabled: Boolean) {
+        enterToSend = enabled
+        ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ENTER_TO_SEND, enabled).apply()
     }
 
     fun updateThemeMode(ctx: Context, mode: ThemeMode) {

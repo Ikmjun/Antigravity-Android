@@ -232,6 +232,17 @@ internal fun MemoryPanelContent(
                     valueColor = cs.accent,
                     onClick = { onNavigate(SettingsPage.MemoryAdd) },
                 )
+                SettingItem(
+                    title = "清理重复条目",
+                    summary = "删除核心区里内容完全重复的条目",
+                    value = "去重",
+                    valueColor = cs.accent,
+                    onClick = {
+                        val n = MemoryStore.dedupe(ctx)
+                        s.refreshMemoryState()
+                        Toast.makeText(ctx, if (n > 0) "已清理 $n 条重复记忆" else "没有重复条目", Toast.LENGTH_SHORT).show()
+                    },
+                )
             }
         }
 

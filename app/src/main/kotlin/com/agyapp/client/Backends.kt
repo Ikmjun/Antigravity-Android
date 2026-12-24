@@ -57,6 +57,15 @@ data class OpenAiConfig(
     val configured: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank()
 }
 
+/** 一套 OpenAI 兼容配置（支持多套并存切换）。 */
+data class OpenAiProfile(
+    val id: String = "",
+    val label: String = "",
+    val baseUrl: String = "",
+    val apiKey: String = "",
+    val model: String = "",
+)
+
 object Backends {
     const val CAP_SYSTEM_PROMPT = "systemPrompt"
     const val CAP_MODELS = "models"
@@ -70,8 +79,96 @@ object Backends {
     private const val KEY_OPENAI_BASE_URL = "openai_base_url"
     private const val KEY_OPENAI_API_KEY = "openai_api_key"
     private const val KEY_OPENAI_MODEL = "openai_model"
+    private const val KEY_OPENAI_PROFILES = "openai_profiles"
+    private const val KEY_OPENAI_ACTIVE = "openai_active_profile"
+
+    fun listOpenAiProfiles(ctx: Context): List<OpenAiProfile> {
+        val raw = ctx.getSharedPreferences(PREFS, 0).getString(KEY_OPENAI_PROFILES, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim()
+                    if (id.isEmpty()) continue
+                    add(
+                        OpenAiProfile(
+                            id = id,
+                            label = o.optString("label").ifBlank { "未命名配置" },
+                            baseUrl = o.optString("baseUrl"),
+                            apiKey = o.optString("apiKey"),
+                            model = o.optString("model"),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveOpenAiProfiles(ctx: Context, list: List<OpenAiProfile>) {
+        val arr = JSONArray()
+        list.forEach { p ->
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("label", p.label)
+                    .put("baseUrl", p.baseUrl)
+                    .put("apiKey", p.apiKey)
+                    .put("model", p.model),
+            )
+        }
+        ctx.getSharedPreferences(PREFS, 0).edit().putString(KEY_OPENAI_PROFILES, arr.toString()).apply()
+    }
+
+    fun upsertOpenAiProfile(ctx: Context, p: OpenAiProfile): OpenAiProfile {
+        val list = listOpenAiProfiles(ctx).toMutableList()
+        val stored = p.copy(id = p.id.ifBlank { "p_" + System.currentTimeMillis() })
+        val idx = list.indexOfFirst { it.id == stored.id }
+        if (idx >= 0) list[idx] = stored else list.add(stored)
+        saveOpenAiProfiles(ctx, list)
+        return stored
+    }
+
+    fun removeOpenAiProfile(ctx: Context, id: String) {
+        val list = listOpenAiProfiles(ctx).filterNot { it.id == id }
+        saveOpenAiProfiles(ctx, list)
+        if (activeOpenAiProfileId(ctx) == id) {
+            setActiveOpenAiProfileId(ctx, list.firstOrNull()?.id)
+        }
+    }
+
+    fun activeOpenAiProfileId(ctx: Context): String? =
+        ctx.getSharedPreferences(PREFS, 0).getString(KEY_OPENAI_ACTIVE, null)?.takeIf { it.isNotBlank() }
+
+    fun setActiveOpenAiProfileId(ctx: Context, id: String?) {
+        val e = ctx.getSharedPreferences(PREFS, 0).edit()
+        if (id.isNullOrBlank()) e.remove(KEY_OPENAI_ACTIVE) else e.putString(KEY_OPENAI_ACTIVE, id)
+        e.apply()
+    }
+
+    /** 旧版单条配置自动迁移成一条默认 profile。 */
+    private fun ensureOpenAiProfiles(ctx: Context) {
+        if (listOpenAiProfiles(ctx).isNotEmpty()) return
+        val sp = ctx.getSharedPreferences(PREFS, 0)
+        val base = sp.getString(KEY_OPENAI_BASE_URL, null).orEmpty()
+        if (base.isBlank()) return
+        val p = OpenAiProfile(
+            id = "default",
+            label = "默认配置",
+            baseUrl = base,
+            apiKey = sp.getString(KEY_OPENAI_API_KEY, null).orEmpty(),
+            model = sp.getString(KEY_OPENAI_MODEL, null).orEmpty(),
+        )
+        saveOpenAiProfiles(ctx, listOf(p))
+        setActiveOpenAiProfileId(ctx, p.id)
+    }
 
     fun openAiConfig(ctx: Context): OpenAiConfig {
+        ensureOpenAiProfiles(ctx)
+        val profiles = listOpenAiProfiles(ctx)
+        val active = profiles.firstOrNull { it.id == activeOpenAiProfileId(ctx) } ?: profiles.firstOrNull()
+        if (active != null) return OpenAiConfig(active.baseUrl, active.apiKey, active.model)
         val sp = ctx.getSharedPreferences(PREFS, 0)
         return OpenAiConfig(
             baseUrl = sp.getString(KEY_OPENAI_BASE_URL, null).orEmpty(),
@@ -86,6 +183,44 @@ object Backends {
             .putString(KEY_OPENAI_API_KEY, c.apiKey)
             .putString(KEY_OPENAI_MODEL, c.model)
             .apply()
+        val list = listOpenAiProfiles(ctx).toMutableList()
+        if (list.isNotEmpty()) {
+            val id = activeOpenAiProfileId(ctx).takeIf { aid -> list.any { it.id == aid } } ?: list.first().id
+            val idx = list.indexOfFirst { it.id == id }
+            if (idx >= 0) {
+                list[idx] = list[idx].copy(baseUrl = c.baseUrl, apiKey = c.apiKey, model = c.model)
+                saveOpenAiProfiles(ctx, list)
+                setActiveOpenAiProfileId(ctx, id)
+            }
+        }
+    }
+
+    private fun linuxExec(ctx: Context, cmd: String, timeoutSec: Long = 30): String {
+        val runner = runCatching { ensureLinuxRunner(ctx) }.getOrDefault("")
+        val full = if (runner.isNotEmpty()) {
+            "/system/bin/sh " + shq(runner) + " " + shq("installer") + " sh -c " + shq(cmd)
+        } else {
+            "/data/local/tmp/agy/agy-linux.sh /bin/sh -c " + shq(cmd)
+        }
+        val (_, out) = SubagentStore.execWithTimeout(full, timeoutSec)
+        return out.trim()
+    }
+
+    /** npm 上该包的最新版本号；失败返回空串。 */
+    fun linuxNpmLatest(ctx: Context, pkg: String): String {
+        val first = pkg.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        if (first.isEmpty()) return ""
+        val out = linuxExec(ctx, "npm view " + shq(first) + " version 2>/dev/null")
+        return out.lines().map { it.trim() }.lastOrNull { it.isNotEmpty() && !it.startsWith("npm") }.orEmpty()
+    }
+
+    /** 本地已安装的全局 npm 包版本号；失败返回空串。 */
+    fun linuxNpmInstalled(ctx: Context, pkg: String): String {
+        val first = pkg.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        if (first.isEmpty()) return ""
+        val script = """for d in "${'$'}HOME/.local/lib/node_modules" "${'$'}HOME/.npm-global/lib/node_modules" "${'$'}HOME/.npm/lib/node_modules"; do f="${'$'}d/$first/package.json"; if [ -f "${'$'}f" ]; then sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${'$'}f" | head -1; break; fi; done"""
+        val out = linuxExec(ctx, script, 15)
+        return out.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
     }
 
     fun openAiSpec(): BackendSpec = BackendSpec(

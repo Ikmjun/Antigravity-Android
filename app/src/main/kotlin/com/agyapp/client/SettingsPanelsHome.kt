@@ -524,10 +524,13 @@ internal fun HomePanel(
                     onClick = { onNavigate(SettingsPage.Runtime) },
                 )
                 Divider()
+                val latestVer = AppUpdateCheck.latest(ctx)
+                val curAppVer = remember(ctx) { appVersion(ctx) }
+                val hasNewVer = latestVer.isNotBlank() && compareVersion(latestVer, curAppVer) > 0
                 SettingItem(
                     title = "关于应用",
-                    value = "版本 / 更新 / 许可",
-                    valueColor = cs.onSurfaceVariant,
+                    value = if (hasNewVer) "发现新版本 $latestVer" else "版本 / 更新 / 许可",
+                    valueColor = if (hasNewVer) cs.accent else cs.onSurfaceVariant,
                     icon = CouiIcons.Outlined.Info,
                     showArrow = true,
                     onClick = { onNavigate(SettingsPage.About) },
@@ -651,6 +654,27 @@ internal fun AppearancePanel(
                         }
                         item {
                             FontSizeAndOledCard()
+                        }
+                        item {
+                            Group(title = "对话输入") {
+                                Item(
+                                    title = { Text(text = "Enter 键发送", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                                    summary = {
+                                        Text(
+                                            text = if (AppPrefs.enterToSend) "按 Enter 直接发送，Shift+Enter 换行" else "Enter 换行，用右侧按钮发送",
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    },
+                                    trailing = {
+                                        Switch(
+                                            checked = AppPrefs.enterToSend,
+                                            onCheckedChange = { AppPrefs.updateEnterToSend(ctx, it) },
+                                        )
+                                    },
+                                    onClick = { AppPrefs.updateEnterToSend(ctx, !AppPrefs.enterToSend) },
+                                )
+                            }
                         }
                     }
 }

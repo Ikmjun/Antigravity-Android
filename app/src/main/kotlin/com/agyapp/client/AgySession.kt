@@ -878,19 +878,24 @@ class AgySession(internal val context: Context) {
             .put("outcome", "selected").put("optionId", optionId)))
     }
 
-    internal fun extractAutoTitle(prompt: String): String {
+    internal fun extractAutoTitle(prompt: String, maxChars: Int = 12): String {
         val cleaned = prompt
             .replace(titleWsRe, " ")
             .replace(titlePunctRe, "")
             .replace(titleSpaceRe, " ")
             .trim()
         if (cleaned.isEmpty()) return "新对话"
-        return cleaned.take(12).trim()
+        return cleaned.take(maxChars).trim()
     }
 
-    internal fun maybeUpdateAutoTitle(session: Session, prompt: String) {
+    internal fun maybeUpdateAutoTitle(session: Session, prompt: String, reply: String = "") {
         if (session.title.isNotBlank() && session.title != "新对话") return
-        val autoTitle = if (prompt.isNotBlank()) extractAutoTitle(prompt) else "图片对话"
+        val replyLine = reply.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("```") }.orEmpty()
+        val autoTitle = when {
+            replyLine.isNotBlank() -> extractAutoTitle(replyLine, 16)
+            prompt.isNotBlank() -> extractAutoTitle(prompt)
+            else -> "图片对话"
+        }
         if (autoTitle.isBlank() || autoTitle == "新对话") return
         val now = System.currentTimeMillis()
         session.title = autoTitle

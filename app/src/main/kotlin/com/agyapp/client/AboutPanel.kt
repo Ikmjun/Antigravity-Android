@@ -97,6 +97,7 @@ internal fun AboutPanel(s: AgySession, pad: PaddingValues) {
                 val direct = checkLatestVersion(versionText)
                 if (direct !is UpdateResult.Failed) r = direct
             }
+            AppUpdateCheck.recordResult(ctx, r)
             mainHandler.post {
                 updateState = r
                 checking = false
@@ -470,6 +471,32 @@ internal fun checkLatestVersion(
 }
 
 /** 逐段比较版本号，返回 >0 表示 a 比 b 新。 */
+internal object AppUpdateCheck {
+    private const val PREFS = "agy"
+    private const val KEY_AT = "update_check_at"
+    private const val KEY_LATEST = "update_latest"
+    private const val INTERVAL_MS = 24 * 3600_000L
+
+    fun latest(ctx: Context): String =
+        ctx.getSharedPreferences(PREFS, 0).getString(KEY_LATEST, "").orEmpty()
+
+    fun recordResult(ctx: Context, r: UpdateResult) {
+        val sp = ctx.getSharedPreferences(PREFS, 0)
+        sp.edit().putLong(KEY_AT, System.currentTimeMillis()).apply()
+        if (r is UpdateResult.Available) sp.edit().putString(KEY_LATEST, r.latest).apply()
+        else if (r is UpdateResult.UpToDate) sp.edit().remove(KEY_LATEST).apply()
+    }
+
+    /** 后台静默检查：最多 24 小时一次，不弹窗，只把结果写进 prefs。 */
+    fun maybeRun(ctx: Context) {
+        val sp = ctx.getSharedPreferences(PREFS, 0)
+        val last = sp.getLong(KEY_AT, 0L)
+        if (System.currentTimeMillis() - last < INTERVAL_MS) return
+        val r = checkLatestVersion(appVersion(ctx))
+        recordResult(ctx, r)
+    }
+}
+
 internal fun compareVersion(a: String, b: String): Int {
     // 去掉 -fast 之类的后缀再比
     fun parts(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }

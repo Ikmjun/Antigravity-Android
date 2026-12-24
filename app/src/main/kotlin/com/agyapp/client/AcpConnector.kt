@@ -144,7 +144,7 @@ internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
             }
             updatePendingPerm(null)
             if (ctx != null && ctx.prompt.isNotBlank()) {
-                sessionOf(sessionId)?.let { maybeUpdateAutoTitle(it, ctx.prompt) }
+                sessionOf(sessionId)?.let { maybeUpdateAutoTitle(it, ctx.prompt, ctx.acc.toString()) }
             }
             save()
             pumpWaiting(sessionId)
