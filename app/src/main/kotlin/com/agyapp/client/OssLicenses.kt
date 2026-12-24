@@ -141,5 +141,12 @@ internal object OssLicenses {
             url = "https://antigravity.google/",
             note = "本应用仅作为客户端，不含其二进制",
         ),
+        OssComponent(
+            name = "Lobe Icons（模型提供商品牌图标）",
+            version = "1.107.0（@lobehub/icons-static-svg）",
+            license = "MIT",
+            url = "https://github.com/lobehub/lobe-icons",
+            note = "仅图标 SVG 转成 VectorDrawable 随应用分发",
+        ),
     )
 }

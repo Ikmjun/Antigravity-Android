@@ -3,7 +3,9 @@ package com.agyapp.client
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,8 +19,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,7 +33,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
@@ -118,7 +125,7 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
     SettingsLazyList(pad) {
         item {
             UnderlinedTextField(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 4.dp),
                 value = query,
                 onValueChange = { query = it },
                 placeholder = "搜索提供商",
@@ -315,18 +322,43 @@ private fun ProviderRow(
     onClick: () -> Unit,
     onSettings: () -> Unit,
 ) {
+    val cs = CouiTheme.colorScheme
+    val dark = cs.background.luminance() < 0.5f
+    val brand = Color(p.badgeColor.toInt())
+    val tint = if (brand.luminance() < 0.3f) (if (dark) Color.White else brand) else brand
     Row(
-        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            Modifier.size(36.dp).clip(CircleShape).background(Color(p.badgeColor.toInt())),
+            Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(brand.copy(alpha = if (dark) 0.22f else 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = p.badge, kind = CouiTextKind.ItemTitle, color = Color.White)
+            if (p.iconRes != 0) {
+                Image(
+                    painter = painterResource(p.iconRes),
+                    contentDescription = p.name,
+                    modifier = Modifier.size(24.dp),
+                    colorFilter = ColorFilter.tint(tint),
+                )
+            } else {
+                Text(
+                    text = p.badge,
+                    kind = CouiTextKind.ItemTitle,
+                    color = Color.White,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tint)
+                        .wrapContentSize(Alignment.Center),
+                )
+            }
         }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = p.name,
@@ -341,7 +373,7 @@ private fun ProviderRow(
                     Box(
                         Modifier
                             .clip(CouiShape(6.dp, 3f))
-                            .background(activeAccent.copy(alpha = 0.18f))
+                            .background(activeAccent.copy(alpha = 0.16f))
                             .padding(horizontal = 6.dp, vertical = 1.dp),
                     ) {
                         Text(text = "当前", kind = CouiTextKind.GroupFooter, color = activeAccent)
@@ -359,27 +391,28 @@ private fun ProviderRow(
                 text = "${p.protocol.label} · ${p.models.size} 个模型 · ${if (p.builtin) "内置" else "自定义"}",
                 kind = CouiTextKind.GroupFooter,
                 color = onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(6.dp))
         Text(
             text = "设置",
             kind = CouiTextKind.GroupFooter,
-            color = activeAccent,
+            color = onSurfaceVariant,
             modifier = Modifier
                 .clip(CouiShape(6.dp, 3f))
                 .clickable { onSettings() }
                 .padding(horizontal = 6.dp, vertical = 6.dp),
         )
-        Spacer(Modifier.width(6.dp))
-        Box(
-            Modifier
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(if (isActive) activeAccent else onSurfaceVariant.copy(alpha = 0.25f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (isActive) Text(text = "✓", kind = CouiTextKind.GroupFooter, color = Color.White)
+        if (isActive) {
+            Box(
+                Modifier.size(22.dp).clip(CircleShape).background(activeAccent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "✓", kind = CouiTextKind.GroupFooter, color = Color.White)
+            }
+        } else {
+            Box(Modifier.size(22.dp).border(1.5.dp, onSurfaceVariant.copy(alpha = 0.4f), CircleShape))
         }
     }
 }

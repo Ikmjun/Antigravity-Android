@@ -19,6 +19,7 @@
 | Eta（代码移植） | — | GPL-3.0 | https://github.com/Mangi-11/Eta |
 | Kotlin 标准库 | 随工具链 | Apache-2.0 | https://github.com/JetBrains/kotlin |
 | Google Antigravity CLI | 运行时下载，不随应用分发 | Google 服务条款 | https://antigravity.google/ |
+| Lobe Icons（`@lobehub/icons-static-svg`） | 1.107.0 | MIT | https://github.com/lobehub/lobe-icons |
 
 ## 说明
 
@@ -27,3 +28,4 @@
 - **COUI 使用 MPL-2.0**：若修改其源文件，需以同许可证公开被修改的文件；本应用通过源码复合构建使用，未修改其源文件。
 - **ML Kit** 受 Google ML Kit 服务条款约束，仅用于端侧 OCR 兜底。
 - **Google Antigravity CLI** 由应用在运行时按需下载，本仓库不包含其二进制。
+- **Lobe Icons** 采用 MIT 许可，仅取其中的单色品牌 SVG（`icons/*.svg`）转换为 Android VectorDrawable（`res/drawable/ic_provider_*.xml`），由 `scripts/svg2vector.py` 生成，图标本身版权归各品牌所有。
