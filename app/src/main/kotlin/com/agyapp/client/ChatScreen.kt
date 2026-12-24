@@ -418,7 +418,6 @@ fun AgyScreen(
         // 程序自己滚动期间置位：scrollToItem/scrollBy 也会把 isScrollInProgress 置成 true，
         // 不屏蔽的话状态机会把「自动跟随」误判成「用户上滑」或者反过来。
         val autoScrolling = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
-        val imeVisible = WindowInsets.isImeVisible
         LaunchedEffect(s.currentId, s.sessionsLoaded) {
             if (!s.sessionsLoaded) return@LaunchedEffect
             stickToBottom = true
@@ -477,7 +476,6 @@ fun AgyScreen(
                     t?.tools?.size ?: 0,
                     t?.status,
                     bottomBarHeightPx,
-                    imeVisible,
                 )
             }.collect {
                 if (s.turns.isEmpty()) return@collect
@@ -558,9 +556,9 @@ fun AgyScreen(
             val pageBackdrop = rememberCouiBackdrop()
             val imeInsets = com.itos.coui.layout.rememberCouiImeInsets()
             Scaffold(
+                // 键盘只顶起底栏输入框：IME 占位不再加在整个 Scaffold 上，正文视口与滚动位置不变
                 modifier = Modifier
                     .background(cs.background)
-                    .windowInsetsPadding(imeInsets)
                     .couiBackdrop(pageBackdrop),
                 topBar = {
                     val currentTitle = s.sessions
@@ -593,6 +591,12 @@ fun AgyScreen(
                     )
                 },
                 bottomBar = {
+                    // 键盘弹起时只把输入栏顶上去：IME 占位加在底栏外层，内层高度（bottomBarHeightPx）不含 IME
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(imeInsets),
+                    ) {
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -906,6 +910,7 @@ fun AgyScreen(
                         }
 
                         }
+                    }
                     }
                 },
             ) { padding ->
