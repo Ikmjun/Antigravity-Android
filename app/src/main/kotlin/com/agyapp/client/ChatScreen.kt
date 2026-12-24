@@ -52,7 +52,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -81,6 +81,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import com.itos.coui.icon.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -160,6 +161,23 @@ fun AgyScreen(
 ) {
     val dark = s.resolveDarkTheme(isSystemInDarkTheme())
     val view = LocalView.current
+    // 键盘只顶起输入栏：聊天页期间窗口不 resize（adjustNothing），IME 高度由底栏自己的 WindowInsets.ime 占位处理
+    val chatWindow = (view.context as? android.app.Activity)?.window
+    DisposableEffect(chatWindow) {
+        val w = chatWindow
+        val prev = w?.attributes?.softInputMode
+        if (w != null) {
+            val p = w.attributes
+            p.softInputMode = (p.softInputMode and android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            w.attributes = p
+        }
+        onDispose {
+            if (w != null && prev != null) {
+                w.attributes = w.attributes.apply { softInputMode = prev }
+            }
+        }
+    }
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val ctrl = WindowCompat.getInsetsController(window, view)
@@ -554,7 +572,6 @@ fun AgyScreen(
         ) {
             // 页面整体的采样源：给「回到最新」按钮和顶部 toast 胶囊采背景
             val pageBackdrop = rememberCouiBackdrop()
-            val imeInsets = com.itos.coui.layout.rememberCouiImeInsets()
             Scaffold(
                 // 键盘只顶起底栏输入框：IME 占位不再加在整个 Scaffold 上，正文视口与滚动位置不变
                 modifier = Modifier
@@ -595,7 +612,7 @@ fun AgyScreen(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .windowInsetsPadding(imeInsets),
+                            .windowInsetsPadding(WindowInsets.ime),
                     ) {
                     Box(
                         Modifier
