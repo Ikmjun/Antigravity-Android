@@ -96,6 +96,8 @@ data class PermRequest(
     val tool: String,
     val title: String,
     val options: List<Pair<String, String>>,
+    /** 非 ACP 来源（如本机 MCP 工具审批）的决策回调：true=允许，false=拒绝。 */
+    val onDecision: ((Boolean) -> Unit)? = null,
 )
 
 /** 一次进行中的 run：会话 + 回合下标 + 累计正文 + 工具 id 映射 + 快照与重试上下文。 */
@@ -871,8 +873,14 @@ class AgySession(internal val context: Context) {
 
     fun approvePerm(optionId: String) {
         val p = pendingPerm ?: return
-        approveAs(p.requestId, optionId)
-        updatePendingPerm(null)
+        val cb = p.onDecision
+        if (cb != null) {
+            updatePendingPerm(null)
+            cb(optionId.contains("allow", ignoreCase = true))
+        } else {
+            approveAs(p.requestId, optionId)
+            updatePendingPerm(null)
+        }
     }
 
     internal fun approveAs(requestId: Int, optionId: String) {

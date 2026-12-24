@@ -3,8 +3,10 @@ package com.agyapp.client
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -74,7 +76,9 @@ internal val OPENAI_TOOLS_JSON: JSONArray = JSONArray(
     """[
       {"type":"function","function":{"name":"run_command","description":"在设备上执行一条 shell 命令并返回输出","parameters":{"type":"object","properties":{"cmd":{"type":"string","description":"要执行的命令"}},"required":["cmd"]}}},
       {"type":"function","function":{"name":"read_file","description":"读取设备上的文本文件（最多 8000 字）","parameters":{"type":"object","properties":{"path":{"type":"string","description":"文件绝对路径"}},"required":["path"]}}},
-      {"type":"function","function":{"name":"write_file","description":"把文本写入设备上的文件（覆盖）","parameters":{"type":"object","properties":{"path":{"type":"string","description":"文件绝对路径"},"content":{"type":"string","description":"文件内容"}},"required":["path","content"]}}}
+      {"type":"function","function":{"name":"write_file","description":"把文本写入设备上的文件（覆盖）","parameters":{"type":"object","properties":{"path":{"type":"string","description":"文件绝对路径"},"content":{"type":"string","description":"文件内容"}},"required":["path","content"]}}},
+      {"type":"function","function":{"name":"fetch_url","description":"抓取一个 http/https 网页或文本接口（GET，最多 2MB、30 秒），HTML 会去标签转纯文本后截取最多 8000 字返回。只返回文本，不返回图片；要看网上的图片，请用 run_command 执行 curl 下载到本地文件，再调用 read_image 查看。","parameters":{"type":"object","properties":{"url":{"type":"string","description":"要抓取的 http/https URL"}},"required":["url"]}}},
+      {"type":"function","function":{"name":"read_image","description":"读取设备上的本地图片文件并回传给模型查看（图片会以 base64 附在下一条用户消息里）。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"图片文件的绝对路径（jpg/png/webp/gif）"}},"required":["path"]}}}
     ]""",
 ).apply { put(SubagentRunner.toolJson()) }
 
@@ -92,6 +96,106 @@ internal fun runSuDirect(cmd: String, timeoutSec: Long = 10L): String = runCatch
         runCatching { if (p.isAlive) p.destroyForcibly() }
     }
 }.getOrDefault("")
+
+internal const val IMAGE_TOOL_PREFIX = "[image] "
+
+/** 无换行 Base64（用 JDK 实现，JVM 单测里也可用）。 */
+internal fun encodeBase64NoWrap(bytes: ByteArray): String = java.util.Base64.getEncoder().encodeToString(bytes)
+
+/** 纯函数：把 HTML 粗略转成纯文本（去脚本/样式/注释/标签，解码常见实体，压缩空白）。 */
+internal fun htmlToPlainText(raw: String): String {
+    var s = raw
+    s = Regex("(?is)<(script|style)[^>]*>.*?</\\1>").replace(s, " ")
+    s = Regex("(?is)<!--.*?-->").replace(s, " ")
+    s = Regex("(?i)<br\\s*/?>|</p>|</div>|</li>|</tr>|</h[1-6]>").replace(s, "\n")
+    s = Regex("(?s)<[^>]+>").replace(s, " ")
+    s = Regex("&#x([0-9a-fA-F]+);").replace(s) { m ->
+        runCatching { String(Character.toChars(m.groupValues[1].toInt(16))) }.getOrDefault(" ")
+    }
+    s = Regex("&#(\\d+);").replace(s) { m ->
+        runCatching { String(Character.toChars(m.groupValues[1].toInt())) }.getOrDefault(" ")
+    }
+    s = s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+    return s.lines()
+        .map { it.replace(Regex("[ \\t\\r\\f\\u000B]+"), " ").trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString("\n")
+}
+
+private fun charsetFromContentType(ct: String): java.nio.charset.Charset {
+    val m = Regex("charset=([^;\\s]+)", RegexOption.IGNORE_CASE).find(ct)
+    val name = m?.groupValues?.getOrNull(1)?.trim('"', '\'') ?: return Charsets.UTF_8
+    return runCatching { java.nio.charset.Charset.forName(name) }.getOrDefault(Charsets.UTF_8)
+}
+
+/** GET 抓取网页/文本：上限 2MB、30s，HTML 去标签，返回最多 8000 字纯文本。 */
+internal fun fetchUrlText(
+    urlStr: String,
+    maxBytes: Int = 2 * 1024 * 1024,
+    maxChars: Int = 8000,
+    timeoutMs: Int = 30_000,
+): String {
+    val url = runCatching { URL(urlStr.trim()) }.getOrNull() ?: return "无效 URL：$urlStr"
+    if (url.protocol != "http" && url.protocol != "https") return "只支持 http/https URL"
+    return runCatching {
+        val c = url.openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = minOf(timeoutMs, 15_000)
+            c.readTimeout = timeoutMs
+            c.requestMethod = "GET"
+            c.instanceFollowRedirects = true
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) agyapp/1.0")
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml,text/plain,application/json,*/*")
+            val code = c.responseCode
+            if (code !in 200..299) return@runCatching "HTTP $code：$urlStr"
+            val ct = c.contentType.orEmpty()
+            val buf = ByteArrayOutputStream()
+            val chunk = ByteArray(8192)
+            var total = 0
+            c.inputStream.use { ins ->
+                while (total < maxBytes) {
+                    val r = ins.read(chunk)
+                    if (r < 0) break
+                    val take = minOf(r, maxBytes - total)
+                    if (take > 0) {
+                        buf.write(chunk, 0, take)
+                        total += take
+                    }
+                }
+            }
+            var text = String(buf.toByteArray(), charsetFromContentType(ct))
+            val trimmed = text.trimStart()
+            val looksHtml = ct.lowercase().contains("html") ||
+                trimmed.startsWith("<!doctype html", true) || trimmed.startsWith("<html", true) || trimmed.startsWith("<")
+            if (looksHtml) text = htmlToPlainText(text)
+            text.trim().take(maxChars).ifBlank { "(空响应)" }
+        } finally {
+            runCatching { c.disconnect() }
+        }
+    }.getOrElse { "抓取失败：${it.message ?: it.javaClass.simpleName}" }
+}
+
+/** 按扩展名推断图片 MIME。 */
+internal fun mimeTypeForImagePath(path: String): String = when (path.substringAfterLast('.', "").lowercase()) {
+    "png" -> "image/png"
+    "webp" -> "image/webp"
+    "gif" -> "image/gif"
+    "bmp" -> "image/bmp"
+    else -> "image/jpeg"
+}
+
+/** 读取本地图片文件（供 read_image 回传）；不存在/空/过大返回 null。 */
+internal fun readImageFile(path: String): Pair<ByteArray, String>? {
+    val f = File(path.trim())
+    if (!f.isFile || f.length() <= 0L || f.length() > 8L * 1024 * 1024) return null
+    val bytes = runCatching { f.readBytes() }.getOrNull() ?: return null
+    return bytes to mimeTypeForImagePath(path)
+}
+
+/** 识别 read_image 工具返回的 "[image] path" 标记。 */
+internal fun toolImagePath(output: String): String? =
+    if (output.startsWith(IMAGE_TOOL_PREFIX)) output.removePrefix(IMAGE_TOOL_PREFIX).trim().ifEmpty { null } else null
 
 /** 执行 OpenAI 工具调用（顶层直调，不依赖 AgySession；供主循环与子代理共用）。 */
 internal fun executeToolDirect(name: String, argsJson: String): String {
@@ -118,6 +222,21 @@ internal fun executeToolDirect(name: String, argsJson: String): String {
                     15L,
                 )
                 if (out.trim().endsWith("ok")) "已写入 $path（${content.length} 字）" else out.ifBlank { "写入失败" }
+            }
+        }
+        "fetch_url" -> {
+            val url = args.optString("url").trim()
+            if (url.isEmpty()) "缺少 url 参数" else fetchUrlText(url)
+        }
+        "read_image" -> {
+            val path = args.optString("path").trim()
+            when {
+                path.isEmpty() -> "缺少 path 参数"
+                else -> {
+                    val img = readImageFile(path)
+                    if (img == null) "无法读取图片（不存在、为空或超过 8MB）：$path"
+                    else IMAGE_TOOL_PREFIX + path
+                }
             }
         }
         else -> "未知工具：$name"
@@ -266,7 +385,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             val f = File(path)
             if (!f.exists()) continue
             val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
-            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val b64 = encodeBase64NoWrap(bytes)
             parts.put(
                 JSONObject().put("type", "image_url")
                     .put("image_url", JSONObject().put("url", "data:$mime;base64,$b64")),
@@ -403,6 +522,19 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     JSONObject().put("role", "tool").put("tool_call_id", id).put("content", out),
                 )
             }
+            // read_image 回传：Chat 的 tool 消息不能带图，追加一条 user 图片消息（多模态）
+            for ((_, _, out) in chatOutputs) {
+                val path = toolImagePath(out) ?: continue
+                val img = readImageFile(path) ?: continue
+                val b64 = encodeBase64NoWrap(img.first)
+                val parts = JSONArray()
+                parts.put(JSONObject().put("type", "text").put("text", "[工具返回的图片] $path"))
+                parts.put(
+                    JSONObject().put("type", "image_url")
+                        .put("image_url", JSONObject().put("url", "data:${img.second};base64,$b64")),
+                )
+                messages.put(JSONObject().put("role", "user").put("content", parts))
+            }
             scheduleStreamFlush(session.id, ctx)
             android.util.Log.i("OpenAiCompat", "round $round tool calls=${prepared.size} finish=$finishReason")
         }
@@ -481,7 +613,7 @@ private fun appendProtoImages(target: JSONArray, imageFiles: List<Pair<String, S
         val f = File(path)
         if (!f.exists()) continue
         val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
-        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val b64 = encodeBase64NoWrap(bytes)
         when (style) {
             "responses" -> target.put(
                 JSONObject().put("type", "input_image").put("image_url", "data:$mime;base64,$b64"),
@@ -745,6 +877,18 @@ internal fun AgySession.runProtocolCompat(
                                 .put("output", out),
                         )
                     }
+                    for ((_, _, out) in outputs) {
+                        val path = toolImagePath(out) ?: continue
+                        val img = readImageFile(path) ?: continue
+                        val b64 = encodeBase64NoWrap(img.first)
+                        val content = JSONArray()
+                        content.put(JSONObject().put("type", "input_text").put("text", "[工具返回的图片] $path"))
+                        content.put(
+                            JSONObject().put("type", "input_image")
+                                .put("image_url", "data:${img.second};base64,$b64"),
+                        )
+                        payload.put(JSONObject().put("role", "user").put("content", content))
+                    }
                 }
                 ProviderProtocol.AnthropicMessages -> {
                     val content = JSONArray()
@@ -756,6 +900,22 @@ internal fun AgySession.runProtocolCompat(
                         )
                     }
                     payload.put(JSONObject().put("role", "user").put("content", content))
+                    for ((_, _, out) in outputs) {
+                        val path = toolImagePath(out) ?: continue
+                        val img = readImageFile(path) ?: continue
+                        val b64 = encodeBase64NoWrap(img.first)
+                        val imgContent = JSONArray()
+                        imgContent.put(JSONObject().put("type", "text").put("text", "[工具返回的图片] $path"))
+                        imgContent.put(
+                            JSONObject().put("type", "image")
+                                .put(
+                                    "source",
+                                    JSONObject().put("type", "base64")
+                                        .put("media_type", img.second).put("data", b64),
+                                ),
+                        )
+                        payload.put(JSONObject().put("role", "user").put("content", imgContent))
+                    }
                 }
                 ProviderProtocol.Gemini -> {
                     val parts = JSONArray()
@@ -765,6 +925,18 @@ internal fun AgySession.runProtocolCompat(
                                 "functionResponse",
                                 JSONObject().put("name", name)
                                     .put("response", JSONObject().put("output", out)),
+                            ),
+                        )
+                    }
+                    for ((_, _, out) in outputs) {
+                        val path = toolImagePath(out) ?: continue
+                        val img = readImageFile(path) ?: continue
+                        val b64 = encodeBase64NoWrap(img.first)
+                        parts.put(JSONObject().put("text", "[工具返回的图片] $path"))
+                        parts.put(
+                            JSONObject().put(
+                                "inlineData",
+                                JSONObject().put("mimeType", img.second).put("data", b64),
                             ),
                         )
                     }

@@ -1,5 +1,7 @@
 package com.agyapp.client
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -8,11 +10,16 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 本机回环 MCP 服务（POST /mcp，JSON-RPC 2.0）：只暴露一个工具 render_cards。
- * 模型调它传卡片 JSON → 用 parseAiCards 校验 → 成功则把卡片追加到当前正在生成的回复末尾；
- * 失败把错误文本作为 isError 结果回给模型，让它修参数重试（ChatGPT tool-call 那套）。
+ * 本机回环 MCP 服务（POST /mcp，JSON-RPC 2.0）：
+ *  - render_cards：传卡片 JSON，校验通过后追加到当前回复末尾；
+ *  - run_command / read_file / write_file / fetch_url / read_image：把 agyapp 自带工具暴露给 CLI。
+ *    其中写类工具（run_command / write_file）执行前会走应用内 PermissionBottomSheet 审批。
  */
 internal object LocalMcpServer {
     private const val TAG = "agy-mcp"
@@ -25,6 +32,85 @@ internal object LocalMcpServer {
 
     /** 由 PromptDispatcher 设置：参数是校验通过的卡片 JSON 原文。 */
     @Volatile var onCardsAccepted: ((String) -> Unit)? = null
+
+    /** 暴露给 CLI 的 app 工具（与 OPENAI_TOOLS_JSON 定义一致）。 */
+    val APP_TOOL_NAMES: List<String> = listOf("run_command", "read_file", "write_file", "fetch_url", "read_image")
+
+    /** 需要用户确认的写类工具。 */
+    fun requiresApproval(toolName: String): Boolean = toolName == "run_command" || toolName == "write_file"
+
+    /** 测试用审批钩子；非空时绕过 Compose/Handler，直接返回是否允许。 */
+    @Volatile var approvalHook: ((String, String) -> Boolean)? = null
+
+    private val approvalLock = Any()
+    private val approvalSeq = AtomicInteger(1000)
+
+    /** ACP session/new 里注册本机 MCP 服务器的参数结构。 */
+    fun selfServerConfig(port: Int): JSONObject = JSONObject()
+        .put("name", "agyapp-cards")
+        .put("url", "http://127.0.0.1:$port/mcp")
+        .put("type", "http")
+
+    private fun approvalDetail(toolName: String, args: JSONObject): String = when (toolName) {
+        "run_command" -> args.optString("cmd").ifBlank { "(空命令)" }
+        "write_file" -> {
+            val path = args.optString("path").ifBlank { "(未指定路径)" }
+            val content = args.optString("content")
+            "$path（${content.length} 字）\n" + content.take(300)
+        }
+        else -> args.toString().take(300)
+    }
+
+    /** 弹应用内审批（与 ACP 的 session/request_permission 共用 PermissionBottomSheet 与 ToolPolicyStore）。 */
+    private fun requestToolApproval(toolName: String, args: JSONObject): Boolean = synchronized(approvalLock) {
+        val detail = approvalDetail(toolName, args)
+        approvalHook?.let { return it(toolName, detail) }
+        val app = AppCtx.get() as? AgyApp ?: return false
+        val session = app.session
+        val policy = runCatching { ToolPolicyStore.get(app) }.getOrNull() ?: return false
+        if (policy.isDisabled(toolName)) return false
+        val effPerm = runCatching { session.effectivePermission() }.getOrDefault("request-review")
+        if (effPerm == "strict") return false
+        if (effPerm == "always-proceed" || policy.isAutoAllowed(toolName)) return true
+        val latch = CountDownLatch(1)
+        val verdict = AtomicBoolean(false)
+        val req = PermRequest(
+            requestId = -approvalSeq.incrementAndGet(),
+            tool = toolName,
+            title = detail,
+            options = listOf("allow" to "允许", "deny" to "拒绝"),
+            onDecision = { allowed ->
+                verdict.set(allowed)
+                latch.countDown()
+            },
+        )
+        val main = Handler(Looper.getMainLooper())
+        main.post { session.updatePendingPerm(req) }
+        val decided = latch.await(120, TimeUnit.SECONDS)
+        if (!decided) {
+            main.post { if (session.pendingPerm?.requestId == req.requestId) session.updatePendingPerm(null) }
+            return false
+        }
+        return verdict.get()
+    }
+
+    private fun mcpToolDef(openAiName: String): JSONObject? {
+        for (i in 0 until OPENAI_TOOLS_JSON.length()) {
+            val fn = OPENAI_TOOLS_JSON.optJSONObject(i)?.optJSONObject("function") ?: continue
+            if (fn.optString("name") != openAiName) continue
+            return JSONObject()
+                .put("name", openAiName)
+                .put("description", fn.optString("description"))
+                .put("inputSchema", fn.optJSONObject("parameters") ?: JSONObject().put("type", "object"))
+        }
+        return null
+    }
+
+    private fun appToolsArray(): JSONArray {
+        val arr = JSONArray()
+        for (n in APP_TOOL_NAMES) mcpToolDef(n)?.let { arr.put(it) }
+        return arr
+    }
 
     @Synchronized
     fun ensureStarted(): Int {
@@ -77,23 +163,66 @@ internal object LocalMcpServer {
                 .put("capabilities", JSONObject().put("tools", JSONObject()))
                 .put("serverInfo", JSONObject().put("name", SERVER_NAME).put("version", "1.0")))
             "ping" -> result(id, JSONObject())
-            "tools/list" -> result(id, JSONObject().put("tools", JSONArray().put(JSONObject()
-                .put("name", TOOL_NAME)
-                .put("description", "把结构化卡片 JSON 渲染成对话里的原生卡片。" +
-                    "参数 json 与 ```ui 围栏里的 JSON 完全相同（单个对象或对象数组，JSON 字符串）。" +
-                    "卡片字段：type / id / title / description / data / metadata / sources / status / actions。" +
-                    "可用 type：hero, statistic, comparison, timeline, prediction, chart, research, progress, warning, expandable, sources, recommendation, action, profile, ranking, feature, code, file, media, summary, bento, dashboard, evidence, proscons, decision, workflow, calendar, table, map, form。" +
-                    "调用成功后卡片会直接出现在回复里：不要在正文再重复输出这段 JSON 或 HTML；json 校验失败时要按返回的错误修正后再次调用。")
-                .put("inputSchema", JSONObject()
-                    .put("type", "object")
-                    .put("properties", JSONObject().put("json", JSONObject()
-                        .put("type", "string")
-                        .put("description", "卡片 JSON 字符串：对象或对象数组，例如 {\"type\":\"statistic\",\"title\":\"指标\",\"data\":{\"items\":[{\"label\":\"CPU\",\"value\":\"42\",\"unit\":\"%\"}]}}")))
-                    .put("required", JSONArray().put("json"))))))
+            "tools/list" -> {
+                val cardTool = JSONObject()
+                    .put("name", TOOL_NAME)
+                    .put(
+                        "description",
+                        "把结构化卡片 JSON 渲染成对话里的原生卡片。" +
+                            "参数 json 与 ```ui 围栏里的 JSON 完全相同（单个对象或对象数组，JSON 字符串）。" +
+                            "卡片字段：type / id / title / description / data / metadata / sources / status / actions。" +
+                            "可用 type：hero, statistic, comparison, timeline, prediction, chart, research, progress, warning, expandable, sources, recommendation, action, profile, ranking, feature, code, file, media, summary, bento, dashboard, evidence, proscons, decision, workflow, calendar, table, map, form。" +
+                            "调用成功后卡片会直接出现在回复里：不要在正文再重复输出这段 JSON 或 HTML；json 校验失败时要按返回的错误修正后再次调用。",
+                    )
+                    .put(
+                        "inputSchema",
+                        JSONObject()
+                            .put("type", "object")
+                            .put(
+                                "properties",
+                                JSONObject().put(
+                                    "json",
+                                    JSONObject()
+                                        .put("type", "string")
+                                        .put(
+                                            "description",
+                                            "卡片 JSON 字符串：对象或对象数组，例如 {\"type\":\"statistic\",\"title\":\"指标\",\"data\":{\"items\":[{\"label\":\"CPU\",\"value\":\"42\",\"unit\":\"%\"}]}}",
+                                        ),
+                                ),
+                            )
+                            .put("required", JSONArray().put("json")),
+                    )
+                val tools = JSONArray().put(cardTool)
+                val appTools = appToolsArray()
+                for (i in 0 until appTools.length()) tools.put(appTools.opt(i))
+                result(id, JSONObject().put("tools", tools))
+            }
             "tools/call" -> {
                 val name = params.optString("name")
                 val args = params.optJSONObject("arguments") ?: JSONObject()
-                if (name != TOOL_NAME) {
+                if (name != TOOL_NAME && name in APP_TOOL_NAMES) {
+                    if (requiresApproval(name) && !requestToolApproval(name, args)) {
+                        result(id, toolResult("用户拒绝了该操作，或等待确认超时。", true))
+                    } else if (name == "read_image") {
+                        val path = args.optString("path").trim()
+                        val img = if (path.isEmpty()) null else readImageFile(path)
+                        if (img == null) {
+                            result(id, toolResult(executeToolDirect(name, args.toString()), true))
+                        } else {
+                            val content = JSONArray()
+                            content.put(JSONObject().put("type", "text").put("text", "$IMAGE_TOOL_PREFIX$path"))
+                            content.put(
+                                JSONObject().put("type", "image")
+                                    .put("data", encodeBase64NoWrap(img.first))
+                                    .put("mimeType", img.second),
+                            )
+                            result(id, JSONObject().put("content", content).put("isError", false))
+                        }
+                    } else {
+                        val out = executeToolDirect(name, args.toString())
+                        result(id, toolResult(out, out.startsWith("未知工具") || out.startsWith("缺少 ")))
+                    }
+                } else if (name != TOOL_NAME) {
                     result(id, toolResult("未知工具：$name", true))
                 } else {
                     val raw = args.optString("json")

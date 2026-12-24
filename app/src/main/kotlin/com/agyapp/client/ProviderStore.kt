@@ -45,6 +45,8 @@ object ProviderStore {
     private const val LEGACY_BASE_URL = "openai_base_url"
     private const val LEGACY_API_KEY = "openai_api_key"
     private const val LEGACY_MODEL = "openai_model"
+    private const val LEGACY_PROFILES = "openai_profiles"
+    private const val LEGACY_ACTIVE_PROFILE = "openai_active_profile"
 
     fun builtin(): List<ProviderDef> = listOf(
         ProviderDef("openai", "OpenAI", "https://api.openai.com/v1", ProviderProtocol.OpenAiResponses,
@@ -199,9 +201,29 @@ object ProviderStore {
         return allProviders(ctx).firstOrNull { it.id == stored }
     }
 
+    /**
+     * 清理旧版遗留：明文 openai_api_key 就地加密；删除已废弃的 openai_profiles /
+     * openai_active_profile（旧 profile JSON 含明文 apiKey，代码已无对应类型）。
+     * 与 provider_active 是否已存在无关，每次都可安全重入。
+     */
+    private fun cleanupLegacyPlaintext(ctx: Context) {
+        val prefs = sp(ctx)
+        val e = prefs.edit()
+        var dirty = false
+        val legacyKey = prefs.getString(LEGACY_API_KEY, null).orEmpty()
+        if (legacyKey.isNotBlank() && !legacyKey.startsWith(SecretStore.PREFIX)) {
+            e.putString(LEGACY_API_KEY, SecretStore.encrypt(ctx, legacyKey))
+            dirty = true
+        }
+        if (prefs.contains(LEGACY_PROFILES)) { e.remove(LEGACY_PROFILES); dirty = true }
+        if (prefs.contains(LEGACY_ACTIVE_PROFILE)) { e.remove(LEGACY_ACTIVE_PROFILE); dirty = true }
+        if (dirty) e.apply()
+    }
+
     /** 把旧版 openai_* prefs 迁移进 ProviderStore（仅当 provider_active 为空且 baseUrl 能匹配到提供商）。 */
     fun migrateLegacyIfNeeded(ctx: Context) {
         val prefs = sp(ctx)
+        cleanupLegacyPlaintext(ctx)
         if (prefs.getString(KEY_ACTIVE, null).orEmpty().isNotBlank()) return
         val cfgUrl = prefs.getString(LEGACY_BASE_URL, null).orEmpty().trimEnd('/')
         if (cfgUrl.isBlank()) return

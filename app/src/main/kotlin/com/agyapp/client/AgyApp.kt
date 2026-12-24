@@ -54,6 +54,8 @@ class AgyApp : Application() {
         Thread({ runCatching { ScheduledTaskAlarmScheduler.rescheduleAll(this) } }, "agy-scheduled-resync").apply { isDaemon = true }.start()
         // 后台每日静默检查应用更新（结果写 prefs，不弹窗）
         Thread({ runCatching { AppUpdateCheck.maybeRun(this) } }, "agy-update-check").apply { isDaemon = true }.start()
+        // 旧版明文 Key 加密 + 废弃 profile 键清理（幂等，后台执行）
+        Thread({ runCatching { ProviderStore.migrateLegacyIfNeeded(this) } }, "agy-legacy-secret-migrate").apply { isDaemon = true }.start()
     }
 
     /** 上次运行留下的崩溃记录：只打日志，不弹窗，避免干扰启动流程。 */

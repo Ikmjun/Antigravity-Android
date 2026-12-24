@@ -564,13 +564,11 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         if (spec.cap(Backends.CAP_MCP)) {
             val baseArr = McpPluginBridge.serversForPrompt(promptHint)
             for (i in 0 until baseArr.length()) baseArr.opt(i)?.let { mcpArray.put(it) }
+        }
+        // 本机 MCP（卡片 + agyapp 工具）对所有 ACP 后端都注册，含内置工具之外的能力补充
+        if (spec.command.isNotBlank()) {
             val mcpPort = LocalMcpServer.ensureStarted()
-            if (mcpPort > 0) {
-                mcpArray.put(JSONObject()
-                    .put("name", "agyapp-cards")
-                    .put("url", "http://127.0.0.1:" + mcpPort + "/mcp")
-                    .put("type", "http"))
-            }
+            if (mcpPort > 0) mcpArray.put(LocalMcpServer.selfServerConfig(mcpPort))
         }
         val base = JSONObject()
             .put("cwd", cwdPath)

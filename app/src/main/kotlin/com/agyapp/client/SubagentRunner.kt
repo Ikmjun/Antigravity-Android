@@ -1,6 +1,7 @@
 package com.agyapp.client
 
 import android.content.Context
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -132,12 +133,14 @@ internal object SubagentTracker {
 
 internal object SubagentRunner {
     const val TOOL_NAME = "subagent"
+    /** 只读沙箱允许的工具集合（纯只读：读文件、抓网页、看图）。 */
+    val READONLY_TOOLS: Set<String> = setOf("read_file", "fetch_url", "read_image")
     private const val MAX_ROUNDS = 8
     private val NAME_RE = Regex("^[a-z][a-z0-9-]{0,31}$")
     private val storeLock = Any()
 
     fun toolJson(): JSONObject = JSONObject(
-        """{"type":"function","function":{"name":"subagent","description":"派发一个隔离上下文的子代理去完成聚焦子任务，只把最终汇总返回给你（中间过程不污染当前上下文）。同一轮可并行调用多个。","parameters":{"type":"object","properties":{"description":{"type":"string","description":"3-8 字任务标题"},"prompt":{"type":"string","description":"交给子代理的完整任务指令"},"name":{"type":"string","description":"可选语义短名（小写字母/数字/连字符，字母开头，会话内唯一）"},"readonly":{"type":"boolean","description":"只读沙箱：只允许 read_file，禁止写入文件和执行命令，默认 false"},"fork":{"type":"boolean","description":"继承当前会话已有轮次作为上下文，默认 false"},"resume":{"type":"string","description":"续接已有子代理上下文（传之前的子代理 id），不可与 fork 同用"}},"required":["description","prompt"]}}}""",
+        """{"type":"function","function":{"name":"subagent","description":"派发一个隔离上下文的子代理去完成聚焦子任务，只把最终汇总返回给你（中间过程不污染当前上下文）。同一轮可并行调用多个。","parameters":{"type":"object","properties":{"description":{"type":"string","description":"3-8 字任务标题"},"prompt":{"type":"string","description":"交给子代理的完整任务指令"},"name":{"type":"string","description":"可选语义短名（小写字母/数字/连字符，字母开头，会话内唯一）"},"readonly":{"type":"boolean","description":"只读沙箱：只允许 read_file、fetch_url、read_image 等只读工具，禁止写入文件和执行命令，默认 false"},"fork":{"type":"boolean","description":"继承当前会话已有轮次作为上下文，默认 false"},"resume":{"type":"string","description":"续接已有子代理上下文（传之前的子代理 id），不可与 fork 同用"}},"required":["description","prompt"]}}}""",
     )
 
     fun parseArgs(argsJson: String): SubagentSpec? {
@@ -173,7 +176,7 @@ internal object SubagentRunner {
             val tool = OPENAI_TOOLS_JSON.optJSONObject(i) ?: continue
             val name = tool.optJSONObject("function")?.optStringOrEmpty("name").orEmpty()
             if (name.isEmpty() || name == TOOL_NAME) continue
-            if (readonly && name != "read_file") continue
+            if (readonly && name !in READONLY_TOOLS) continue
             out.put(tool)
         }
         return out
@@ -229,7 +232,7 @@ internal object SubagentRunner {
 
     private fun systemPrompt(readonly: Boolean): String =
         "你是主助手派出的子代理，只负责完成交给你的聚焦子任务。prompt 里写清的任务是你的全部职责；直接做事并返回简洁、可用的结论（不要寒暄）。" +
-            if (readonly) "当前为只读模式：只能调用 read_file 读文件，禁止写入文件、执行命令等改动操作。" else ""
+            if (readonly) "当前为只读模式：只能调用 read_file、fetch_url、read_image 等只读工具，禁止写入文件、执行命令等改动操作。" else ""
 
     private fun parseSubSseLine(protocol: ProviderProtocol, line: String): ProtoDelta? {
         if (protocol == ProviderProtocol.OpenAiChat) {
@@ -581,7 +584,7 @@ internal object SubagentRunner {
                 val outputs = ArrayList<Pair<String, String>>() // (name, out)
                 for (call in calls) {
                     val out = when {
-                        spec.readonly && call.name != "read_file" -> "只读模式禁止该工具：${call.name}"
+                        spec.readonly && call.name !in READONLY_TOOLS -> "只读模式禁止该工具：${call.name}"
                         call.name == TOOL_NAME -> "子代理不能再调用 subagent"
                         else -> executeToolDirect(call.name, call.args)
                     }
@@ -596,7 +599,39 @@ internal object SubagentRunner {
                         else -> {}
                     }
                 }
+                // read_image 看图回传（子代理与主循环同一套规则）
+                fun imageOuts(): List<Triple<String, ByteArray, String>> = buildList {
+                    for ((_, out) in outputs) {
+                        val path = toolImagePath(out) ?: continue
+                        val img = readImageFile(path) ?: continue
+                        add(Triple(path, img.first, img.second))
+                    }
+                }
                 when (protocol) {
+                    ProviderProtocol.OpenAiChat -> {
+                        for ((path, bytes, mime) in imageOuts()) {
+                            val b64 = encodeBase64NoWrap(bytes)
+                            val parts = JSONArray()
+                            parts.put(JSONObject().put("type", "text").put("text", "[工具返回的图片] $path"))
+                            parts.put(
+                                JSONObject().put("type", "image_url")
+                                    .put("image_url", JSONObject().put("url", "data:$mime;base64,$b64")),
+                            )
+                            payload.put(JSONObject().put("role", "user").put("content", parts))
+                        }
+                    }
+                    ProviderProtocol.OpenAiResponses -> {
+                        for ((path, bytes, mime) in imageOuts()) {
+                            val b64 = encodeBase64NoWrap(bytes)
+                            val content = JSONArray()
+                            content.put(JSONObject().put("type", "input_text").put("text", "[工具返回的图片] $path"))
+                            content.put(
+                                JSONObject().put("type", "input_image")
+                                    .put("image_url", "data:$mime;base64,$b64"),
+                            )
+                            payload.put(JSONObject().put("role", "user").put("content", content))
+                        }
+                    }
                     ProviderProtocol.AnthropicMessages -> {
                         val content = JSONArray()
                         var idx = 0
@@ -608,6 +643,20 @@ internal object SubagentRunner {
                             idx++
                         }
                         payload.put(JSONObject().put("role", "user").put("content", content))
+                        for ((path, bytes, mime) in imageOuts()) {
+                            val b64 = encodeBase64NoWrap(bytes)
+                            val imgContent = JSONArray()
+                            imgContent.put(JSONObject().put("type", "text").put("text", "[工具返回的图片] $path"))
+                            imgContent.put(
+                                JSONObject().put("type", "image")
+                                    .put(
+                                        "source",
+                                        JSONObject().put("type", "base64")
+                                            .put("media_type", mime).put("data", b64),
+                                    ),
+                            )
+                            payload.put(JSONObject().put("role", "user").put("content", imgContent))
+                        }
                     }
                     ProviderProtocol.Gemini -> {
                         val parts = JSONArray()
@@ -616,6 +665,16 @@ internal object SubagentRunner {
                                 JSONObject().put(
                                     "functionResponse",
                                     JSONObject().put("name", name).put("response", JSONObject().put("output", out)),
+                                ),
+                            )
+                        }
+                        for ((path, bytes, mime) in imageOuts()) {
+                            val b64 = encodeBase64NoWrap(bytes)
+                            parts.put(JSONObject().put("text", "[工具返回的图片] $path"))
+                            parts.put(
+                                JSONObject().put(
+                                    "inlineData",
+                                    JSONObject().put("mimeType", mime).put("data", b64),
                                 ),
                             )
                         }

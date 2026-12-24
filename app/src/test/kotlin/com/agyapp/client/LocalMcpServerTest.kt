@@ -38,11 +38,67 @@ class LocalMcpServerTest {
         assertEquals("agyapp-cards", j.getJSONObject("result").getJSONObject("serverInfo").getString("name"))
     }
 
-    @Test fun toolsList_containsRenderCards() {
+    @Test fun toolsList_containsRenderCardsAndAppTools() {
         val (_, body) = post("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = JSONObject(body).getJSONObject("result").getJSONArray("tools")
-        assertEquals(1, tools.length())
-        assertEquals("render_cards", tools.getJSONObject(0).getString("name"))
+        val names = (0 until tools.length()).map { tools.getJSONObject(it).getString("name") }
+        assertEquals(6, tools.length())
+        assertTrue(names.contains("render_cards"))
+        for (n in listOf("run_command", "read_file", "write_file", "fetch_url", "read_image")) {
+            assertTrue("缺少工具 $n", names.contains(n))
+        }
+        val fetch = (0 until tools.length()).map { tools.getJSONObject(it) }
+            .first { it.getString("name") == "fetch_url" }
+        assertEquals("object", fetch.getJSONObject("inputSchema").getString("type"))
+    }
+
+    @Test fun toolApprovalPolicy_onlyWriteToolsRequireApproval() {
+        assertTrue(LocalMcpServer.requiresApproval("run_command"))
+        assertTrue(LocalMcpServer.requiresApproval("write_file"))
+        assertFalse(LocalMcpServer.requiresApproval("read_file"))
+        assertFalse(LocalMcpServer.requiresApproval("fetch_url"))
+        assertFalse(LocalMcpServer.requiresApproval("read_image"))
+    }
+
+    @Test fun toolsCall_writeToolDeniedByApproval_returnsError() {
+        LocalMcpServer.approvalHook = { _, _ -> false }
+        try {
+            val args = JSONObject().put("cmd", "echo hi")
+            val req = JSONObject().put("jsonrpc", "2.0").put("id", 5).put("method", "tools/call")
+                .put("params", JSONObject().put("name", "run_command").put("arguments", args))
+            val (_, body) = post(req.toString())
+            val result = JSONObject(body).getJSONObject("result")
+            assertTrue(result.getBoolean("isError"))
+            assertTrue(result.getJSONArray("content").getJSONObject(0).getString("text").contains("拒绝"))
+        } finally {
+            LocalMcpServer.approvalHook = null
+        }
+    }
+
+    @Test fun toolsCall_readImage_returnsImageContent() {
+        val f = java.io.File.createTempFile("agy-mcp-test", ".png")
+        f.writeBytes(byteArrayOf(1, 2, 3, 4))
+        try {
+            val args = JSONObject().put("path", f.absolutePath)
+            val req = JSONObject().put("jsonrpc", "2.0").put("id", 6).put("method", "tools/call")
+                .put("params", JSONObject().put("name", "read_image").put("arguments", args))
+            val (_, body) = post(req.toString())
+            val result = JSONObject(body).getJSONObject("result")
+            assertFalse(result.getBoolean("isError"))
+            val content = result.getJSONArray("content")
+            assertEquals("image", content.getJSONObject(1).getString("type"))
+            assertEquals("image/png", content.getJSONObject(1).getString("mimeType"))
+            assertTrue(content.getJSONObject(1).getString("data").isNotEmpty())
+        } finally {
+            f.delete()
+        }
+    }
+
+    @Test fun selfServerConfig_isHttpLoopbackEntry() {
+        val cfg = LocalMcpServer.selfServerConfig(12345)
+        assertEquals("agyapp-cards", cfg.getString("name"))
+        assertEquals("http", cfg.getString("type"))
+        assertEquals("http://127.0.0.1:12345/mcp", cfg.getString("url"))
     }
 
     @Test fun toolsCall_validJson_callsBackAndSucceeds() {
