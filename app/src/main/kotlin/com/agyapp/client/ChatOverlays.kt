@@ -299,7 +299,7 @@ internal fun ChatOverlayHost(
             }
 
             state.renameTarget?.let { target ->
-                val renameState = rememberTextFieldState(target.title)
+                val renameState = rememberTextFieldState(target.customTitle ?: target.title)
                 InputDialog(
                     state = renameState,
                     onDismissRequest = { state.renameTarget = null },
@@ -311,7 +311,8 @@ internal fun ChatOverlayHost(
                         style = CouiButtonStyle.Primary,
                         onClick = {
                             val title = renameState.text.toString().trim()
-                            if (title.isNotEmpty()) s.renameSession(target.id, title)
+                            // 空标题表示恢复自动标题（清除 customTitle）
+                            s.renameSession(target.id, title)
                             state.renameTarget = null
                         },
                     ),

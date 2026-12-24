@@ -153,6 +153,22 @@ internal object SubagentStore {
         return c == 0
     }
 
+    /**
+     * 把子代理定义与任务拼成一条可直接发送的 prompt。
+     * 当前执行通道：在当前会话里用当前后端模型执行，回复作为会话的一条 Turn 回填。
+     */
+    fun dispatchPrompt(def: SubagentDef, task: String): String {
+        val t = task.trim().ifBlank { "请按你的职责给出可直接使用的结论或结果。" }
+        return buildString {
+            append("[子代理任务] 由子代理「").append(def.name).append("」执行")
+            if (def.description.isNotBlank()) append("（").append(def.description.trim()).append("）")
+            append("\n\n[子代理提示词]\n")
+            append(def.body.trim().ifBlank { def.description.trim().ifBlank { def.name } })
+            append("\n\n[任务]\n")
+            append(t)
+        }
+    }
+
     fun allTools(): List<String> = KNOWN_TOOLS
 
     /** 工具的中文说明：列表里显示中文，写入 frontmatter 时用英文 ID。 */

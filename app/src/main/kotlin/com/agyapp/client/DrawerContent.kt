@@ -121,7 +121,8 @@ fun DrawerContent(
 
     val isSearching = query.isNotBlank()
     val matches: (Session) -> Boolean = { sess ->
-        !isSearching || sess.title.contains(query, true) || sess.turns.any { t -> t.text.contains(query, true) }
+        !isSearching || sess.displayTitle().contains(query, true) || sess.title.contains(query, true) ||
+            sess.turns.any { t -> t.text.contains(query, true) }
     }
     // 正常列表只放未归档会话；归档会话永远单独成组，避免展开后和正常会话混在一起认不出来
     val shown = s.sessions.filter { !it.archived && matches(it) }
@@ -597,7 +598,7 @@ private fun DrawerSessionRow(
         iconSize = 18.dp,
         title = {
             Text(
-                text = prefix + item.title.ifBlank { "（无标题）" },
+                text = prefix + item.displayTitle().ifBlank { "（无标题）" },
                 kind = CouiTextKind.ItemTitle,
                 color = when {
                     active -> cs.accent

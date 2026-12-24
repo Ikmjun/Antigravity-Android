@@ -26,6 +26,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
 import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
 
@@ -315,15 +316,31 @@ class RunService : Service() {
                 Intent(ctx, MainActivity::class.java).putExtra("sessionId", sessionId),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            val n = NotificationCompat.Builder(ctx, CHANNEL_DONE)
+            val builder = NotificationCompat.Builder(ctx, CHANNEL_DONE)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
                 .setContentIntent(open)
-                .build()
-            runCatching { nm.notify(DONE_NOTIFICATION_ID, n) }
+            if (!sessionId.isNullOrEmpty()) {
+                // 通知栏直接回复：结果经 DirectReplyReceiver 转发到对应会话继续发送
+                val replyIntent = Intent(ctx, DirectReplyReceiver::class.java)
+                    .setAction(DirectReplyReceiver.ACTION_REPLY)
+                    .putExtra(DirectReplyReceiver.EXTRA_SESSION_ID, sessionId)
+                val replyPi = PendingIntent.getBroadcast(
+                    ctx, 20, replyIntent,
+                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val remoteInput = RemoteInput.Builder(DirectReplyReceiver.KEY_REPLY)
+                    .setLabel("回复")
+                    .build()
+                val replyAction = NotificationCompat.Action.Builder(
+                    android.R.drawable.ic_menu_send, "回复", replyPi,
+                ).addRemoteInput(remoteInput).build()
+                builder.addAction(replyAction)
+            }
+            runCatching { nm.notify(DONE_NOTIFICATION_ID, builder.build()) }
         }
 
         /** 额度偏低的系统通知（复用「回复完成」通道）。没有通知权限时静默跳过。 */

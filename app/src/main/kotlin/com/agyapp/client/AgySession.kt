@@ -586,9 +586,16 @@ class AgySession(internal val context: Context) {
     fun renameSession(id: String, title: String) {
         val idx = sessions.indexOfFirst { it.id == id }
         if (idx >= 0) {
-            sessions[idx] = sessions[idx].copy(title = title, updatedAt = System.currentTimeMillis())
+            val custom = title.trim().ifEmpty { null }
+            sessions[idx] = sessions[idx].copy(customTitle = custom, updatedAt = System.currentTimeMillis())
+            if (sessions[idx].id == currentId) current()?.customTitle = custom
         }
         save()
+    }
+
+    /** 在当前会话里派发一个子代理任务：把定义里的提示词与任务拼成一条 prompt 发送，回复落在当前会话。 */
+    fun runSubagent(def: SubagentDef, task: String) {
+        send(SubagentStore.dispatchPrompt(def, task), emptyList())
     }
 
     fun togglePinSession(id: String) {

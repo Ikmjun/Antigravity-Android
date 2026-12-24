@@ -222,6 +222,9 @@ fun AgyScreen(
         val overlays = remember { ChatOverlayState() }
         val attachments = remember { mutableStateListOf<Uri>() }
         var showAttachMenu by remember { mutableStateOf(false) }
+        var subagentDefs by remember { mutableStateOf<List<SubagentDef>>(emptyList()) }
+        var showSubagentPicker by remember { mutableStateOf(false) }
+        var subagentPicked by remember { mutableStateOf<SubagentDef?>(null) }
         LaunchedEffect(s.vdispShowEvent) {
             if (s.vdispShowEvent > 0) overlays.showVdispCard = true
         }
@@ -430,6 +433,7 @@ fun AgyScreen(
             CouiMenuItem("file", "文件", icon = CouiIcons.Filled.ScanDocument),
             CouiMenuItem("camera", "拍照", icon = CouiIcons.Outlined.Camera),
             CouiMenuItem("paste", "粘贴图片", icon = CouiIcons.Outlined.Photo),
+            CouiMenuItem("subagent", "派发子代理", icon = CouiIcons.Filled.Users),
         )
 
         // 「+」菜单与低版本操作行共用的分发逻辑
@@ -454,6 +458,20 @@ fun AgyScreen(
                         launchCameraTakePicture()
                     } else {
                         cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                }
+                "subagent" -> {
+                    scope.launch {
+                        val host = s.workspaces.getOrNull(s.workIndex)?.host
+                        val defs = withContext(Dispatchers.IO) {
+                            runCatching { SubagentStore.list(ctx, host) }.getOrDefault(emptyList())
+                        }
+                        if (defs.isEmpty()) {
+                            showToast("暂无子代理定义，可在 设置 → 子代理 里新建")
+                        } else {
+                            subagentDefs = defs
+                            showSubagentPicker = true
+                        }
                     }
                 }
                 "paste" -> {
@@ -1171,6 +1189,46 @@ fun AgyScreen(
                             }
                         }
                     }
+                }
+            }
+
+            if (showSubagentPicker) {
+                SingleChoiceDialog(
+                    visible = true,
+                    title = "选择要派发的子代理",
+                    items = subagentDefs.map { CouiSingleChoiceItem(it.name, it.name) },
+                    selectedValue = "",
+                    onItemSelected = { name ->
+                        showSubagentPicker = false
+                        subagentPicked = subagentDefs.firstOrNull { it.name == name }
+                    },
+                    onDismissRequest = { showSubagentPicker = false },
+                )
+            }
+            subagentPicked?.let { def ->
+                androidx.compose.runtime.key(def.name) {
+                    val taskState = rememberTextFieldState("")
+                    InputDialog(
+                        state = taskState,
+                        onDismissRequest = { subagentPicked = null },
+                        title = "派发子代理：${def.name}",
+                        placeholder = "输入要交给它的任务（在当前会话执行）",
+                        dismissAction = CouiDialogAction("取消", onClick = { subagentPicked = null }),
+                        confirmAction = CouiDialogAction(
+                            text = "派发",
+                            style = CouiButtonStyle.Primary,
+                            onClick = {
+                                val task = taskState.text.toString().trim()
+                                if (task.isEmpty()) {
+                                    showToast("请输入任务内容")
+                                } else {
+                                    s.runSubagent(def, task)
+                                    showToast("已派发子代理：${def.name}")
+                                    subagentPicked = null
+                                }
+                            },
+                        ),
+                    )
                 }
             }
 

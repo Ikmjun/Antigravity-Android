@@ -20,6 +20,9 @@ import java.util.UUID
  * 既慢又危险（写一半被杀就全没了）。现在只重写真正变动的那一个会话文件，
  * 并且全部走「写 tmp → rename」的原子替换。
  */
+internal fun Session.displayTitle(): String =
+    customTitle?.trim()?.takeIf { it.isNotEmpty() } ?: title
+
 data class Session(
     val id: String,
     var title: String,
@@ -45,6 +48,8 @@ data class Session(
     var backendSessions: Map<String, String> = emptyMap(),
     /** 每个后端各自的模型选择（backendId → modelId），避免切回某后端时拿到另一个后端的模型名 */
     var backendModels: Map<String, String> = emptyMap(),
+    /** 用户自定义标题（重命名）；null 或空表示沿用自动生成的 title。 */
+    var customTitle: String? = null,
     /**
      * 该会话第一次建 ACP 会话时用的工作区（host 路径），之后永远用它去 session/load。
      * Claude / Gemini / Qwen / Pi 都是按「工作区」分目录存会话的：换了工作区就找不到会话，
@@ -158,6 +163,7 @@ class SessionStore(private val legacyFile: File) {
     private fun fingerprint(s: Session): Int {
         var h = 17
         h = 31 * h + s.title.hashCode()
+        h = 31 * h + (s.customTitle ?: "").hashCode()
         h = 31 * h + (s.agyId ?: "").hashCode()
         h = 31 * h + (s.permission ?: "").hashCode()
         h = 31 * h + (s.model ?: "").hashCode()
@@ -201,6 +207,7 @@ class SessionStore(private val legacyFile: File) {
         return JSONObject()
             .put("id", s.id)
             .put("title", s.title)
+            .put("customTitle", s.customTitle ?: "")
             .put("createdAt", s.createdAt)
             .put("updatedAt", s.updatedAt)
             .put("agyId", s.agyId ?: "")
@@ -253,6 +260,7 @@ class SessionStore(private val legacyFile: File) {
                 buildMap { jo.keys().forEach { k -> jo.optString(k).takeIf { it.isNotEmpty() }?.let { put(k, it) } } }
             } ?: emptyMap(),
             cwdHost = o.optString("cwdHost"),
+            customTitle = o.optString("customTitle").trim().ifEmpty { null },
         )
     }
 

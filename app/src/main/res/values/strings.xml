@@ -8,4 +8,6 @@
     <string name="overlay_virtual_continue">继续</string>
     <string name="overlay_virtual_fullscreen">全屏</string>
     <string name="overlay_virtual_collapse">收起</string>
+    <string name="shortcut_new_chat">新会话</string>
+    <string name="shortcut_new_chat_long">和 AGY 开始新会话</string>
 </resources>

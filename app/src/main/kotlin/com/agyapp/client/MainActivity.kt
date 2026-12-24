@@ -35,6 +35,11 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var composeReady = false
 
+    private var pendingNewChat by mutableStateOf(false)
+
+    private fun wantsNewChat(intent: Intent?): Boolean =
+        intent != null && (intent.action == ACTION_NEW_CHAT || intent.getBooleanExtra("new_chat", false))
+
     private val askNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -50,6 +55,7 @@ class MainActivity : ComponentActivity() {
                 (!session.sessionsLoaded || !session.startupChatReady))
         }
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && wantsNewChat(intent)) pendingNewChat = true
 
         // 请求屏幕支持的最高刷新率（如 120Hz），避免动画或非滑动场景掉回 60Hz
         runCatching {
@@ -77,6 +83,12 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 withFrameNanos { }
                 composeReady = true
+            }
+            LaunchedEffect(session.sessionsLoaded, pendingNewChat) {
+                if (pendingNewChat && session.sessionsLoaded) {
+                    session.newSession()
+                    pendingNewChat = false
+                }
             }
             Box(Modifier.fillMaxSize()) {
             var onboardingDone by remember { mutableStateOf(prefs.getBoolean("onboarding_done", false)) }
@@ -142,9 +154,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val session = (application as AgyApp).session
         intent.getStringExtra("sessionId")?.takeIf { it.isNotEmpty() }?.let {
-            (application as AgyApp).session.select(it)
+            session.select(it)
         }
+        if (wantsNewChat(intent)) {
+            if (session.sessionsLoaded) session.newSession() else pendingNewChat = true
+        }
+    }
+
+    companion object {
+        const val ACTION_NEW_CHAT = "com.agyapp.client.NEW_CHAT"
     }
 
     override fun onStart() {
