@@ -142,6 +142,23 @@ internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
                     }
                 }
             }
+            if (err == null && stopped != "cancelled") {
+                runCatching {
+                    val now = System.currentTimeMillis()
+                    UsageStats.record(
+                        context,
+                        UsageRecord(
+                            ts = now,
+                            backendId = Backends.activeId(context),
+                            backendLabel = Backends.active(context).label,
+                            model = sessionOf(sessionId)?.model?.ifBlank { model }.orEmpty(),
+                            elapsedMs = (now - (ctx?.startedAt ?: now)).coerceAtLeast(0L),
+                            promptChars = ctx?.prompt?.length ?: 0,
+                            replyChars = ctx?.acc?.length ?: 0,
+                        ),
+                    )
+                }
+            }
             updatePendingPerm(null)
             if (ctx != null && ctx.prompt.isNotBlank()) {
                 sessionOf(sessionId)?.let { maybeUpdateAutoTitle(it, ctx.prompt, ctx.acc.toString()) }

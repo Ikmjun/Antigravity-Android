@@ -47,7 +47,6 @@ internal fun AgySession.loadCliSettingsFromPrefs(prefs: android.content.SharedPr
             toolPermission = if (autoApprove) "always-proceed" else "request-review"
         }
         agentMode = prefs.getString("agent_mode", "auto") ?: "auto"
-        selectedAgent = prefs.getString("selected_agent", "") ?: ""
         projectId = prefs.getString("project_id", "") ?: ""
         remoteAgentEnabled = prefs.getBoolean("remote_agent_enabled", false)
         enableTerminalSandbox = prefs.getBoolean("enable_terminal_sandbox", false)
@@ -60,7 +59,6 @@ internal fun AgySession.loadCliSettingsFromPrefs(prefs: android.content.SharedPr
 fun AgySession.updateCliSettings(
         toolPermission: String = this.toolPermission,
         agentMode: String = this.agentMode,
-        selectedAgent: String = this.selectedAgent,
         projectId: String = this.projectId,
         remoteAgentEnabled: Boolean = this.remoteAgentEnabled,
         enableTerminalSandbox: Boolean = this.enableTerminalSandbox,
@@ -71,7 +69,6 @@ fun AgySession.updateCliSettings(
     ) {
         this.toolPermission = toolPermission
         this.agentMode = agentMode
-        this.selectedAgent = selectedAgent.trim()
         this.projectId = projectId.trim()
         this.remoteAgentEnabled = remoteAgentEnabled
         this.enableTerminalSandbox = enableTerminalSandbox
@@ -84,7 +81,6 @@ fun AgySession.updateCliSettings(
         context.getSharedPreferences("agy", 0).edit()
             .putString("tool_permission", this.toolPermission)
             .putString("agent_mode", this.agentMode)
-            .putString("selected_agent", this.selectedAgent)
             .putString("project_id", this.projectId)
             .putBoolean("remote_agent_enabled", this.remoteAgentEnabled)
             .putBoolean("enable_terminal_sandbox", this.enableTerminalSandbox)
@@ -104,7 +100,6 @@ internal fun AgySession.syncCliSettingsToDisk() {
         // 否则全局选「完全权限」时 CLI 自己直接放行，会话级切换就不起作用了。
         val tp = if (toolPermission == "always-proceed") "request-review" else toolPermission
         val am = agentMode
-        val ag = selectedAgent
         val pj = projectId
         val ra = remoteAgentEnabled
         val sandbox = enableTerminalSandbox
@@ -123,7 +118,6 @@ internal fun AgySession.syncCliSettingsToDisk() {
                 }.getOrDefault(JSONObject())
                 root.put("toolPermission", tp)
                 root.put("agentMode", am)
-                if (ag.isNotEmpty()) root.put("agent", ag) else root.remove("agent")
                 if (pj.isNotEmpty()) root.put("project", pj) else root.remove("project")
                 root.put("remoteAgent", ra)
                 root.put("enableTerminalSandbox", sandbox)

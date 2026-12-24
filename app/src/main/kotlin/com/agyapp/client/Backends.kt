@@ -58,16 +58,6 @@ data class OpenAiConfig(
     val configured: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank()
 }
 
-/** 一套 OpenAI 兼容配置（支持多套并存切换）。 */
-data class OpenAiProfile(
-    val id: String = "",
-    val label: String = "",
-    val baseUrl: String = "",
-    val apiKey: String = "",
-    val model: String = "",
-    val protocol: ProviderProtocol = ProviderProtocol.OpenAiChat,
-)
-
 object Backends {
     const val CAP_SYSTEM_PROMPT = "systemPrompt"
     const val CAP_MODELS = "models"
@@ -82,95 +72,6 @@ object Backends {
     private const val KEY_OPENAI_API_KEY = "openai_api_key"
     private const val KEY_OPENAI_MODEL = "openai_model"
     private const val KEY_OPENAI_PROTOCOL = "openai_protocol"
-    private const val KEY_OPENAI_PROFILES = "openai_profiles"
-    private const val KEY_OPENAI_ACTIVE = "openai_active_profile"
-
-    fun listOpenAiProfiles(ctx: Context): List<OpenAiProfile> {
-        val raw = ctx.getSharedPreferences(PREFS, 0).getString(KEY_OPENAI_PROFILES, null).orEmpty()
-        if (raw.isBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optString("id").trim()
-                    if (id.isEmpty()) continue
-                    add(
-                        OpenAiProfile(
-                            id = id,
-                            label = o.optString("label").ifBlank { "未命名配置" },
-                            baseUrl = o.optString("baseUrl"),
-                            apiKey = SecretStore.decrypt(ctx, o.optString("apiKey")),
-                            model = o.optString("model"),
-                            protocol = runCatching { ProviderProtocol.valueOf(o.optString("protocol")) }
-                                .getOrDefault(ProviderProtocol.OpenAiChat),
-                        ),
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    fun saveOpenAiProfiles(ctx: Context, list: List<OpenAiProfile>) {
-        val arr = JSONArray()
-        list.forEach { p ->
-            arr.put(
-                JSONObject()
-                    .put("id", p.id)
-                    .put("label", p.label)
-                    .put("baseUrl", p.baseUrl)
-                    .put("apiKey", if (p.apiKey.isEmpty()) "" else SecretStore.encrypt(ctx, p.apiKey))
-                    .put("model", p.model)
-                    .put("protocol", p.protocol.name),
-            )
-        }
-        ctx.getSharedPreferences(PREFS, 0).edit().putString(KEY_OPENAI_PROFILES, arr.toString()).apply()
-    }
-
-    fun upsertOpenAiProfile(ctx: Context, p: OpenAiProfile): OpenAiProfile {
-        val list = listOpenAiProfiles(ctx).toMutableList()
-        val stored = p.copy(id = p.id.ifBlank { "p_" + System.currentTimeMillis() })
-        val idx = list.indexOfFirst { it.id == stored.id }
-        if (idx >= 0) list[idx] = stored else list.add(stored)
-        saveOpenAiProfiles(ctx, list)
-        return stored
-    }
-
-    fun removeOpenAiProfile(ctx: Context, id: String) {
-        val list = listOpenAiProfiles(ctx).filterNot { it.id == id }
-        saveOpenAiProfiles(ctx, list)
-        if (activeOpenAiProfileId(ctx) == id) {
-            setActiveOpenAiProfileId(ctx, list.firstOrNull()?.id)
-        }
-    }
-
-    fun activeOpenAiProfileId(ctx: Context): String? =
-        ctx.getSharedPreferences(PREFS, 0).getString(KEY_OPENAI_ACTIVE, null)?.takeIf { it.isNotBlank() }
-
-    fun setActiveOpenAiProfileId(ctx: Context, id: String?) {
-        val e = ctx.getSharedPreferences(PREFS, 0).edit()
-        if (id.isNullOrBlank()) e.remove(KEY_OPENAI_ACTIVE) else e.putString(KEY_OPENAI_ACTIVE, id)
-        e.apply()
-    }
-
-    /** 旧版单条配置自动迁移成一条默认 profile。 */
-    private fun ensureOpenAiProfiles(ctx: Context) {
-        if (listOpenAiProfiles(ctx).isNotEmpty()) return
-        val sp = ctx.getSharedPreferences(PREFS, 0)
-        val base = sp.getString(KEY_OPENAI_BASE_URL, null).orEmpty()
-        if (base.isBlank()) return
-        val p = OpenAiProfile(
-            id = "default",
-            label = "默认配置",
-            baseUrl = base,
-            apiKey = SecretStore.decrypt(ctx, sp.getString(KEY_OPENAI_API_KEY, null).orEmpty()),
-            model = sp.getString(KEY_OPENAI_MODEL, null).orEmpty(),
-            protocol = runCatching { ProviderProtocol.valueOf(sp.getString(KEY_OPENAI_PROTOCOL, null).orEmpty()) }
-                .getOrDefault(ProviderProtocol.OpenAiChat),
-        )
-        saveOpenAiProfiles(ctx, listOf(p))
-        setActiveOpenAiProfileId(ctx, p.id)
-    }
 
     fun openAiConfig(ctx: Context): OpenAiConfig {
         ProviderStore.migrateLegacyIfNeeded(ctx)
@@ -183,10 +84,6 @@ object Backends {
                 protocol = provider.protocol,
             )
         }
-        ensureOpenAiProfiles(ctx)
-        val profiles = listOpenAiProfiles(ctx)
-        val active = profiles.firstOrNull { it.id == activeOpenAiProfileId(ctx) } ?: profiles.firstOrNull()
-        if (active != null) return OpenAiConfig(active.baseUrl, active.apiKey, active.model, active.protocol)
         val sp = ctx.getSharedPreferences(PREFS, 0)
         return OpenAiConfig(
             baseUrl = sp.getString(KEY_OPENAI_BASE_URL, null).orEmpty(),
@@ -205,17 +102,31 @@ object Backends {
             .putString(KEY_OPENAI_MODEL, c.model)
             .putString(KEY_OPENAI_PROTOCOL, c.protocol.name)
             .apply()
-        val list = listOpenAiProfiles(ctx).toMutableList()
-        if (list.isNotEmpty()) {
-            val id = activeOpenAiProfileId(ctx).takeIf { aid -> list.any { it.id == aid } } ?: list.first().id
-            val idx = list.indexOfFirst { it.id == id }
-            if (idx >= 0) {
-                list[idx] = list[idx].copy(baseUrl = c.baseUrl, apiKey = c.apiKey, model = c.model, protocol = c.protocol)
-                saveOpenAiProfiles(ctx, list)
-                setActiveOpenAiProfileId(ctx, id)
-            }
-        }
     }
+
+    /** 执行一条短命令并读 stdout；带硬超时，避免 CLI 不退出把界面卡死。 */
+    private fun execShellWithTimeout(cmd: String, timeoutSec: Long = 15): Pair<Int, String> = runCatching {
+        val p = RuntimeEnv.exec(cmd)
+        val out = StringBuilder()
+        val t = Thread {
+            runCatching {
+                p.inputStream.bufferedReader().use { r ->
+                    while (true) {
+                        val line = r.readLine() ?: break
+                        out.append(line).append('\n')
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val done = p.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)
+        if (!done) {
+            runCatching { p.destroyForcibly() }
+            t.interrupt()
+            return (-9) to out.toString()
+        }
+        t.join(800)
+        p.exitValue() to out.toString()
+    }.getOrDefault(-1 to "")
 
     private fun linuxExec(ctx: Context, cmd: String, timeoutSec: Long = 30): String {
         val runner = runCatching { ensureLinuxRunner(ctx) }.getOrDefault("")
@@ -224,7 +135,7 @@ object Backends {
         } else {
             "/data/local/tmp/agy/agy-linux.sh /bin/sh -c " + shq(cmd)
         }
-        val (_, out) = SubagentStore.execWithTimeout(full, timeoutSec)
+        val (_, out) = execShellWithTimeout(full, timeoutSec)
         return out.trim()
     }
 

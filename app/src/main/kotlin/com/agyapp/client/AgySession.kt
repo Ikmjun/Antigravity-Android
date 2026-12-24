@@ -105,6 +105,7 @@ internal class RunCtx(
     val prompt: String = "",
     var imageFiles: List<Pair<String, String>> = emptyList(),
     val retried: Boolean = false,
+    val startedAt: Long = System.currentTimeMillis(),
 ) {
     val acc = StringBuilder()
     val thoughtAcc = StringBuilder()
@@ -249,7 +250,6 @@ class AgySession(internal val context: Context) {
     // CLI settings.json 同步配置
     var toolPermission by mutableStateOf("request-review")
     var agentMode by mutableStateOf("auto")
-    var selectedAgent by mutableStateOf("")
     var projectId by mutableStateOf("")
     var remoteAgentEnabled by mutableStateOf(false)
     var enableTerminalSandbox by mutableStateOf(false)

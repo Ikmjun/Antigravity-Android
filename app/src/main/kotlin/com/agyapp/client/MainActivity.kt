@@ -8,6 +8,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import android.content.Intent
 import android.os.Bundle
 import androidx.compose.animation.AnimatedContent
@@ -55,6 +58,7 @@ class MainActivity : ComponentActivity() {
                 (!session.sessionsLoaded || !session.startupChatReady))
         }
         super.onCreate(savedInstanceState)
+        registerShortcuts()
         if (savedInstanceState == null && wantsNewChat(intent)) pendingNewChat = true
 
         // 请求屏幕支持的最高刷新率（如 120Hz），避免动画或非滑动场景掉回 60Hz
@@ -148,6 +152,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
             }
+        }
+    }
+
+
+    /** 用运行时包名注册「新会话」动态快捷方式，主版/自改版等变体各归各的包。 */
+    private fun registerShortcuts() {
+        runCatching {
+            val info = ShortcutInfoCompat.Builder(this, "new_chat")
+                .setShortLabel(getString(R.string.shortcut_new_chat))
+                .setLongLabel(getString(R.string.shortcut_new_chat_long))
+                .setIcon(IconCompat.createWithResource(this, R.mipmap.ic_launcher))
+                .setIntent(
+                    Intent(this, MainActivity::class.java)
+                        .setAction(ACTION_NEW_CHAT)
+                        .putExtra("new_chat", true),
+                )
+                .setCategories(setOf("android.shortcut.conversation"))
+                .build()
+            ShortcutManagerCompat.setDynamicShortcuts(this, listOf(info))
         }
     }
 
