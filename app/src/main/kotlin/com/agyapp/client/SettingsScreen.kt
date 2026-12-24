@@ -125,7 +125,7 @@ internal enum class SettingsPage(val title: String, val depth: Int = 1) {
     Advanced("高级"),
     Flows("录制脚本"),
     PromptTemplates("输入模板"),
-    OpenAiCompat("自定义 OpenAI 兼容"),
+    OpenAiCompat("模型提供商"),
     About("关于应用"),
 }
 

@@ -1,0 +1,265 @@
+package com.agyapp.client
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 模型提供商协议类型。 */
+enum class ProviderProtocol(val label: String) {
+    OpenAiChat("OpenAI Chat"),
+    OpenAiResponses("OpenAI Responses"),
+    AnthropicMessages("Anthropic Messages"),
+    Gemini("Gemini Interactions"),
+}
+
+/** 一个模型提供商（内置或自定义）。 */
+data class ProviderDef(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val protocol: ProviderProtocol,
+    val models: List<String>,
+    val builtin: Boolean = true,
+    val badge: String = "",
+    val badgeColor: Long = 0xFF3A3A3C,
+)
+
+/** models.dev 目录里的一条提供商。 */
+data class ModelsDevProvider(
+    val id: String,
+    val name: String,
+    val api: String,
+    val models: List<String>,
+)
+
+/** 模型提供商的本地存储与 16 家内置定义（API Key / 模型选择 / 当前 provider 都在 prefs \"agy\"）。 */
+object ProviderStore {
+    private const val PREFS = "agy"
+    private const val KEY_CUSTOM = "providers_custom"
+    private const val KEY_ACTIVE = "provider_active"
+    private const val KEY_KEY_PREFIX = "provider_key_"
+    private const val KEY_MODEL_PREFIX = "provider_model_"
+    private const val KEY_MODELS_PREFIX = "provider_models_"
+
+    fun builtin(): List<ProviderDef> = listOf(
+        ProviderDef("openai", "OpenAI", "https://api.openai.com/v1", ProviderProtocol.OpenAiResponses,
+            listOf("gpt-5", "gpt-5-mini", "o4-mini"), badge = "O", badgeColor = 0xFF10A37F),
+        ProviderDef("anthropic", "Anthropic", "https://api.anthropic.com", ProviderProtocol.AnthropicMessages,
+            listOf("claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5", "claude-3-7-sonnet", "claude-3-5-haiku"), badge = "A", badgeColor = 0xFFD97757),
+        ProviderDef("dashscope", "阿里百炼", "https://dashscope.aliyuncs.com/compatible-mode/v1", ProviderProtocol.OpenAiChat,
+            listOf("qwen3-max", "qwen3-coder-plus", "qwen-plus", "qwen-turbo", "qwen-vl-max", "qwen2.5-72b-instruct", "qwq-plus"), badge = "阿", badgeColor = 0xFF615CED),
+        ProviderDef("deepseek", "DeepSeek", "https://api.deepseek.com", ProviderProtocol.OpenAiChat,
+            listOf("deepseek-chat", "deepseek-reasoner"), badge = "D", badgeColor = 0xFF4D6BFE),
+        ProviderDef("kimi", "Kimi", "https://api.moonshot.cn/v1", ProviderProtocol.OpenAiChat,
+            listOf("kimi-k2-0905-preview", "moonshot-v1-128k"), badge = "K", badgeColor = 0xFF111111),
+        ProviderDef("mimo", "MiMo", "https://api.xiaomimimo.com/v1", ProviderProtocol.OpenAiChat,
+            listOf("mimo-v2-flash", "mimo-v2-pro", "mimo-v2-vl", "mimo-v2-thinking"), badge = "M", badgeColor = 0xFF1F1F1F),
+        ProviderDef("minimax", "MiniMax", "https://api.minimaxi.com/v1", ProviderProtocol.OpenAiChat,
+            listOf("MiniMax-M2"), badge = "Mi", badgeColor = 0xFFE5484D),
+        ProviderDef("stepfun", "StepFun", "https://api.stepfun.com/v1", ProviderProtocol.OpenAiChat,
+            listOf("step-3", "step-2-16k"), badge = "S", badgeColor = 0xFF111111),
+        ProviderDef("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", ProviderProtocol.OpenAiChat,
+            emptyList(), badge = "硅", badgeColor = 0xFF6D4AFF),
+        ProviderDef("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", ProviderProtocol.OpenAiChat,
+            emptyList(), badge = "O", badgeColor = 0xFF222222),
+        ProviderDef("xai", "xAI", "https://api.x.ai/v1", ProviderProtocol.OpenAiChat,
+            emptyList(), badge = "x", badgeColor = 0xFF111111),
+        ProviderDef("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta", ProviderProtocol.Gemini,
+            listOf("gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro-preview", "gemini-3-pro-preview", "gemini-3-flash"), badge = "G", badgeColor = 0xFF4285F4),
+        ProviderDef("volcengine", "火山方舟", "https://ark.cn-beijing.volces.com/api/v3", ProviderProtocol.OpenAiResponses,
+            listOf("doubao-seed-1-6", "doubao-seed-1-6-flash", "doubao-1-5-pro-32k", "kimi-k2-250711"), badge = "火", badgeColor = 0xFF3370FF),
+        ProviderDef("zhipu", "智谱 AI", "https://open.bigmodel.cn/api/v1", ProviderProtocol.OpenAiResponses,
+            listOf("glm-4.6", "glm-4.5", "glm-4.5-air", "glm-4.5v"), badge = "Z", badgeColor = 0xFF111111),
+        ProviderDef("tencent", "腾讯混元", "https://tokenhub.tencentmaas.com/v1", ProviderProtocol.OpenAiResponses,
+            listOf("hunyuan-turbos-latest", "hunyuan-t1-latest"), badge = "腾", badgeColor = 0xFF2B5FF0),
+        ProviderDef("qianfan", "百度千帆", "https://qianfan.baidubce.com/v2", ProviderProtocol.OpenAiChat,
+            listOf("ernie-4.5-turbo-128k", "ernie-x1-32k"), badge = "q", badgeColor = 0xFF2468F2),
+    )
+
+    private fun sp(ctx: Context) = ctx.getSharedPreferences(PREFS, 0)
+
+    fun customProviders(ctx: Context): List<ProviderDef> {
+        val raw = sp(ctx).getString(KEY_CUSTOM, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim()
+                    if (id.isEmpty()) continue
+                    val modelsArr = o.optJSONArray("models")
+                    val models = buildList {
+                        if (modelsArr != null) for (j in 0 until modelsArr.length()) {
+                            val m = modelsArr.optString(j).trim()
+                            if (m.isNotEmpty()) add(m)
+                        }
+                    }
+                    add(
+                        ProviderDef(
+                            id = id,
+                            name = o.optString("name").ifBlank { "自定义提供商" },
+                            baseUrl = o.optString("baseUrl"),
+                            protocol = runCatching { ProviderProtocol.valueOf(o.optString("protocol")) }
+                                .getOrDefault(ProviderProtocol.OpenAiChat),
+                            models = models,
+                            builtin = false,
+                            badge = o.optString("badge").ifBlank { o.optString("name").take(1).ifBlank { "?" } },
+                            badgeColor = o.optLong("badgeColor", 0xFF5A5A5E),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomProviders(ctx: Context, list: List<ProviderDef>) {
+        val arr = JSONArray()
+        list.filter { !it.builtin }.forEach { p ->
+            val models = JSONArray()
+            p.models.forEach { models.put(it) }
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("baseUrl", p.baseUrl)
+                    .put("protocol", p.protocol.name)
+                    .put("models", models)
+                    .put("badge", p.badge)
+                    .put("badgeColor", p.badgeColor),
+            )
+        }
+        sp(ctx).edit().putString(KEY_CUSTOM, arr.toString()).apply()
+    }
+
+    fun allProviders(ctx: Context): List<ProviderDef> = builtin() + customProviders(ctx)
+
+    fun addCustomProvider(
+        ctx: Context,
+        name: String,
+        baseUrl: String,
+        protocol: ProviderProtocol = ProviderProtocol.OpenAiChat,
+        models: List<String> = emptyList(),
+    ): ProviderDef {
+        val cleanName = name.trim().ifBlank { "自定义提供商" }
+        val cleanUrl = baseUrl.trim()
+        val id = "custom-" + Integer.toHexString(cleanUrl.hashCode()) + "-" + System.currentTimeMillis()
+        val p = ProviderDef(
+            id = id,
+            name = cleanName,
+            baseUrl = cleanUrl,
+            protocol = protocol,
+            models = models,
+            builtin = false,
+            badge = cleanName.take(1).ifBlank { "?" },
+            badgeColor = 0xFF5A5A5E,
+        )
+        saveCustomProviders(ctx, customProviders(ctx) + p)
+        if (models.isNotEmpty()) setCachedModels(ctx, id, models)
+        return p
+    }
+
+    fun removeCustomProvider(ctx: Context, id: String) {
+        saveCustomProviders(ctx, customProviders(ctx).filterNot { it.id == id })
+        val e = sp(ctx).edit()
+        e.remove(KEY_KEY_PREFIX + id)
+        e.remove(KEY_MODEL_PREFIX + id)
+        e.remove(KEY_MODELS_PREFIX + id)
+        if (sp(ctx).getString(KEY_ACTIVE, null) == id) e.remove(KEY_ACTIVE)
+        e.apply()
+    }
+
+    /** 当前选中的提供商 id；没存过时按已配置的 OpenAI 兼容 baseUrl 反查，再回落 deepseek。 */
+    fun activeProviderId(ctx: Context): String {
+        val stored = sp(ctx).getString(KEY_ACTIVE, null).orEmpty()
+        if (stored.isNotBlank()) {
+            if (allProviders(ctx).any { it.id == stored }) return stored
+        }
+        val cfgUrl = runCatching { Backends.openAiConfig(ctx).baseUrl }.getOrDefault("").trimEnd('/')
+        if (cfgUrl.isNotBlank()) {
+            allProviders(ctx).firstOrNull { it.baseUrl.trimEnd('/') == cfgUrl }?.let { return it.id }
+        }
+        return "deepseek"
+    }
+
+    fun setActiveProviderId(ctx: Context, id: String?) {
+        val e = sp(ctx).edit()
+        if (id.isNullOrBlank()) e.remove(KEY_ACTIVE) else e.putString(KEY_ACTIVE, id)
+        e.apply()
+    }
+
+    fun apiKey(ctx: Context, id: String): String = sp(ctx).getString(KEY_KEY_PREFIX + id, null).orEmpty()
+
+    fun setApiKey(ctx: Context, id: String, key: String) {
+        sp(ctx).edit().putString(KEY_KEY_PREFIX + id, key.trim()).apply()
+    }
+
+    fun chosenModel(ctx: Context, id: String): String {
+        val stored = sp(ctx).getString(KEY_MODEL_PREFIX + id, null).orEmpty()
+        if (stored.isNotBlank()) return stored
+        return allProviders(ctx).firstOrNull { it.id == id }?.models?.firstOrNull().orEmpty()
+    }
+
+    fun setChosenModel(ctx: Context, id: String, model: String) {
+        sp(ctx).edit().putString(KEY_MODEL_PREFIX + id, model.trim()).apply()
+    }
+
+    fun cachedModels(ctx: Context, id: String): List<String> {
+        val raw = sp(ctx).getString(KEY_MODELS_PREFIX + id, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val m = arr.optString(i).trim()
+                    if (m.isNotEmpty()) add(m)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun setCachedModels(ctx: Context, id: String, list: List<String>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        sp(ctx).edit().putString(KEY_MODELS_PREFIX + id, arr.toString()).apply()
+    }
+
+    fun modelsFor(ctx: Context, id: String): List<String> =
+        cachedModels(ctx, id).ifEmpty { allProviders(ctx).firstOrNull { it.id == id }?.models ?: emptyList() }
+
+    /** 拉 models.dev 社区目录（https://models.dev/api.json）。调用方负责切到后台线程。 */
+    fun fetchModelsDev(s: AgySession): List<ModelsDevProvider> {
+        val conn = s.openHttpConnection("https://models.dev/api.json")
+        try {
+            conn.connectTimeout = 15000
+            conn.readTimeout = 20000
+            conn.setRequestProperty("Accept", "application/json")
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val root = JSONObject(body)
+            val out = ArrayList<ModelsDevProvider>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val o = root.optJSONObject(id) ?: continue
+                val modelsObj = o.optJSONObject("models")
+                val models = buildList {
+                    if (modelsObj != null) {
+                        val mk = modelsObj.keys()
+                        while (mk.hasNext()) add(mk.next())
+                    }
+                }
+                out.add(
+                    ModelsDevProvider(
+                        id = id,
+                        name = o.optString("name").ifBlank { id },
+                        api = o.optString("api").ifBlank { "" },
+                        models = models,
+                    ),
+                )
+            }
+            return out.sortedBy { it.name.lowercase() }
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }
+}

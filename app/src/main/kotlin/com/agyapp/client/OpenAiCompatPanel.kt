@@ -3,235 +3,172 @@ package com.agyapp.client
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
-import com.itos.coui.dialog.InputDialog
+import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
+import com.itos.coui.layout.Item
+import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.textfield.TextField
+import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
 
 /**
- * 「AI 后端」下的二级页面：自定义 OpenAI 兼容后端（直接调用 Base URL 的 /chat/completions，流式）。
- * 支持多套配置保存切换、拉取模型列表。
+ * 「AI 后端」下的二级页面：模型提供商。
+ * 搜索、新增（自定义 / models.dev）、16 家内置提供商列表、设当前、配置 API Key 与模型。
  */
 @Composable
 internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
-    val initialCfg = remember { Backends.openAiConfig(ctx) }
-    var profiles by remember { mutableStateOf(Backends.listOpenAiProfiles(ctx)) }
-    var editingId by remember {
-        mutableStateOf(
-            profiles.firstOrNull { it.id == Backends.activeOpenAiProfileId(ctx) }?.id
-                ?: profiles.firstOrNull()?.id.orEmpty(),
-        )
-    }
-    var label by remember { mutableStateOf(profiles.firstOrNull { it.id == editingId }?.label ?: "默认配置") }
-    var baseUrl by remember { mutableStateOf(initialCfg.baseUrl) }
-    var apiKey by remember { mutableStateOf(initialCfg.apiKey) }
-    var modelName by remember { mutableStateOf(initialCfg.model) }
-    var models by remember { mutableStateOf<List<String>>(emptyList()) }
-    var fetching by remember { mutableStateOf(false) }
-    var showSaveAs by remember { mutableStateOf(false) }
-    var pendingDelete by remember { mutableStateOf<OpenAiProfile?>(null) }
+    var refresh by remember { mutableStateOf(0) }
+    var query by remember { mutableStateOf("") }
+    var showAddCustom by remember { mutableStateOf(false) }
+    var configTarget by remember { mutableStateOf<ProviderDef?>(null) }
+    var pendingDelete by remember { mutableStateOf<ProviderDef?>(null) }
+    var showModelsDev by remember { mutableStateOf(false) }
+    var mdLoading by remember { mutableStateOf(false) }
+    var mdError by remember { mutableStateOf<String?>(null) }
+    var mdList by remember { mutableStateOf<List<ModelsDevProvider>>(emptyList()) }
 
-    fun saveCurrent(newLabel: String? = null, forceNew: Boolean = false) {
-        val existing = profiles.firstOrNull { it.id == editingId }
-        val id = if (forceNew) "" else existing?.id.orEmpty()
-        val p = OpenAiProfile(
-            id = id,
-            label = newLabel?.trim()?.ifBlank { null } ?: label.trim().ifBlank { "配置 ${profiles.size + 1}" },
-            baseUrl = baseUrl.trim(),
-            apiKey = apiKey.trim(),
-            model = modelName.trim(),
-        )
-        val saved = Backends.upsertOpenAiProfile(ctx, p)
-        Backends.setActiveOpenAiProfileId(ctx, saved.id)
-        Backends.saveOpenAiConfig(ctx, OpenAiConfig(saved.baseUrl, saved.apiKey, saved.model))
-        profiles = Backends.listOpenAiProfiles(ctx)
-        editingId = saved.id
-        label = saved.label
+    fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+
+    fun activate(p: ProviderDef, key: String, model: String) {
+        ProviderStore.setApiKey(ctx, p.id, key)
+        ProviderStore.setChosenModel(ctx, p.id, model)
+        if (p.protocol != ProviderProtocol.OpenAiChat) {
+            toast("该协议暂未接入，仅 OpenAI Chat 可设为当前")
+            refresh++
+            return
+        }
+        ProviderStore.setActiveProviderId(ctx, p.id)
+        Backends.saveOpenAiConfig(ctx, OpenAiConfig(p.baseUrl, key.trim(), model.trim()))
+        s.switchBackend(Backends.OPENAI_ID)
+        toast("已切换到 ${p.name}")
+        refresh++
+    }
+
+    fun onPickProvider(p: ProviderDef) {
+        if (p.protocol != ProviderProtocol.OpenAiChat) {
+            toast("该协议暂未接入，仅 OpenAI Chat 可设为当前")
+            return
+        }
+        val key = ProviderStore.apiKey(ctx, p.id)
+        val model = ProviderStore.chosenModel(ctx, p.id)
+        if (key.isBlank() || model.isBlank()) {
+            configTarget = p
+        } else {
+            activate(p, key, model)
+        }
+    }
+
+    fun startModelsDevFetch() {
+        mdLoading = true
+        mdError = null
+        mdList = emptyList()
+        Thread {
+            val r = runCatching { ProviderStore.fetchModelsDev(s) }
+            Handler(Looper.getMainLooper()).post {
+                mdLoading = false
+                r.onSuccess { mdList = it }
+                    .onFailure { mdError = it.message ?: "未知错误" }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    val all = remember(refresh) { ProviderStore.allProviders(ctx) }
+    val activeId = remember(refresh) { ProviderStore.activeProviderId(ctx) }
+    val list = all.filter {
+        query.isBlank() || it.name.contains(query, true) || it.baseUrl.contains(query, true)
     }
 
     SettingsLazyList(pad) {
-        if (profiles.isNotEmpty()) {
-            item {
-                Group(title = "已保存配置（${profiles.size}）", footer = "点击切换配置到表单；删除只移除这条保存的配置。") {
-                    profiles.forEachIndexed { idx, p ->
-                        if (idx > 0) com.itos.coui.layout.Divider()
-                        val isEditing = p.id == editingId
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable {
-                                    editingId = p.id
-                                    label = p.label
-                                    baseUrl = p.baseUrl
-                                    apiKey = p.apiKey
-                                    modelName = p.model
-                                    Backends.setActiveOpenAiProfileId(ctx, p.id)
-                                    Backends.saveOpenAiConfig(ctx, OpenAiConfig(p.baseUrl, p.apiKey, p.model))
-                                }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = (if (isEditing) "✓ " else "") + p.label,
-                                    kind = CouiTextKind.ItemTitle,
-                                    color = if (isEditing) cs.accent else cs.onSurface,
-                                )
-                                Text(
-                                    text = listOf(p.model.ifBlank { "未填模型" }, p.baseUrl).joinToString(" · "),
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = cs.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                text = "删除",
-                                kind = CouiTextKind.ItemValue,
-                                color = CouiDestructive,
-                                modifier = Modifier
-                                    .clickable { pendingDelete = p }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                }
+        item {
+            UnderlinedTextField(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "搜索提供商",
+                clearable = query.isNotEmpty(),
+            )
+        }
+        item {
+            Group(title = "新增提供商") {
+                Item(
+                    title = { Text(text = "添加自定义提供商", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    summary = {
+                        Text(text = "支持 Messages、Responses、Chat 与 Gemini 协议", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                    },
+                    trailing = {},
+                    onClick = { showAddCustom = true },
+                )
+                Divider()
+                Item(
+                    title = { Text(text = "从 models.dev 添加", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    summary = {
+                        Text(text = "浏览 models.dev 社区目录并选择模型", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                    },
+                    trailing = {},
+                    onClick = {
+                        showModelsDev = true
+                        startModelsDevFetch()
+                    },
+                )
             }
         }
         item {
-            Group(
-                title = "自定义 OpenAI 兼容",
-                footer = "直接调用 Base URL 的 /chat/completions（流式），支持工具调用；不需要安装 CLI 或 Linux 环境；API Key 只保存在本机。",
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TextField(
-                        value = label,
-                        onValueChange = { label = it },
-                        title = "配置名称",
-                        placeholder = "例如 DeepSeek / 本地 Ollama",
-                        modifier = Modifier.fillMaxWidth(),
+            Group(title = "已启用（${list.size}）") {
+                if (list.isEmpty()) {
+                    Item(
+                        title = {
+                            Text(text = "没有匹配的提供商", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                        },
+                        trailing = {},
                     )
-                    TextField(
-                        value = baseUrl,
-                        onValueChange = { baseUrl = it },
-                        title = "Base URL",
-                        placeholder = "https://api.openai.com/v1",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        title = "API Key",
-                        placeholder = "sk-...",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TextField(
-                        value = modelName,
-                        onValueChange = { modelName = it },
-                        title = "模型名",
-                        placeholder = "gpt-4o-mini / deepseek-chat …",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(
-                            text = if (fetching) "拉取中…" else "拉取模型列表",
-                            style = CouiButtonStyle.Secondary,
-                            modifier = Modifier.weight(1f),
-                            enabled = baseUrl.trim().isNotEmpty() && !fetching,
-                            onClick = {
-                                fetching = true
-                                Thread {
-                                    val r = runCatching {
-                                        fetchOpenAiModels(s, OpenAiConfig(baseUrl.trim(), apiKey.trim(), modelName.trim()))
-                                    }
-                                    Handler(Looper.getMainLooper()).post {
-                                        fetching = false
-                                        r.onSuccess { list ->
-                                            models = list
-                                            if (list.isEmpty()) Toast.makeText(ctx, "接口未返回模型", Toast.LENGTH_SHORT).show()
-                                        }.onFailure {
-                                            Toast.makeText(ctx, "拉取失败：${it.message ?: "未知错误"}", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }.apply { isDaemon = true }.start()
-                            },
-                        )
-                        Button(
-                            text = "另存为新配置",
-                            style = CouiButtonStyle.Secondary,
-                            modifier = Modifier.weight(1f),
-                            enabled = baseUrl.trim().isNotEmpty(),
-                            onClick = { showSaveAs = true },
-                        )
-                    }
-                    if (models.isNotEmpty()) {
-                        Text(
-                            text = "点选模型（${models.size}）",
-                            kind = CouiTextKind.GroupFooter,
-                            color = cs.onSurfaceVariant,
-                        )
-                        Column(Modifier.fillMaxWidth()) {
-                            models.take(60).forEach { m ->
-                                Text(
-                                    text = (if (m == modelName) "✓ " else "") + m,
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = if (m == modelName) cs.accent else cs.onSurface,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { modelName = m }
-                                        .padding(vertical = 5.dp),
-                                )
-                            }
-                        }
-                    }
-                    if (s.backendId == Backends.OPENAI_ID) {
-                        Text(text = "当前正在使用 OpenAI 兼容后端", kind = CouiTextKind.GroupFooter, color = cs.accent)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(
-                            text = "保存",
-                            style = CouiButtonStyle.Secondary,
-                            modifier = Modifier.weight(1f),
-                            enabled = baseUrl.isNotBlank(),
-                            onClick = {
-                                saveCurrent()
-                                Toast.makeText(ctx, "已保存 OpenAI 兼容配置", Toast.LENGTH_SHORT).show()
-                            },
-                        )
-                        Button(
-                            text = if (s.backendId == Backends.OPENAI_ID) "使用中" else "保存并使用",
-                            style = CouiButtonStyle.Primary,
-                            modifier = Modifier.weight(1f),
-                            enabled = baseUrl.trim().isNotEmpty() && apiKey.trim().isNotEmpty() && modelName.trim().isNotEmpty(),
-                            onClick = {
-                                saveCurrent()
-                                s.switchBackend(Backends.OPENAI_ID)
-                                Toast.makeText(ctx, "已切换到 OpenAI 兼容", Toast.LENGTH_SHORT).show()
-                            },
+                } else {
+                    list.forEachIndexed { idx, p ->
+                        if (idx > 0) Divider()
+                        ProviderRow(
+                            p = p,
+                            isActive = p.id == activeId,
+                            activeAccent = cs.accent,
+                            onSurface = cs.onSurface,
+                            onSurfaceVariant = cs.onSurfaceVariant,
+                            onClick = { onPickProvider(p) },
+                            onSettings = { configTarget = p },
                         )
                     }
                 }
@@ -239,39 +176,401 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
         }
     }
 
-    if (showSaveAs) {
-        val nameState = rememberTextFieldState()
-        InputDialog(
-            state = nameState,
-            onDismissRequest = { showSaveAs = false },
-            title = "另存为新配置",
-            placeholder = "输入新配置名称",
-            dismissAction = CouiDialogAction("取消", onClick = { showSaveAs = false }),
-            confirmAction = CouiDialogAction(
-                text = "保存",
-                style = CouiButtonStyle.Primary,
-                onClick = {
-                    val name = nameState.text.toString().trim()
-                    saveCurrent(newLabel = name.ifBlank { "新配置" }, forceNew = true)
-                    showSaveAs = false
-                    Toast.makeText(ctx, "已另存为新配置", Toast.LENGTH_SHORT).show()
-                },
-            ),
+    if (showAddCustom) {
+        AddCustomProviderDialog(
+            onDismiss = { showAddCustom = false },
+            onAdd = { name, url, proto, key, models ->
+                val p = ProviderStore.addCustomProvider(ctx, name, url, proto, models)
+                if (key.isNotBlank()) ProviderStore.setApiKey(ctx, p.id, key)
+                showAddCustom = false
+                refresh++
+                toast("已添加 ${p.name}")
+                onPickProvider(p)
+            },
+        )
+    }
+
+    configTarget?.let { p ->
+        ProviderConfigDialog(
+            s = s,
+            p = p,
+            onDismiss = { configTarget = null },
+            onSave = { key, model ->
+                configTarget = null
+                activate(p, key, model)
+            },
+            onRequestDelete = if (!p.builtin) {
+                {
+                    configTarget = null
+                    pendingDelete = p
+                }
+            } else null,
         )
     }
 
     pendingDelete?.let { target ->
         Dialog(
             onDismissRequest = { pendingDelete = null },
-            title = "删除配置",
-            message = "确定删除「${target.label}」吗？",
+            title = "删除提供商",
+            message = "确定删除「${target.name}」吗？它的 API Key 与模型选择也会一并移除。",
             dismissAction = CouiDialogAction("取消", onClick = { pendingDelete = null }),
             confirmAction = dangerAction(text = "删除") {
-                Backends.removeOpenAiProfile(ctx, target.id)
-                profiles = Backends.listOpenAiProfiles(ctx)
-                if (editingId == target.id) editingId = profiles.firstOrNull()?.id.orEmpty()
+                ProviderStore.removeCustomProvider(ctx, target.id)
+                if (s.backendId == Backends.OPENAI_ID && ProviderStore.activeProviderId(ctx) != target.id) {
+                    // 当前后端若指向被删 provider，保持运行时配置不变
+                }
                 pendingDelete = null
+                refresh++
+                toast("已删除 ${target.name}")
             },
         )
+    }
+
+    if (showModelsDev) {
+        Dialog(
+            onDismissRequest = { showModelsDev = false },
+            title = "从 models.dev 添加",
+            dismissAction = CouiDialogAction("关闭", onClick = { showModelsDev = false }),
+            confirmAction = CouiDialogAction(
+                text = "完成",
+                style = CouiButtonStyle.Primary,
+                onClick = { showModelsDev = false },
+            ),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    mdLoading -> Text(text = "正在拉取 models.dev 目录…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                    mdError != null -> {
+                        Text(text = "拉取失败：${mdError}", kind = CouiTextKind.ItemSummary, color = CouiDestructive)
+                        Button(
+                            text = "重试",
+                            style = CouiButtonStyle.Secondary,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { startModelsDevFetch() },
+                        )
+                    }
+                    mdList.isEmpty() -> Text(text = "没有可用条目", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                    else -> Column(
+                        Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    ) {
+                        mdList.forEachIndexed { idx, md ->
+                            if (idx > 0) Divider()
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = md.name,
+                                        kind = CouiTextKind.ItemTitle,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${md.models.size} 个模型 · ${md.api.ifBlank { "无默认端点" }}",
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "添加",
+                                    kind = CouiTextKind.ItemValue,
+                                    color = cs.accent,
+                                    modifier = Modifier
+                                        .clip(CouiShape(6.dp, 3f))
+                                        .clickable {
+                                            val p = ProviderStore.addCustomProvider(
+                                                ctx,
+                                                md.name,
+                                                md.api.ifBlank { "https://api.models.dev/v1" },
+                                                ProviderProtocol.OpenAiChat,
+                                                md.models,
+                                            )
+                                            showModelsDev = false
+                                            refresh++
+                                            toast("已添加 ${p.name}")
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderRow(
+    p: ProviderDef,
+    isActive: Boolean,
+    activeAccent: Color,
+    onSurface: Color,
+    onSurfaceVariant: Color,
+    onClick: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).background(Color(p.badgeColor.toInt())),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = p.badge, kind = CouiTextKind.ItemTitle, color = Color.White)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = p.name,
+                    kind = CouiTextKind.ItemTitle,
+                    color = if (isActive) activeAccent else onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isActive) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier
+                            .clip(CouiShape(6.dp, 3f))
+                            .background(activeAccent.copy(alpha = 0.18f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    ) {
+                        Text(text = "当前", kind = CouiTextKind.GroupFooter, color = activeAccent)
+                    }
+                }
+            }
+            Text(
+                text = p.baseUrl,
+                kind = CouiTextKind.ItemSummary,
+                color = onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${p.protocol.label} · ${p.models.size} 个模型 · ${if (p.builtin) "内置" else "自定义"}",
+                kind = CouiTextKind.GroupFooter,
+                color = onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = "设置",
+            kind = CouiTextKind.GroupFooter,
+            color = activeAccent,
+            modifier = Modifier
+                .clip(CouiShape(6.dp, 3f))
+                .clickable { onSettings() }
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Box(
+            Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(if (isActive) activeAccent else onSurfaceVariant.copy(alpha = 0.25f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isActive) Text(text = "✓", kind = CouiTextKind.GroupFooter, color = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun ProviderConfigDialog(
+    s: AgySession,
+    p: ProviderDef,
+    onDismiss: () -> Unit,
+    onSave: (key: String, model: String) -> Unit,
+    onRequestDelete: (() -> Unit)?,
+) {
+    val ctx = LocalContext.current
+    val cs = CouiTheme.colorScheme
+    var key by remember(p.id) { mutableStateOf(ProviderStore.apiKey(ctx, p.id)) }
+    var model by remember(p.id) { mutableStateOf(ProviderStore.chosenModel(ctx, p.id)) }
+    var models by remember(p.id) { mutableStateOf(ProviderStore.modelsFor(ctx, p.id)) }
+    var fetching by remember(p.id) { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        title = p.name,
+        dismissAction = CouiDialogAction("取消", onClick = onDismiss),
+        confirmAction = CouiDialogAction(
+            text = "保存并使用",
+            style = CouiButtonStyle.Primary,
+            enabled = key.trim().isNotEmpty() && model.trim().isNotEmpty() && p.protocol == ProviderProtocol.OpenAiChat,
+            onClick = { onSave(key.trim(), model.trim()) },
+        ),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "${p.protocol.label} · ${p.baseUrl}",
+                kind = CouiTextKind.GroupFooter,
+                color = cs.onSurfaceVariant,
+            )
+            if (p.protocol != ProviderProtocol.OpenAiChat) {
+                Text(
+                    text = "该协议暂未接入，仅 OpenAI Chat 可设为当前；这里可先保存 Key 与模型。",
+                    kind = CouiTextKind.GroupFooter,
+                    color = CouiDestructive,
+                )
+            }
+            TextField(
+                value = key,
+                onValueChange = { key = it },
+                title = "API Key",
+                placeholder = "sk-...",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextField(
+                value = model,
+                onValueChange = { model = it },
+                title = "模型",
+                placeholder = "模型名",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                text = if (fetching) "拉取中…" else "拉取模型列表",
+                style = CouiButtonStyle.Secondary,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = p.baseUrl.trim().isNotEmpty() && !fetching,
+                onClick = {
+                    fetching = true
+                    Thread {
+                        val r = runCatching {
+                            fetchOpenAiModels(s, OpenAiConfig(p.baseUrl.trim(), key.trim(), model.trim()))
+                        }
+                        Handler(Looper.getMainLooper()).post {
+                            fetching = false
+                            r.onSuccess { list ->
+                                if (list.isNotEmpty()) {
+                                    models = list
+                                    ProviderStore.setCachedModels(ctx, p.id, list)
+                                    Toast.makeText(ctx, "已拉取 ${list.size} 个模型", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(ctx, "接口未返回模型", Toast.LENGTH_SHORT).show()
+                                }
+                            }.onFailure {
+                                Toast.makeText(ctx, "拉取失败：${it.message ?: "未知错误"}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }.apply { isDaemon = true }.start()
+                },
+            )
+            if (models.isNotEmpty()) {
+                Text(text = "点选模型（${models.size}）", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+                Column(Modifier.fillMaxWidth()) {
+                    models.take(80).forEach { m ->
+                        Text(
+                            text = (if (m == model) "✓ " else "") + m,
+                            kind = CouiTextKind.ItemSummary,
+                            color = if (m == model) cs.accent else cs.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CouiShape(6.dp, 3f))
+                                .clickable { model = m }
+                                .padding(vertical = 5.dp),
+                        )
+                    }
+                }
+            }
+            if (onRequestDelete != null) {
+                Button(
+                    text = "删除提供商",
+                    style = CouiButtonStyle.Secondary,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onRequestDelete,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddCustomProviderDialog(
+    onDismiss: () -> Unit,
+    onAdd: (name: String, baseUrl: String, protocol: ProviderProtocol, key: String, models: List<String>) -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    var name by remember { mutableStateOf("") }
+    var baseUrl by remember { mutableStateOf("") }
+    var protocol by remember { mutableStateOf(ProviderProtocol.OpenAiChat) }
+    var key by remember { mutableStateOf("") }
+    var modelText by remember { mutableStateOf("") }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        title = "添加自定义提供商",
+        dismissAction = CouiDialogAction("取消", onClick = onDismiss),
+        confirmAction = CouiDialogAction(
+            text = "添加",
+            style = CouiButtonStyle.Primary,
+            enabled = name.trim().isNotEmpty() && baseUrl.trim().isNotEmpty(),
+            onClick = {
+                val models = modelText.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }
+                onAdd(name.trim(), baseUrl.trim(), protocol, key.trim(), models)
+            },
+        ),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TextField(
+                value = name,
+                onValueChange = { name = it },
+                title = "名称",
+                placeholder = "例如 本地 Ollama",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextField(
+                value = baseUrl,
+                onValueChange = { baseUrl = it },
+                title = "Base URL",
+                placeholder = "https://api.example.com/v1",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(text = "协议", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
+            Column(Modifier.fillMaxWidth()) {
+                ProviderProtocol.entries.forEach { proto ->
+                    val selected = proto == protocol
+                    Text(
+                        text = (if (selected) "✓ " else "") + proto.label,
+                        kind = CouiTextKind.ItemSummary,
+                        color = if (selected) cs.accent else cs.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CouiShape(6.dp, 3f))
+                            .clickable { protocol = proto }
+                            .padding(vertical = 6.dp),
+                    )
+                }
+            }
+            TextField(
+                value = key,
+                onValueChange = { key = it },
+                title = "API Key（可空）",
+                placeholder = "sk-...",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextField(
+                value = modelText,
+                onValueChange = { modelText = it },
+                title = "模型名（可空，逗号分隔）",
+                placeholder = "model-a, model-b",
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }

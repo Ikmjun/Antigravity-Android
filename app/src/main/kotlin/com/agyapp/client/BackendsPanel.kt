@@ -165,12 +165,14 @@ internal fun BackendsPanel(s: AgySession, pad: PaddingValues, onNavigate: (Setti
 
         item {
             val cfg = Backends.openAiConfig(ctx)
-            Group(title = "自定义 OpenAI 兼容") {
+            val activeName = ProviderStore.allProviders(ctx)
+                .firstOrNull { it.id == ProviderStore.activeProviderId(ctx) }?.name.orEmpty()
+            Group(title = "模型提供商") {
                 SettingItem(
-                    title = "配置与使用",
-                    value = if (s.backendId == Backends.OPENAI_ID) "使用中" else if (cfg.configured) "已配置" else "未配置",
+                    title = "模型提供商",
+                    value = if (s.backendId == Backends.OPENAI_ID) activeName.ifBlank { "使用中" } else if (cfg.configured) "已配置" else "未配置",
                     valueColor = if (s.backendId == Backends.OPENAI_ID || cfg.configured) cs.accent else cs.onSurfaceVariant,
-                    summary = "直接调用 Base URL 的 /chat/completions（流式）；填 Base URL、API Key、模型名即可，不用装 CLI 或 Linux 环境",
+                    summary = "内置 16 家提供商与自定义提供商：选择当前、配置 API Key 与模型",
                     showArrow = true,
                     onClick = { onNavigate(SettingsPage.OpenAiCompat) },
                 )
