@@ -1,0 +1,522 @@
+package com.agyapp.client
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** 模型可调用的隔离上下文子代理（参考 Eta 的 subagent 设计）。 */
+internal data class SubagentSpec(
+    val name: String = "",
+    val description: String = "",
+    val prompt: String = "",
+    val readonly: Boolean = false,
+    val fork: Boolean = false,
+    val resume: String = "",
+)
+
+internal data class SubagentTurn(val role: String, val text: String)
+
+internal data class SubagentStoreData(
+    val next: Int = 0,
+    val agents: Map<String, List<SubagentTurn>> = emptyMap(),
+)
+
+internal object SubagentRunner {
+    const val TOOL_NAME = "subagent"
+    private const val MAX_ROUNDS = 8
+    private val NAME_RE = Regex("^[a-z][a-z0-9-]{0,31}$")
+    private val storeLock = Any()
+
+    fun toolJson(): JSONObject = JSONObject(
+        """{"type":"function","function":{"name":"subagent","description":"派发一个隔离上下文的子代理去完成聚焦子任务，只把最终汇总返回给你（中间过程不污染当前上下文）。同一轮可并行调用多个。","parameters":{"type":"object","properties":{"description":{"type":"string","description":"3-8 字任务标题"},"prompt":{"type":"string","description":"交给子代理的完整任务指令"},"name":{"type":"string","description":"可选语义短名（小写字母/数字/连字符，字母开头，会话内唯一）"},"readonly":{"type":"boolean","description":"只读沙箱：只允许 read_file，禁止写入文件和执行命令，默认 false"},"fork":{"type":"boolean","description":"继承当前会话已有轮次作为上下文，默认 false"},"resume":{"type":"string","description":"续接已有子代理上下文（传之前的子代理 id），不可与 fork 同用"}},"required":["description","prompt"]}}}""",
+    )
+
+    fun parseArgs(argsJson: String): SubagentSpec? {
+        val obj = runCatching { JSONObject(argsJson.ifBlank { "{}" }) }.getOrNull() ?: return null
+        val prompt = obj.optStringOrEmpty("prompt").trim()
+        if (prompt.isEmpty()) return null
+        var desc = obj.optStringOrEmpty("description").trim()
+        if (desc.isEmpty()) desc = prompt.replace(Regex("\\s+"), " ").take(20)
+        return SubagentSpec(
+            name = obj.optStringOrEmpty("name").trim(),
+            description = desc,
+            prompt = prompt,
+            readonly = obj.optBoolean("readonly", false),
+            fork = obj.optBoolean("fork", false),
+            resume = obj.optStringOrEmpty("resume").trim(),
+        )
+    }
+
+    fun effectiveName(spec: SubagentSpec, existingIds: Set<String>, nextIndex: () -> Int): String {
+        val n = spec.name
+        if (n.isNotEmpty() && n != "lead" && NAME_RE.matches(n) && n !in existingIds) return n
+        var guard = 0
+        while (guard++ < 10_000) {
+            val cand = "agent-${nextIndex()}"
+            if (cand !in existingIds) return cand
+        }
+        return "agent-${System.nanoTime()}"
+    }
+
+    fun filterTools(readonly: Boolean): JSONArray {
+        val out = JSONArray()
+        for (i in 0 until OPENAI_TOOLS_JSON.length()) {
+            val tool = OPENAI_TOOLS_JSON.optJSONObject(i) ?: continue
+            val name = tool.optJSONObject("function")?.optStringOrEmpty("name").orEmpty()
+            if (name.isEmpty() || name == TOOL_NAME) continue
+            if (readonly && name != "read_file") continue
+            out.put(tool)
+        }
+        return out
+    }
+
+    fun encodeTranscripts(data: SubagentStoreData): String {
+        val agents = JSONObject()
+        for ((id, turns) in data.agents) {
+            val arr = JSONArray()
+            for (t in turns) {
+                arr.put(JSONObject().put("role", t.role).put("text", t.text))
+            }
+            agents.put(id, JSONObject().put("turns", arr))
+        }
+        return JSONObject().put("next", data.next).put("agents", agents).toString()
+    }
+
+    fun decodeTranscripts(json: String): SubagentStoreData {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return SubagentStoreData()
+        val next = root.optInt("next", 0)
+        val agentsObj = root.optJSONObject("agents") ?: return SubagentStoreData(next)
+        val map = LinkedHashMap<String, List<SubagentTurn>>()
+        val keys = agentsObj.keys()
+        while (keys.hasNext()) {
+            val id = keys.next()
+            val arr = agentsObj.optJSONObject(id)?.optJSONArray("turns") ?: continue
+            val turns = ArrayList<SubagentTurn>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val role = o.optStringOrEmpty("role").ifEmpty { "assistant" }
+                turns.add(SubagentTurn(role, o.optStringOrEmpty("text")))
+            }
+            map[id] = turns
+        }
+        return SubagentStoreData(next, map)
+    }
+
+    private fun storeFile(ctx: Context, parentSessionId: String): File {
+        val safe = parentSessionId.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "session" }
+        val dir = File(ctx.filesDir, "subagents").apply { mkdirs() }
+        return File(dir, "$safe.json")
+    }
+
+    private fun loadFile(f: File): SubagentStoreData =
+        if (!f.exists()) SubagentStoreData() else decodeTranscripts(runCatching { f.readText() }.getOrDefault(""))
+
+    private fun saveFile(f: File, data: SubagentStoreData) {
+        runCatching {
+            f.parentFile?.mkdirs()
+            f.writeText(encodeTranscripts(data))
+        }
+    }
+
+    private fun systemPrompt(readonly: Boolean): String =
+        "你是主助手派出的子代理，只负责完成交给你的聚焦子任务。prompt 里写清的任务是你的全部职责；直接做事并返回简洁、可用的结论（不要寒暄）。" +
+            if (readonly) "当前为只读模式：只能调用 read_file 读文件，禁止写入文件、执行命令等改动操作。" else ""
+
+    private fun parseSubSseLine(protocol: ProviderProtocol, line: String): ProtoDelta? {
+        if (protocol == ProviderProtocol.OpenAiChat) {
+            val d = parseOpenAiSseLine(line) ?: return null
+            return ProtoDelta(
+                content = d.content,
+                reasoning = d.reasoning,
+                toolCalls = d.toolCalls.map { ProtoToolCall(it.index, it.id, it.name, it.argumentsChunk) },
+                finishReason = d.finishReason,
+                done = d.done,
+            )
+        }
+        return when (protocol) {
+            ProviderProtocol.OpenAiResponses -> parseResponsesSseLine(line)
+            ProviderProtocol.AnthropicMessages -> parseAnthropicSseLine(line)
+            ProviderProtocol.Gemini -> parseGeminiSseLine(line)
+            else -> null
+        }
+    }
+
+    private fun protoToolsFrom(tools: JSONArray, protocol: ProviderProtocol): JSONArray {
+        if (protocol == ProviderProtocol.OpenAiChat) return tools
+        val out = JSONArray()
+        if (protocol == ProviderProtocol.Gemini) {
+            val decls = JSONArray()
+            for (i in 0 until tools.length()) {
+                val fn = tools.optJSONObject(i)?.optJSONObject("function") ?: continue
+                val d = JSONObject()
+                    .put("name", fn.optStringOrEmpty("name"))
+                    .put("description", fn.optStringOrEmpty("description"))
+                fn.optJSONObject("parameters")?.let { d.put("parameters", it) }
+                decls.put(d)
+            }
+            out.put(JSONObject().put("functionDeclarations", decls))
+            return out
+        }
+        for (i in 0 until tools.length()) {
+            val fn = tools.optJSONObject(i)?.optJSONObject("function") ?: continue
+            val o = when (protocol) {
+                ProviderProtocol.OpenAiResponses -> JSONObject()
+                    .put("type", "function")
+                    .put("name", fn.optStringOrEmpty("name"))
+                    .put("description", fn.optStringOrEmpty("description"))
+                ProviderProtocol.AnthropicMessages -> JSONObject()
+                    .put("name", fn.optStringOrEmpty("name"))
+                    .put("description", fn.optStringOrEmpty("description"))
+                else -> JSONObject()
+            }
+            val params = fn.optJSONObject("parameters")
+            if (protocol == ProviderProtocol.AnthropicMessages) {
+                if (params != null) o.put("input_schema", params)
+            } else {
+                if (params != null) o.put("parameters", params)
+            }
+            out.put(o)
+        }
+        return out
+    }
+
+    private fun initialPayload(protocol: ProviderProtocol, turns: List<SubagentTurn>, sys: String): JSONArray {
+        val arr = JSONArray()
+        when (protocol) {
+            ProviderProtocol.OpenAiChat -> {
+                arr.put(JSONObject().put("role", "system").put("content", sys))
+                for (t in turns) {
+                    arr.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text))
+                }
+            }
+            ProviderProtocol.OpenAiResponses -> {
+                for (t in turns) {
+                    val isUser = t.role == "user"
+                    arr.put(
+                        JSONObject().put("role", if (isUser) "user" else "assistant").put(
+                            "content",
+                            JSONArray().put(
+                                JSONObject().put("type", if (isUser) "input_text" else "output_text").put("text", t.text),
+                            ),
+                        ),
+                    )
+                }
+            }
+            ProviderProtocol.AnthropicMessages -> {
+                for (t in turns) {
+                    arr.put(
+                        JSONObject().put("role", if (t.role == "user") "user" else "assistant")
+                            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", t.text))),
+                    )
+                }
+            }
+            ProviderProtocol.Gemini -> {
+                for (t in turns) {
+                    arr.put(
+                        JSONObject().put("role", if (t.role == "user") "user" else "model")
+                            .put("parts", JSONArray().put(JSONObject().put("text", t.text))),
+                    )
+                }
+            }
+        }
+        return arr
+    }
+
+    private fun buildBody(
+        cfg: OpenAiConfig,
+        protocol: ProviderProtocol,
+        payload: JSONArray,
+        tools: JSONArray,
+        sys: String,
+    ): JSONObject = when (protocol) {
+        ProviderProtocol.OpenAiChat -> JSONObject()
+            .put("model", cfg.model)
+            .put("stream", true)
+            .put("messages", payload)
+            .put("tools", tools)
+            .put("tool_choice", "auto")
+        ProviderProtocol.OpenAiResponses -> JSONObject()
+            .put("model", cfg.model)
+            .put("stream", true)
+            .put("instructions", sys)
+            .put("input", payload)
+            .put("tools", tools)
+            .put("tool_choice", "auto")
+        ProviderProtocol.AnthropicMessages -> JSONObject()
+            .put("model", cfg.model)
+            .put("max_tokens", 8192)
+            .put("stream", true)
+            .put("system", sys)
+            .put("messages", payload)
+            .put("tools", tools)
+        ProviderProtocol.Gemini -> JSONObject()
+            .put("contents", payload)
+            .put("tools", tools)
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
+            .put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
+    }
+
+    private fun openSubHttpConnection(urlStr: String): HttpURLConnection {
+        val c = URL(urlStr).openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000
+        c.readTimeout = 120_000
+        c.instanceFollowRedirects = true
+        return c
+    }
+
+    private class SubToolAcc {
+        var id: String = ""
+        val name = StringBuilder()
+        val args = StringBuilder()
+    }
+
+    private data class PreparedCall(val id: String, val name: String, val args: String)
+
+    fun run(
+        ctx: Context,
+        parentSessionId: String,
+        cfg: OpenAiConfig,
+        parentHist: List<Pair<String, String>>,
+        spec: SubagentSpec,
+        isCancelled: () -> Boolean = { false },
+        onNote: (String) -> Unit = {},
+    ): String {
+        if (!cfg.configured) return "子代理失败：AI 后端未配置"
+        if (spec.prompt.isBlank()) return "子代理失败：缺少 prompt"
+        val file = storeFile(ctx, parentSessionId)
+        val agentId: String
+        val baseTurns: List<SubagentTurn>
+        var reservedNext = 0
+        synchronized(storeLock) {
+            val data = loadFile(file)
+            val existing = data.agents.keys
+            if (spec.resume.isNotEmpty() && data.agents.containsKey(spec.resume)) {
+                agentId = spec.resume
+                baseTurns = data.agents[spec.resume].orEmpty()
+            } else {
+                var counter = maxOf(data.next, 1)
+                val id = effectiveName(spec, existing) {
+                    val v = counter
+                    counter++
+                    v
+                }
+                agentId = id
+                reservedNext = counter
+                baseTurns = if (spec.fork && spec.resume.isEmpty()) {
+                    parentHist.filter { it.second.isNotBlank() }.map { SubagentTurn(it.first, it.second) }
+                } else {
+                    emptyList()
+                }
+                val newAgents = LinkedHashMap(data.agents)
+                newAgents[agentId] = baseTurns
+                saveFile(file, SubagentStoreData(maxOf(data.next, reservedNext), newAgents))
+            }
+        }
+        onNote("[子代理 $agentId 启动：${spec.description}]")
+        val protocol = cfg.protocol
+        val sys = systemPrompt(spec.readonly)
+        val turns = baseTurns.toMutableList()
+        turns.add(SubagentTurn("user", spec.prompt))
+        val toolDefs = filterTools(spec.readonly)
+        val tools = protoToolsFrom(toolDefs, protocol)
+        fun persistFinal(result: String) {
+            synchronized(storeLock) {
+                val data = loadFile(file)
+                val newAgents = LinkedHashMap(data.agents)
+                val saved = turns.toMutableList()
+                if (result.isNotBlank()) saved.add(SubagentTurn("assistant", result))
+                newAgents[agentId] = saved
+                saveFile(file, SubagentStoreData(maxOf(data.next, reservedNext), newAgents))
+            }
+        }
+
+        var finalText = ""
+        try {
+            val payload = initialPayload(protocol, turns, sys)
+            var conn: HttpURLConnection? = null
+            var round = 0
+            while (round < MAX_ROUNDS) {
+                if (isCancelled()) {
+                    persistFinal(finalText)
+                    onNote("[子代理 $agentId 已取消]")
+                    return finalText.ifBlank { "子代理已取消" }
+                }
+                round++
+                val body = buildBody(cfg, protocol, payload, tools, sys)
+                val url = protoEndpoint(cfg.baseUrl, protocol, cfg.model)
+                val c = openSubHttpConnection(url)
+                conn = c
+                val toolAcc = sortedMapOf<Int, SubToolAcc>()
+                val roundText = StringBuilder()
+                try {
+                    c.requestMethod = "POST"
+                    c.doOutput = true
+                    c.useCaches = false
+                    applyProtoHeaders(c, cfg.apiKey, protocol)
+                    c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                    val code = c.responseCode
+                    if (code !in 200..299) {
+                        val err = runCatching {
+                            (c.errorStream ?: c.inputStream).bufferedReader().use { it.readText() }
+                        }.getOrDefault("")
+                        val errText = runCatching {
+                            val o = JSONObject(err)
+                            val e = o.optJSONObject("error")
+                            e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
+                        }.getOrNull().orEmpty().ifEmpty { err.trim() }
+                        persistFinal(finalText)
+                        onNote("[子代理 $agentId 失败]")
+                        return "子代理失败：HTTP $code ${errText.take(200)}"
+                    }
+                    val reader = c.inputStream.bufferedReader()
+                    try {
+                        while (true) {
+                            if (isCancelled()) break
+                            val line = reader.readLine() ?: break
+                            val d = parseSubSseLine(protocol, line) ?: continue
+                            if (d.done) break
+                            if (d.content.isNotEmpty()) roundText.append(d.content)
+                            for (tc in d.toolCalls) {
+                                val acc = toolAcc.getOrPut(tc.index) { SubToolAcc() }
+                                if (tc.id.isNotEmpty()) acc.id = tc.id
+                                if (tc.name.isNotEmpty()) acc.name.append(tc.name)
+                                if (tc.argsChunk.isNotEmpty()) acc.args.append(tc.argsChunk)
+                            }
+                        }
+                    } finally {
+                        runCatching { reader.close() }
+                    }
+                } finally {
+                    runCatching { c.disconnect() }
+                    conn = null
+                }
+                runCatching { conn?.disconnect() }
+                if (isCancelled()) {
+                    persistFinal(finalText)
+                    onNote("[子代理 $agentId 已取消]")
+                    return roundText.toString().ifBlank { "子代理已取消" }
+                }
+                if (roundText.isNotBlank()) finalText = roundText.toString()
+                val calls = ArrayList<PreparedCall>()
+                for ((idx, acc) in toolAcc) {
+                    val name = acc.name.toString().trim()
+                    if (name.isEmpty()) continue
+                    val id = acc.id.ifBlank { "sub_call_${round}_$idx" }
+                    calls.add(PreparedCall(id, name, acc.args.toString().ifBlank { "{}" }))
+                }
+                if (calls.isEmpty()) {
+                    val result = roundText.toString().ifBlank { finalText }.trim().ifEmpty { "(子代理未返回内容)" }
+                    persistFinal(result)
+                    onNote("[子代理 $agentId 完成（${result.length} 字）]")
+                    return result
+                }
+                when (protocol) {
+                    ProviderProtocol.OpenAiChat -> {
+                        val tcs = JSONArray()
+                        for (call in calls) {
+                            tcs.put(
+                                JSONObject().put("id", call.id).put("type", "function")
+                                    .put("function", JSONObject().put("name", call.name).put("arguments", call.args)),
+                            )
+                        }
+                        payload.put(
+                            JSONObject().put("role", "assistant").put("content", roundText.toString()).put("tool_calls", tcs),
+                        )
+                    }
+                    ProviderProtocol.OpenAiResponses -> {
+                        for (call in calls) {
+                            payload.put(
+                                JSONObject().put("type", "function_call")
+                                    .put("call_id", call.id).put("name", call.name).put("arguments", call.args),
+                            )
+                        }
+                    }
+                    ProviderProtocol.AnthropicMessages -> {
+                        val content = JSONArray()
+                        if (roundText.isNotBlank()) {
+                            content.put(JSONObject().put("type", "text").put("text", roundText.toString()))
+                        }
+                        for (call in calls) {
+                            val inputObj = runCatching { JSONObject(call.args) }.getOrElse { JSONObject() }
+                            content.put(
+                                JSONObject().put("type", "tool_use").put("id", call.id)
+                                    .put("name", call.name).put("input", inputObj),
+                            )
+                        }
+                        payload.put(JSONObject().put("role", "assistant").put("content", content))
+                    }
+                    ProviderProtocol.Gemini -> {
+                        val parts = JSONArray()
+                        if (roundText.isNotBlank()) parts.put(JSONObject().put("text", roundText.toString()))
+                        for (call in calls) {
+                            val argsObj = runCatching { JSONObject(call.args) }.getOrElse { JSONObject() }
+                            parts.put(
+                                JSONObject().put(
+                                    "functionCall",
+                                    JSONObject().put("name", call.name).put("args", argsObj),
+                                ),
+                            )
+                        }
+                        payload.put(JSONObject().put("role", "model").put("parts", parts))
+                    }
+                }
+                val outputs = ArrayList<Pair<String, String>>() // (name, out)
+                for (call in calls) {
+                    val out = when {
+                        spec.readonly && call.name != "read_file" -> "只读模式禁止该工具：${call.name}"
+                        call.name == TOOL_NAME -> "子代理不能再调用 subagent"
+                        else -> executeToolDirect(call.name, call.args)
+                    }
+                    outputs.add(call.name to out)
+                    when (protocol) {
+                        ProviderProtocol.OpenAiChat -> payload.put(
+                            JSONObject().put("role", "tool").put("tool_call_id", call.id).put("content", out),
+                        )
+                        ProviderProtocol.OpenAiResponses -> payload.put(
+                            JSONObject().put("type", "function_call_output").put("call_id", call.id).put("output", out),
+                        )
+                        else -> {}
+                    }
+                }
+                when (protocol) {
+                    ProviderProtocol.AnthropicMessages -> {
+                        val content = JSONArray()
+                        var idx = 0
+                        for (call in calls) {
+                            content.put(
+                                JSONObject().put("type", "tool_result").put("tool_use_id", call.id)
+                                    .put("content", outputs[idx].second),
+                            )
+                            idx++
+                        }
+                        payload.put(JSONObject().put("role", "user").put("content", content))
+                    }
+                    ProviderProtocol.Gemini -> {
+                        val parts = JSONArray()
+                        for ((name, out) in outputs) {
+                            parts.put(
+                                JSONObject().put(
+                                    "functionResponse",
+                                    JSONObject().put("name", name).put("response", JSONObject().put("output", out)),
+                                ),
+                            )
+                        }
+                        payload.put(JSONObject().put("role", "user").put("parts", parts))
+                    }
+                    else -> {}
+                }
+            }
+            val result = finalText.trim().ifEmpty { "(子代理未返回内容)" }
+            persistFinal(result)
+            onNote("[子代理 $agentId 完成（${result.length} 字）]")
+            return result
+        } catch (t: Throwable) {
+            persistFinal(finalText)
+            onNote("[子代理 $agentId 失败]")
+            return "子代理失败：${t.message ?: t.javaClass.simpleName}"
+        }
+    }
+}

@@ -76,21 +76,36 @@ internal val OPENAI_TOOLS_JSON: JSONArray = JSONArray(
       {"type":"function","function":{"name":"read_file","description":"读取设备上的文本文件（最多 8000 字）","parameters":{"type":"object","properties":{"path":{"type":"string","description":"文件绝对路径"}},"required":["path"]}}},
       {"type":"function","function":{"name":"write_file","description":"把文本写入设备上的文件（覆盖）","parameters":{"type":"object","properties":{"path":{"type":"string","description":"文件绝对路径"},"content":{"type":"string","description":"文件内容"}},"required":["path","content"]}}}
     ]""",
-)
+).apply { put(SubagentRunner.toolJson()) }
 
-/** 执行 OpenAI 工具调用；输出截断后作为 tool 消息回填。 */
-internal fun AgySession.executeOpenAiTool(name: String, argsJson: String): String {
+internal fun runSuDirect(cmd: String, timeoutSec: Long = 10L): String = runCatching {
+    val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+    try {
+        val out = p.inputStream.bufferedReader().readText().trim()
+        if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {
+            p.destroyForcibly()
+            ""
+        } else {
+            out
+        }
+    } finally {
+        runCatching { if (p.isAlive) p.destroyForcibly() }
+    }
+}.getOrDefault("")
+
+/** 执行 OpenAI 工具调用（顶层直调，不依赖 AgySession；供主循环与子代理共用）。 */
+internal fun executeToolDirect(name: String, argsJson: String): String {
     val args = runCatching { JSONObject(argsJson.ifBlank { "{}" }) }.getOrElse { JSONObject() }
     return when (name) {
         "run_command" -> {
             val cmd = args.optString("cmd").trim()
             if (cmd.isEmpty()) "缺少 cmd 参数"
-            else runSuSafe(cmd, 20L).take(4000).ifBlank { "(无输出)" }
+            else runSuDirect(cmd, 20L).take(4000).ifBlank { "(无输出)" }
         }
         "read_file" -> {
             val path = args.optString("path").trim()
             if (path.isEmpty()) "缺少 path 参数"
-            else runSuSafe("head -c 16000 ${shq(path)} 2>&1", 10L).take(8000).ifBlank { "(空文件或不存在)" }
+            else runSuDirect("head -c 16000 ${shq(path)} 2>&1", 10L).take(8000).ifBlank { "(空文件或不存在)" }
         }
         "write_file" -> {
             val path = args.optString("path").trim()
@@ -98,7 +113,7 @@ internal fun AgySession.executeOpenAiTool(name: String, argsJson: String): Strin
             if (path.isEmpty()) "缺少 path 参数"
             else {
                 val b64 = Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-                val out = runSuSafe(
+                val out = runSuDirect(
                     "mkdir -p \"${'$'}(dirname ${shq(path)})\" && printf %s ${shq(b64)} | base64 -d > ${shq(path)} && echo ok",
                     15L,
                 )
@@ -106,6 +121,60 @@ internal fun AgySession.executeOpenAiTool(name: String, argsJson: String): Strin
             }
         }
         else -> "未知工具：$name"
+    }
+}
+
+/** 执行 OpenAI 工具调用；输出截断后作为 tool 消息回填。 */
+internal fun AgySession.executeOpenAiTool(name: String, argsJson: String): String =
+    executeToolDirect(name, argsJson)
+
+/** 一批工具调用：subagent 走后台线程并行隔离执行，其余工具按原顺序执行；结果保持原顺序。 */
+private fun AgySession.executeToolBatch(
+    sessionId: String,
+    ctx: RunCtx,
+    cfg: OpenAiConfig,
+    parentHist: List<Pair<String, String>>,
+    prepared: List<Triple<String, String, String>>,
+): List<Triple<String, String, String>> {
+    val results = arrayOfNulls<String>(prepared.size)
+    for ((_, name, args) in prepared) {
+        synchronized(ctx) { ctx.thoughtAcc.append("\n[调用 $name: ${args.take(160)}]\n") }
+    }
+    val appCtx = context.applicationContext
+    val threads = ArrayList<Thread>()
+    prepared.forEachIndexed { i, (_, name, args) ->
+        if (name == SubagentRunner.TOOL_NAME) {
+            val t = Thread({
+                val spec = SubagentRunner.parseArgs(args)
+                results[i] = if (spec == null) {
+                    "子代理参数无效：缺少 prompt"
+                } else {
+                    try {
+                        SubagentRunner.run(
+                            appCtx, sessionId, cfg, parentHist, spec,
+                            isCancelled = { ctx.cancelRequested },
+                            onNote = { note -> synchronized(ctx) { ctx.thoughtAcc.append("\n$note\n") } },
+                        )
+                    } catch (t: Throwable) {
+                        "子代理失败：${t.message ?: t.javaClass.simpleName}"
+                    }
+                }
+                scheduleStreamFlush(sessionId, ctx)
+            }, "agy-subagent-$i")
+            t.isDaemon = true
+            t.start()
+            threads.add(t)
+        }
+    }
+    for (i in prepared.indices) {
+        val (_, name, args) = prepared[i]
+        if (name != SubagentRunner.TOOL_NAME) {
+            results[i] = executeOpenAiTool(name, args)
+        }
+    }
+    for (t in threads) runCatching { t.join() }
+    return prepared.mapIndexed { i, (id, name, _) ->
+        Triple(id, name, results[i] ?: "子代理失败：无结果")
     }
 }
 
@@ -174,6 +243,9 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
     }
     latch.await(2, TimeUnit.SECONDS)
     val hist = snapshot.dropLast(1).let { if (it.lastOrNull()?.role == Role.User) it.dropLast(1) else it }
+    val parentHist = hist.filter { it.text.isNotBlank() }.map {
+        (if (it.role == Role.User) "user" else "assistant") to it.text
+    }
 
     val messages = JSONArray()
     for (t in hist) {
@@ -325,11 +397,8 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             messages.put(
                 JSONObject().put("role", "assistant").put("content", "").put("tool_calls", toolCallsArr),
             )
-            for ((id, name, args) in prepared) {
-                synchronized(ctx) {
-                    ctx.thoughtAcc.append("\n[调用 $name: ${args.take(160)}]\n")
-                }
-                val out = executeOpenAiTool(name, args)
+            val chatOutputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
+            for ((id, _, out) in chatOutputs) {
                 messages.put(
                     JSONObject().put("role", "tool").put("tool_call_id", id).put("content", out),
                 )
@@ -447,6 +516,9 @@ internal fun AgySession.runProtocolCompat(
     }
     latch.await(2, TimeUnit.SECONDS)
     val hist = snapshot.dropLast(1).let { if (it.lastOrNull()?.role == Role.User) it.dropLast(1) else it }
+    val parentHist = hist.filter { it.text.isNotBlank() }.map {
+        (if (it.role == Role.User) "user" else "assistant") to it.text
+    }
 
     val payload = JSONArray()
     when (protocol) {
@@ -663,14 +735,7 @@ internal fun AgySession.runProtocolCompat(
                 }
                 else -> {}
             }
-            val outputs = ArrayList<Triple<String, String, String>>()
-            for ((id, name, args) in prepared) {
-                synchronized(ctx) {
-                    ctx.thoughtAcc.append("\n[调用 $name: ${args.take(160)}]\n")
-                }
-                val out = executeOpenAiTool(name, args)
-                outputs.add(Triple(id, name, out))
-            }
+            val outputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
             when (protocol) {
                 ProviderProtocol.OpenAiResponses -> {
                     for ((id, _, out) in outputs) {
