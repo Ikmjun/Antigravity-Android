@@ -94,6 +94,12 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
 
     var conn: HttpURLConnection? = null
     var cancelled = false
+    val t0 = System.currentTimeMillis()
+    var firstThoughtAt = -1L
+    var firstContentAt = -1L
+    var lastChunkAt = t0
+    var thoughtChunks = 0
+    var contentChunks = 0
     try {
         val c = openHttpConnection(openAiEndpoint(cfg.baseUrl)) as HttpURLConnection
         conn = c
@@ -101,9 +107,12 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
         c.readTimeout = 120_000
         c.requestMethod = "POST"
         c.doOutput = true
+        c.useCaches = false
         c.setRequestProperty("Content-Type", "application/json")
         c.setRequestProperty("Authorization", "Bearer ${cfg.apiKey}")
         c.setRequestProperty("Accept", "text/event-stream")
+        c.setRequestProperty("Accept-Encoding", "identity")
+        c.setRequestProperty("Cache-Control", "no-cache")
         c.setRequestProperty("User-Agent", "agyapp")
         c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
 
@@ -130,6 +139,17 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 val line = reader.readLine() ?: break
                 val d = parseOpenAiSseLine(line) ?: continue
                 if (d.done) break
+                val now = System.currentTimeMillis()
+                if (d.reasoning.isNotEmpty()) {
+                    if (firstThoughtAt < 0) firstThoughtAt = now
+                    thoughtChunks++
+                    lastChunkAt = now
+                }
+                if (d.content.isNotEmpty()) {
+                    if (firstContentAt < 0) firstContentAt = now
+                    contentChunks++
+                    lastChunkAt = now
+                }
                 var appended = false
                 if (d.content.isNotEmpty()) {
                     synchronized(ctx) { ctx.acc.append(d.content) }
@@ -152,6 +172,19 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
         }
     } finally {
         runCatching { conn?.disconnect() }
+        runCatching {
+            val logLine = "t=" + t0 +
+                " firstThoughtΔ=" + (if (firstThoughtAt > 0) firstThoughtAt - t0 else -1L) + "ms" +
+                " firstContentΔ=" + (if (firstContentAt > 0) firstContentAt - t0 else -1L) + "ms" +
+                " total=" + (System.currentTimeMillis() - t0) + "ms" +
+                " thoughtChunks=" + thoughtChunks +
+                " contentChunks=" + contentChunks +
+                " cancelled=" + (cancelled || ctx.cancelRequested)
+            val f = File(context.filesDir, "openai_stream.log")
+            if (f.length() > 131072) f.delete()
+            f.appendText(logLine + "\n")
+            android.util.Log.i("OpenAiCompat", logLine)
+        }
     }
 
     val wasCancelled = cancelled || ctx.cancelRequested
