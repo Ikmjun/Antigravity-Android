@@ -122,7 +122,9 @@ internal object LocalMcpServer {
             Thread({
                 while (!ss.isClosed) {
                     val sock = runCatching { ss.accept() }.getOrNull() ?: break
-                    runCatching { sock.use { handle(it) } }
+                    Thread({
+                        runCatching { sock.use { handle(it) } }
+                    }, "agy-mcp-conn").apply { isDaemon = true }.start()
                 }
             }, "agy-mcp").apply { isDaemon = true }.start()
         }

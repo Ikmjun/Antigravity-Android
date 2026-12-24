@@ -5,7 +5,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -129,7 +131,42 @@ private fun charsetFromContentType(ct: String): java.nio.charset.Charset {
     return runCatching { java.nio.charset.Charset.forName(name) }.getOrDefault(Charsets.UTF_8)
 }
 
-/** GET 抓取网页/文本：上限 2MB、30s，HTML 去标签，返回最多 8000 字纯文本。 */
+/** 判断抓取异常是否值得应用层重试（对端断开/超时类；DNS、证书、非法参数不重试）。 */
+internal fun fetchRetryable(err: Throwable): Boolean {
+    var t: Throwable? = err
+    var depth = 0
+    while (t != null && depth < 5) {
+        if (t is SocketTimeoutException) return true
+        if (t is IOException) {
+            val m = (t.message ?: "").lowercase()
+            if (m.contains("unexpected end of stream") ||
+                m.contains("connection reset") ||
+                m.contains("broken pipe") ||
+                m.contains("eof") ||
+                m.contains("timeout") ||
+                m.contains("timed out") ||
+                m.contains("connection closed")
+            ) return true
+        }
+        t = t.cause
+        depth++
+    }
+    return false
+}
+
+/** 第 attempt 次失败后的退避毫秒数（400ms 起，单次上限 1000ms）。 */
+internal fun fetchBackoffMs(attempt: Int): Long = (400L * attempt).coerceIn(0L, 1000L)
+
+/** 这些 HTTP 状态码值得重试。 */
+internal fun isRetryableHttpStatus(code: Int): Boolean =
+    code in setOf(408, 425, 429, 500, 502, 503, 504)
+
+private const val FETCH_UA =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+private const val FETCH_ACCEPT =
+    "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,application/json;q=0.7,*/*;q=0.6"
+
+/** GET 抓取网页/文本：最多 2 次尝试 + 总时长预算，HTML 去标签，返回最多 maxChars 字纯文本。 */
 internal fun fetchUrlText(
     urlStr: String,
     maxBytes: Int = 2 * 1024 * 1024,
@@ -138,17 +175,47 @@ internal fun fetchUrlText(
 ): String {
     val url = runCatching { URL(urlStr.trim()) }.getOrNull() ?: return "无效 URL：$urlStr"
     if (url.protocol != "http" && url.protocol != "https") return "只支持 http/https URL"
-    return runCatching {
-        val c = url.openConnection() as HttpURLConnection
+    val maxAttempts = 2
+    val deadline = System.currentTimeMillis() + timeoutMs + 30_000L
+    var attempt = 1
+    var lastMsg = ""
+    while (attempt <= maxAttempts) {
+        val remaining = deadline - System.currentTimeMillis()
+        if (remaining <= 0) break
+        var c: HttpURLConnection? = null
         try {
-            c.connectTimeout = minOf(timeoutMs, 15_000)
-            c.readTimeout = timeoutMs
-            c.requestMethod = "GET"
-            c.instanceFollowRedirects = true
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) agyapp/1.0")
-            c.setRequestProperty("Accept", "text/html,application/xhtml+xml,text/plain,application/json,*/*")
+            c = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = minOf(remaining, 10_000L).toInt()
+                readTimeout = minOf(remaining, 20_000L).toInt()
+                requestMethod = "GET"
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", FETCH_UA)
+                setRequestProperty("Accept", FETCH_ACCEPT)
+                setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+                setRequestProperty("Accept-Encoding", "identity")
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Connection", "close")
+            }
             val code = c.responseCode
-            if (code !in 200..299) return@runCatching "HTTP $code：$urlStr"
+            if (code !in 200..299) {
+                val errSnip = runCatching {
+                    c.errorStream?.use { ins ->
+                        val b = ByteArray(1024)
+                        val r = ins.read(b)
+                        if (r > 0) String(b, 0, r, Charsets.UTF_8).replace(Regex("[\\s]+"), " ").trim().take(200) else ""
+                    }.orEmpty()
+                }.getOrDefault("")
+                lastMsg = "HTTP $code：$urlStr" + if (errSnip.isNotEmpty()) " $errSnip" else ""
+                if (isRetryableHttpStatus(code) && attempt < maxAttempts) {
+                    val wait = fetchBackoffMs(attempt)
+                    if (deadline - System.currentTimeMillis() > wait) {
+                        runCatching { Thread.sleep(wait) }
+                        attempt++
+                        continue
+                    }
+                }
+                return lastMsg
+            }
             val ct = c.contentType.orEmpty()
             val buf = ByteArrayOutputStream()
             val chunk = ByteArray(8192)
@@ -169,11 +236,24 @@ internal fun fetchUrlText(
             val looksHtml = ct.lowercase().contains("html") ||
                 trimmed.startsWith("<!doctype html", true) || trimmed.startsWith("<html", true) || trimmed.startsWith("<")
             if (looksHtml) text = htmlToPlainText(text)
-            text.trim().take(maxChars).ifBlank { "(空响应)" }
+            return text.trim().take(maxChars).ifBlank { "(空响应)" }
+        } catch (t: Throwable) {
+            val brief = t.message ?: t.javaClass.simpleName
+            lastMsg = "抓取失败（已重试 ${attempt - 1} 次）：$brief"
+            if (fetchRetryable(t) && attempt < maxAttempts) {
+                val wait = fetchBackoffMs(attempt)
+                if (deadline - System.currentTimeMillis() > wait) {
+                    runCatching { Thread.sleep(wait) }
+                    attempt++
+                    continue
+                }
+            }
+            return lastMsg
         } finally {
-            runCatching { c.disconnect() }
+            runCatching { c?.disconnect() }
         }
-    }.getOrElse { "抓取失败：${it.message ?: it.javaClass.simpleName}" }
+    }
+    return lastMsg.ifBlank { "抓取失败：超过总时长预算" }
 }
 
 /** 按扩展名推断图片 MIME。 */
