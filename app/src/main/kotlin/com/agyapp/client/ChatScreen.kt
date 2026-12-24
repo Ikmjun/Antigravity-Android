@@ -58,6 +58,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -608,11 +609,13 @@ fun AgyScreen(
                     )
                 },
                 bottomBar = {
-                    // 键盘弹起时只把输入栏顶上去：IME 占位加在底栏外层，内层高度（bottomBarHeightPx）不含 IME
+                    val imeBottomPx = WindowInsets.ime.getBottom(density)
+                    // 键盘弹起时只把输入栏浮上去：用 offset 位移（不改测量高度），
+                    // 避免撑着 bottomBar 让 Scaffold 的 contentPadding.bottom 变大把会话内容顶上去。
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.ime),
+                            .offset { androidx.compose.ui.unit.IntOffset(0, -imeBottomPx) },
                     ) {
                     Box(
                         Modifier
