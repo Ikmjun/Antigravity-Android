@@ -167,13 +167,24 @@ fun AgyScreen(
     DisposableEffect(chatWindow) {
         val w = chatWindow
         val prev = w?.attributes?.softInputMode
-        if (w != null) {
-            val p = w.attributes
+        fun applyAdjustNothing() {
+            val win = w ?: return
+            val p = win.attributes
+            val cur = p.softInputMode and android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+            if (cur == android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING) return
             p.softInputMode = (p.softInputMode and android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
                 android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-            w.attributes = p
+            win.attributes = p
         }
+        applyAdjustNothing()
+        // COUI MessageInputBar 内部的 ConfigureCouiImeWindow() 会在同一轮组合/布局的 Effect 阶段把窗口改回
+        // ADJUST_RESIZE（它在我们之后执行），这里在下一消息队列再改回 NOTHING，并用全局布局监听兜底。
+        w?.decorView?.post { applyAdjustNothing() }
+        val decor = w?.decorView
+        val layoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener { applyAdjustNothing() }
+        decor?.viewTreeObserver?.addOnGlobalLayoutListener(layoutListener)
         onDispose {
+            runCatching { decor?.viewTreeObserver?.removeOnGlobalLayoutListener(layoutListener) }
             if (w != null && prev != null) {
                 w.attributes = w.attributes.apply { softInputMode = prev }
             }
