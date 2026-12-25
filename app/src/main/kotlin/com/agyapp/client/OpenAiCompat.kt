@@ -604,8 +604,10 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
     } else {
         emptySet<String>()
     }
-    for (t in hist) {
-        if (t.text.isBlank()) continue
+    val toolStart = toolTurnStartIndex(hist)
+    for ((idx, t) in hist.withIndex()) {
+        val contentText = historyTurnText(t, includeTools = idx >= toolStart)
+        if (contentText.isBlank()) continue
         val roleName = if (t.role == Role.User) "user" else "assistant"
         val imgs = if (t.id in keepIds) {
             t.imagePaths.mapNotNull { p ->
@@ -616,10 +618,10 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             emptyList()
         }
         if (imgs.isEmpty()) {
-            histMsgs.put(JSONObject().put("role", roleName).put("content", t.text))
+            histMsgs.put(JSONObject().put("role", roleName).put("content", contentText))
         } else {
             val parts = JSONArray()
-            parts.put(JSONObject().put("type", "text").put("text", t.text))
+            parts.put(JSONObject().put("type", "text").put("text", contentText))
             for ((bytes, mime) in imgs) {
                 parts.put(
                     JSONObject().put("type", "image_url")
@@ -1076,32 +1078,43 @@ internal fun AgySession.runProtocolCompat(
         (if (it.role == Role.User) "user" else "assistant") to it.text
     }
 
+    // 历史图片保留（开关默认关）：最近 2 条带图的用户消息随协议重发
+    val keepIds = if (keepRecentImagesEnabled(context)) {
+        hist.filter { it.role == Role.User && it.imagePaths.isNotEmpty() }.takeLast(2).map { it.id }.toHashSet()
+    } else {
+        emptySet<String>()
+    }
+    val toolStart = toolTurnStartIndex(hist)
+    fun histImagePairs(t: Turn): List<Pair<String, String>> =
+        if (t.role == Role.User && t.id in keepIds) t.imagePaths.map { it to mimeTypeForImagePath(it) } else emptyList()
+
     // 按协议构造「历史 + 本轮用户输入」的请求负载（规划阶段与执行阶段各建一份）
     fun buildPayload(text: String): JSONArray {
         val arr = JSONArray()
         when (protocol) {
             ProviderProtocol.OpenAiResponses -> {
-                for (t in hist) {
-                    if (t.text.isBlank()) continue
+                for ((idx, t) in hist.withIndex()) {
+                    val txt = historyTurnText(t, includeTools = idx >= toolStart)
+                    if (txt.isBlank()) continue
                     val role = if (t.role == Role.User) "user" else "assistant"
                     val type = if (t.role == Role.User) "input_text" else "output_text"
-                    arr.put(
-                        JSONObject().put("role", role).put(
-                            "content",
-                            JSONArray().put(JSONObject().put("type", type).put("text", t.text)),
-                        ),
-                    )
+                    val content = JSONArray().put(JSONObject().put("type", type).put("text", txt))
+                    appendProtoImages(content, histImagePairs(t), "responses")
+                    arr.put(JSONObject().put("role", role).put("content", content))
                 }
                 val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", text))
                 appendProtoImages(content, effImages, "responses")
                 arr.put(JSONObject().put("role", "user").put("content", content))
             }
             ProviderProtocol.AnthropicMessages -> {
-                for (t in hist) {
-                    if (t.text.isBlank()) continue
+                for ((idx, t) in hist.withIndex()) {
+                    val txt = historyTurnText(t, includeTools = idx >= toolStart)
+                    if (txt.isBlank()) continue
+                    val content = JSONArray().put(JSONObject().put("type", "text").put("text", txt))
+                    appendProtoImages(content, histImagePairs(t), "anthropic")
                     arr.put(
                         JSONObject().put("role", if (t.role == Role.User) "user" else "assistant")
-                            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", t.text))),
+                            .put("content", content),
                     )
                 }
                 val content = JSONArray().put(JSONObject().put("type", "text").put("text", text))
@@ -1109,11 +1122,14 @@ internal fun AgySession.runProtocolCompat(
                 arr.put(JSONObject().put("role", "user").put("content", content))
             }
             ProviderProtocol.Gemini -> {
-                for (t in hist) {
-                    if (t.text.isBlank()) continue
+                for ((idx, t) in hist.withIndex()) {
+                    val txt = historyTurnText(t, includeTools = idx >= toolStart)
+                    if (txt.isBlank()) continue
+                    val parts = JSONArray().put(JSONObject().put("text", txt))
+                    appendProtoImages(parts, histImagePairs(t), "gemini")
                     arr.put(
                         JSONObject().put("role", if (t.role == Role.User) "user" else "model")
-                            .put("parts", JSONArray().put(JSONObject().put("text", t.text))),
+                            .put("parts", parts),
                     )
                 }
                 val parts = JSONArray().put(JSONObject().put("text", text))
