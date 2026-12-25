@@ -112,6 +112,8 @@ fun MessageInputBar(
     contourGlowEnabled: Boolean = LocalCouiContourGlowEnabled.current,
     /** 可选自定义投影；传 null 用默认预设。传 elevation = 0 的 CouiFloatingShadow 可关闭投影。 */
     shadow: CouiFloatingShadow? = null,
+    /** 全宽纵向渐变遮罩（输入栏下方那条暗色带）；传 false 关闭，只保留胶囊本体。 */
+    surfaceGradient: Boolean = true,
     shape: CouiShape = CouiMessageInputBarDefaults.shape,
     textStyle: TextStyle = TextStyle.Default,
     placeholder: String = "",
@@ -193,8 +195,10 @@ fun MessageInputBar(
     val contentColor = if (enabled) colors.content else colors.content.copy(alpha = colors.content.alpha * .38f)
     val resolvedTextStyle = CouiMessageInputBarDefaults.textStyle().merge(textStyle).copy(color = contentColor)
     val resolvedPlaceholderStyle = CouiMessageInputBarDefaults.placeholderStyle().merge(placeholderStyle).copy(color = colors.hint)
+    val surfaceColors = if (surfaceGradient) CouiMessageInputBarDefaults.surfaceColors(dark, materialSettings.blur)
+        else List(2) { Color.Transparent }
     MessageInputBarSurface(modifier, backdrop,
-        colors = CouiMessageInputBarDefaults.surfaceColors(dark, materialSettings.blur)) { surfaceBackdrop ->
+        colors = surfaceColors) { surfaceBackdrop ->
         Box(Modifier.padding(surfacePadding).fillMaxWidth()
             .heightIn(min = minHeight)
             .onSizeChanged { boundsSize = it }

@@ -68,6 +68,8 @@ internal fun CouiChatComposer(
             layout = Rect.Zero,
             sdf = 0f,
         ),
+        // 不要输入栏下方的渐变遮罩（用户要求删掉那层细阴影）
+        surfaceGradient = false,
         textStyle = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),
         placeholderStyle = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),
         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
