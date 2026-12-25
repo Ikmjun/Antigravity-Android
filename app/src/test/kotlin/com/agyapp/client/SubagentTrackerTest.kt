@@ -85,6 +85,24 @@ class SubagentTrackerTest {
     }
 
     @Test
+    fun clearAllFinished_keepsRunningAcrossSessions() {
+        SubagentTracker.start("s1", "agent-1", "跑着的", false, false)
+        SubagentTracker.start("s1", "agent-2", "完成的", false, false)
+        SubagentTracker.finish("s1", "agent-2", "done", result = "ok")
+        SubagentTracker.start("s2", "agent-1", "别的会话完成的", false, false)
+        SubagentTracker.finish("s2", "agent-1", "cancelled")
+        SubagentTracker.start("s2", "agent-2", "别的会话跑着的", false, false)
+
+        SubagentTracker.clearAllFinished()
+        val s1 = SubagentTracker.snapshotFor("s1")
+        val s2 = SubagentTracker.snapshotFor("s2")
+        assertEquals(listOf("agent-1"), s1.map { it.id })
+        assertEquals("running", s1.first().status)
+        assertEquals(listOf("agent-2"), s2.map { it.id })
+        assertEquals("running", s2.first().status)
+    }
+
+    @Test
     fun clear_removesSessionAndCancelFlags() {
         SubagentTracker.start("s1", "agent-1", "任务", false, false)
         SubagentTracker.requestCancel("s1", "agent-1")

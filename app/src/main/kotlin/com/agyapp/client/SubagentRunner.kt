@@ -210,6 +210,19 @@ internal object SubagentTracker {
             if (m.isEmpty()) byParent.remove(parentSessionId)
         }
     }
+
+    /** 清空所有会话里已结束的子代理记录（运行中的保留）。 */
+    fun clearAllFinished() {
+        synchronized(lock) {
+            val it = byParent.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                e.value.entries.removeAll { it.value.status != "running" }
+                if (e.value.isEmpty()) it.remove()
+            }
+        }
+        persist()
+    }
 }
 
 /** 同时运行的子代理上限（父循环一轮可能并发派发多个）。 */
