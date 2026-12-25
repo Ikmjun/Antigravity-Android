@@ -104,6 +104,7 @@ import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
@@ -144,12 +145,8 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
-import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
-import com.itos.coui.shape.CouiCapsuleShape
-import com.itos.coui.floatingactionbutton.CouiFabDefaults
-import com.itos.coui.floatingactionbutton.Fab
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 
 @Composable
@@ -1012,9 +1009,6 @@ fun AgyScreen(
                 } else {
                     val measuredBottomDp = with(density) { bottomBarHeightPx.toDp() }
                     val measuredTopDp = with(density) { topBarHeightPx.toDp() }
-                    // 「回到最新」按钮要按 COUI 浮动按钮（TopAppBarButton）绘制，它必须从正文采样背景，
-                    // 这里给正文单独录一份 backdrop，按钮作为兄弟节点采样（按钮自身不在采样范围内）。
-                    val listBackdrop = rememberCouiBackdrop()
                     // 要让顶栏/底栏的模糊有内容可糊，正文必须能从两条栏位下面滚过，
                     // 所以这里回到 contentPadding（真实内缩会让栏位底下永远只有纯色）。
                     Box(
@@ -1045,8 +1039,7 @@ fun AgyScreen(
                         LazyColumn(
                             state = listState,
                             modifier = Modifier
-                                .fillMaxSize()
-                                .couiBackdrop(listBackdrop),
+                                .fillMaxSize(),
                             contentPadding = PaddingValues(
                                 // 顶栏胶囊是实心白卡，正文贴太近会像被"切一刀"，
                                 // 这里多留 20dp 呼吸位（内容仍可从栏下滚过，模糊照常生效）
@@ -1158,7 +1151,6 @@ fun AgyScreen(
                             ) {
                             ScrollToBottomButton(
                                 dark = dark,
-                                backdrop = listBackdrop,
                                 onClick = {
                                     scope.launch {
                                         if (s.turns.isNotEmpty()) {
@@ -1265,57 +1257,34 @@ fun AgyScreen(
         }
     }
 }
-/**
- * 「回到最新」浮动按钮：按 COUI 浮动按钮规范走 `TopAppBarButton`
- * （两层混色材质 + 边光 + 物理按压反馈 + 按下拖拽接管），
- * 不再是自绘的「白圆 + 灰描边 + 蓝色 ↓ 字符」。
- *
- * API 34 以下退到同形状的胶囊圆钮，避免 `@RequiresApi(34)` 崩溃
- * （与顶栏 ChatBarButton 用的是同一套降级策略）。
- */
+/** 「回到最新」浮动按钮：0.3.0 版样式——纯色主色圆 + 白色向下箭头 + 轻投影。 */
 @Composable
 private fun ScrollToBottomButton(
     dark: Boolean,
-    backdrop: CouiBackdrop,
     onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    // 蓝色底 + 白色箭头：底色交给 COUI 浮动按钮 Fab（CouiFabDefaults.material），
-    // 材质、边光、投影、按压回弹由库渲染
-    if (Build.VERSION.SDK_INT >= 34) {
-        Fab(
-            backdrop = backdrop,
-            onClick = onClick,
-            dark = dark,
-            material = CouiFabDefaults.material(cs.accent.copy(alpha = 0.92f), dark),
-            contentColor = cs.onAccent,
-        ) {
-            Icon(
-                imageVector = CouiIcons.Outlined.Next,
-                contentDescription = "回到最新",
-                tint = cs.onAccent,
-                modifier = Modifier
-                    .size(24.dp)
-                    .graphicsLayer { rotationZ = 90f },
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .shadow(
+                6.dp,
+                CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.35f),
+                spotColor = Color.Black.copy(alpha = 0.35f),
             )
-        }
-    } else {
-        Box(
+            .clip(CircleShape)
+            .background(cs.accent)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = CouiIcons.Outlined.Next,
+            contentDescription = "回到最新",
+            tint = Color.White,
             modifier = Modifier
-                .size(40.dp)
-                .clip(CouiCapsuleShape)
-                .background(cs.accent)
-                .clickable { onClick() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = CouiIcons.Outlined.Next,
-                contentDescription = "回到最新",
-                tint = cs.onAccent,
-                modifier = Modifier
-                    .size(24.dp)
-                    .graphicsLayer { rotationZ = 90f },
-            )
-        }
+                .size(24.dp)
+                .graphicsLayer { rotationZ = 90f },
+        )
     }
 }
