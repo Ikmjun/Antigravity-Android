@@ -27,8 +27,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,7 +46,6 @@ import com.itos.coui.icon.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +55,7 @@ import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -68,6 +66,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -310,19 +309,11 @@ internal fun TurnRow(
         // 对话里不再显示 "agy" 署名：思考卡/正文自带语境，顶上挂个名字反而多一层噪音
 
         if (turn.thoughtText.isNotBlank()) {
-            val thoughtScroll = rememberScrollState()
-            // 贴底跟随：距底部 120px（约 40dp）以内视为“看最新内容”。用户上滑后自动为 false，
-            // 由 derivedStateOf 自然失效，不需要额外的锁。
-            val followTail by remember(turnIndex) {
-                derivedStateOf { thoughtScroll.maxValue - thoughtScroll.value <= 120 }
-            }
-            LaunchedEffect(thoughtExpanded, turn.running, turn.thoughtText) {
-                // 首次布局前 maxValue 还是 0，此时不滚，等下一帧文本变化再审
-                if (thoughtExpanded && turn.running && followTail && thoughtScroll.maxValue > 0) {
-                    // #15 流式更新可能每 80ms 一次：直接跳到尾部（scrollTo），不再每次起一个滚动动画
-                    thoughtScroll.scrollTo(thoughtScroll.maxValue)
-                }
-            }
+            // 展开思考区不再内嵌 verticalScroll（嵌套纵向滚动会抢父级 LazyColumn 手势，上滑卡住），
+            // 改为限高裁切 + 「展开全文」按钮；滚动完全交给外层 LazyColumn 接管
+            val thoughtCollapseMaxPx = with(density) { 360.dp.roundToPx() }
+            var thoughtShowAll by remember(turnIndex) { mutableStateOf(false) }
+            var thoughtOverflow by remember(turnIndex) { mutableStateOf(false) }
             val thoughtChevron by animateFloatAsState(
                 targetValue = if (thoughtExpanded) 270f else 90f,
                 animationSpec = CouiExpandSpec,
@@ -369,12 +360,18 @@ internal fun TurnRow(
                     ) {
                         val thoughtChunks = remember(turn.thoughtText) { chunkThoughtText(turn.thoughtText) }
                         if (thoughtChunks.size > 1) {
-                            // 分段渲染 + 限高滚动：单个 Paragraph 扛几万字符排版会卡主线程
+                            // 分段渲染：单个 Paragraph 扛几万字符排版会卡主线程。
+                            // 不内嵌滚动，限高裁切 + 展开全文按钮，避免抢父级 LazyColumn 的纵向手势
                             Box(
                                 Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 360.dp)
-                                    .verticalScroll(thoughtScroll),
+                                    .then(
+                                        if (thoughtShowAll) Modifier
+                                        else Modifier.heightIn(max = 360.dp).clipToBounds(),
+                                    )
+                                    .onSizeChanged { size ->
+                                        if (!thoughtShowAll && size.height >= thoughtCollapseMaxPx) thoughtOverflow = true
+                                    },
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     thoughtChunks.forEach { seg ->
@@ -385,6 +382,13 @@ internal fun TurnRow(
                                         )
                                     }
                                 }
+                            }
+                            if (thoughtOverflow) {
+                                com.itos.coui.button.Button(
+                                    text = if (thoughtShowAll) "收起" else "展开全文",
+                                    style = com.itos.coui.button.CouiButtonStyle.Transparent,
+                                    onClick = { thoughtShowAll = !thoughtShowAll },
+                                )
                             }
                         } else {
                             Text(

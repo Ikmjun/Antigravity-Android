@@ -540,13 +540,17 @@ fun AgyScreen(
         LaunchedEffect(s.currentId, s.sessionsLoaded, listState) {
             snapshotFlow {
                 val t = s.turns.lastOrNull()
+                val running = s.running
+                // 非运行态不订阅流式文本/思考/工具长度变化：只有结构变化（新消息/状态变化/运行结束）
+                // 才触发一次贴底，避免用户上滑看历史时被迟到的内容变化拽回底部
                 listOf(
                     s.turns.size,
-                    t?.text?.length ?: 0,
-                    t?.thoughtText?.length ?: 0,
-                    t?.tools?.size ?: 0,
+                    if (running) t?.text?.length ?: 0 else 0,
+                    if (running) t?.thoughtText?.length ?: 0 else 0,
+                    if (running) t?.tools?.size ?: 0 else 0,
                     t?.status,
                     bottomBarHeightPx,
+                    running,
                 )
             }.collect {
                 if (s.turns.isEmpty()) return@collect
@@ -555,8 +559,11 @@ fun AgyScreen(
                 if (listState.isScrollInProgress && !autoScrolling.get()) return@collect
                 // 等新内容完成一次测量后再滚，否则报错卡片/新气泡高度还没成型，滚不到真正的底部
                 delay(60)
-                if (!stickToBottom) return@collect
+                // 60ms 内用户可能已经起手滑动：二次守卫，绝不在用户滚动时抢位置
+                if (!stickToBottom || (listState.isScrollInProgress && !autoScrolling.get())) return@collect
                 withTimeoutOrNull(500L) { snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 } }
+                // 等待布局期间用户也可能起手，真正滚动前再守一次
+                if (!stickToBottom || (listState.isScrollInProgress && !autoScrolling.get())) return@collect
                 autoScrolling.set(true)
                 try {
                     listState.scrollToItem(s.turns.lastIndex)
@@ -566,6 +573,8 @@ fun AgyScreen(
                     delay(140)
                     if (stickToBottom) listState.scrollBy(200_000f)
                 } finally {
+                    // 等滚动状态稳定再放开标志，避免残留 isScrollInProgress 被状态机误判为用户上滑
+                    withTimeoutOrNull(300L) { snapshotFlow { listState.isScrollInProgress }.first { !it } }
                     autoScrolling.set(false)
                 }
             }
@@ -1055,10 +1064,16 @@ fun AgyScreen(
                             .fillMaxSize(),
                     ) {
                         val chatScrollBy = remember(listState) {
-                            { dy: Float -> listState.dispatchRawDelta(dy) }
+                            { dy: Float ->
+                                // 内嵌 WebView 接管纵向手势来滚动聊天列表，等同于用户手动滚动：先解除贴底
+                                stickToBottom = false
+                                listState.dispatchRawDelta(dy)
+                            }
                         }
                         val chatFling: (Float) -> Unit = remember(listState, scope) {
                             { velocity ->
+                                // 惯性甩动同样属于用户驱动滚动：先解除贴底
+                                stickToBottom = false
                                 if (kotlin.math.abs(velocity) > 80f) {
                                     val decay = androidx.compose.animation.core.exponentialDecay<Float>()
                                     val dist = decay.calculateTargetValue(0f, velocity)
