@@ -56,6 +56,8 @@ data class Session(
      * 表现为「切回来读不了上下文」。钉住 cwd 之后，切不切工作区都能续上。
      */
     var cwdHost: String = "",
+    /** 用户自定义标签（抽屉里显示前两个，可用于搜索匹配）。 */
+    var tags: List<String> = emptyList(),
 )
 
 class SessionStore(private val legacyFile: File) {
@@ -171,6 +173,7 @@ class SessionStore(private val legacyFile: File) {
         h = 31 * h + s.backendSessions.hashCode()
         h = 31 * h + s.backendModels.hashCode()
         h = 31 * h + s.cwdHost.hashCode()
+        h = 31 * h + s.tags.hashCode()
         h = 31 * h + s.workspace
         h = 31 * h + s.contextUsed
         h = 31 * h + s.contextLimit
@@ -222,6 +225,7 @@ class SessionStore(private val legacyFile: File) {
             .put("backendSessions", mapToJson(s.backendSessions))
             .put("backendModels", mapToJson(s.backendModels))
             .put("cwdHost", s.cwdHost)
+            .put("tags", JSONArray().apply { s.tags.forEach { put(it) } })
             .put("turns", turns)
     }
 
@@ -261,6 +265,15 @@ class SessionStore(private val legacyFile: File) {
             } ?: emptyMap(),
             cwdHost = o.optString("cwdHost"),
             customTitle = o.optString("customTitle").trim().ifEmpty { null },
+            tags = run {
+                val arr = o.optJSONArray("tags") ?: return@run emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val v = arr.optString(i).trim()
+                        if (v.isNotEmpty()) add(v)
+                    }
+                }
+            },
         )
     }
 

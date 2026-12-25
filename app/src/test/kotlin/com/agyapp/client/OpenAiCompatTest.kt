@@ -163,8 +163,8 @@ class OpenAiCompatTest {
         try {
             val text = fetchUrlText("http://127.0.0.1:${ss.localPort}/page", maxChars = 30)
             assertFalse(text.contains("<p>"))
-            assertTrue(text.startsWith("AAAA"))
-            assertEquals(30, text.length)
+            assertTrue(text.startsWith("A".repeat(30)))
+            assertTrue(text.contains("offset=30"))
             t.join(2000)
         } finally {
             runCatching { ss.close() }

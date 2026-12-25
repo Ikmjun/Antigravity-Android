@@ -207,6 +207,7 @@ fun AgyScreen(
         val listState = rememberLazyListState()
         // 全文搜索命中某条消息后，切会话并滚到那一条
         var jumpTurn by remember { mutableStateOf<Int?>(null) }
+        var highlightTurn by remember { mutableStateOf<Int?>(null) }
         val searchVisible = remember { mutableStateOf(false) }
         val globalSearchVisible = remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
@@ -1121,7 +1122,19 @@ fun AgyScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Box(Modifier.fillMaxWidth().widthIn(max = 720.dp)) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .widthIn(max = 720.dp)
+                                            .background(
+                                                if (highlightTurn == i) {
+                                                    com.itos.coui.theme.CouiTheme.colorScheme.accent.copy(alpha = 0.12f)
+                                                } else {
+                                                    androidx.compose.ui.graphics.Color.Transparent
+                                                },
+                                                com.itos.coui.shape.CouiShape(16.dp, 3f),
+                                            ),
+                                    ) {
                                         TurnRow(
                                             turn = turn,
                                             turnIndex = i,
@@ -1184,7 +1197,10 @@ fun AgyScreen(
                             delay(120)
                             val last = s.turns.lastIndex
                             if (last >= 0) listState.scrollToItem(target.coerceIn(0, last))
+                            highlightTurn = target
                             jumpTurn = null
+                            delay(1600)
+                            highlightTurn = null
                         }
                         // COUI 缩放显隐：浮动按钮出现时放大回弹，收起时缩小淡出
                         val jumpVisibility = rememberCouiScaleVisibility(visible = !isAtBottom && s.turns.isNotEmpty())

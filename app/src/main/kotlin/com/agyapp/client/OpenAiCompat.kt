@@ -76,11 +76,17 @@ internal fun parseOpenAiSseLine(raw: String): OpenAiDelta? {
 
 internal val OPENAI_TOOLS_JSON: JSONArray = JSONArray(
     """[
-      {"type":"function","function":{"name":"run_command","description":"在设备上执行一条 shell 命令并返回输出","parameters":{"type":"object","properties":{"cmd":{"type":"string","description":"要执行的命令"}},"required":["cmd"]}}},
+      {"type":"function","function":{"name":"run_command","description":"在设备上执行一条 shell 命令并返回输出（最多 4000 字）","parameters":{"type":"object","properties":{"cmd":{"type":"string","description":"要执行的命令"}},"required":["cmd"]}}},
       {"type":"function","function":{"name":"read_file","description":"读取设备上的文本文件（最多 8000 字）","parameters":{"type":"object","properties":{"path":{"type":"string","description":"文件绝对路径"}},"required":["path"]}}},
       {"type":"function","function":{"name":"write_file","description":"把文本写入设备上的文件（覆盖）","parameters":{"type":"object","properties":{"path":{"type":"string","description":"文件绝对路径"},"content":{"type":"string","description":"文件内容"}},"required":["path","content"]}}},
-      {"type":"function","function":{"name":"fetch_url","description":"抓取一个 http/https 网页或文本接口（GET，最多 2MB、30 秒），HTML 会去标签转纯文本后截取最多 8000 字返回。只返回文本，不返回图片；要看网上的图片，请用 run_command 执行 curl 下载到本地文件，再调用 read_image 查看。","parameters":{"type":"object","properties":{"url":{"type":"string","description":"要抓取的 http/https URL"}},"required":["url"]}}},
-      {"type":"function","function":{"name":"read_image","description":"读取设备上的本地图片文件并回传给模型查看（图片会以 base64 附在下一条用户消息里）。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"图片文件的绝对路径（jpg/png/webp/gif）"}},"required":["path"]}}}
+      {"type":"function","function":{"name":"edit_file","description":"对文件做精确文本替换（比 write_file 安全，只改动匹配到的片段）。old_text 必须与文件内容完全一致（含缩进）。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"文件绝对路径"},"old_text":{"type":"string","description":"要被替换的原文（需唯一匹配）"},"new_text":{"type":"string","description":"替换成的新文本"},"replace_all":{"type":"boolean","description":"是否替换所有匹配项，默认 false"}},"required":["path","old_text","new_text"]}}},
+      {"type":"function","function":{"name":"fetch_url","description":"抓取一个 http/https 网页或文本接口（GET，最多 2MB、30 秒），HTML 会去标签转纯文本后返回最多 8000 字。长内容用 offset 分页续读。只返回文本，不返回图片。","parameters":{"type":"object","properties":{"url":{"type":"string","description":"要抓取的 http/https URL"},"offset":{"type":"integer","description":"可选，从正文第几个字符开始返回（分页续读用），默认 0"}},"required":["url"]}}},
+      {"type":"function","function":{"name":"web_search","description":"用搜索引擎检索公开网页，返回最多 5 条「标题 / 链接 / 摘要」。需要全文时再用 fetch_url 打开链接。","parameters":{"type":"object","properties":{"query":{"type":"string","description":"搜索关键词"}},"required":["query"]}}},
+      {"type":"function","function":{"name":"list_directory","description":"列出目录内容（名称 / 类型 / 大小），最多 100 条。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"目录绝对路径，默认当前目录 ."}},"required":["path"]}}},
+      {"type":"function","function":{"name":"grep_files","description":"在目录中递归搜索文本内容，返回「路径:行号: 内容」，最多 50 行。","parameters":{"type":"object","properties":{"pattern":{"type":"string","description":"要搜索的文本（字面量）"},"path":{"type":"string","description":"搜索目录，默认 ."},"glob":{"type":"string","description":"可选，只搜匹配的文件，如 *.kt"}},"required":["pattern"]}}},
+      {"type":"function","function":{"name":"glob_files","description":"按文件名模式递归查找文件，最多 80 个。","parameters":{"type":"object","properties":{"pattern":{"type":"string","description":"文件名模式，如 *.json"},"path":{"type":"string","description":"搜索根目录，默认 ."}},"required":["pattern"]}}},
+      {"type":"function","function":{"name":"terminal_job","description":"管理后台长任务（编译、下载、服务等）。start 启动并返回 id；read 查看最近输出与存活状态；stop 结束；list 列出全部任务。","parameters":{"type":"object","properties":{"action":{"type":"string","description":"start / read / stop / list"},"cmd":{"type":"string","description":"action=start 时要执行的命令"},"id":{"type":"string","description":"action=read/stop 时的任务 id"}},"required":["action"]}}},
+      {"type":"function","function":{"name":"read_image","description":"读取一张图片并回传给模型查看（图片以 base64 附在下一条用户消息里）。可以传本地路径，也可以传图片 URL 自动下载。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"图片文件绝对路径（jpg/png/webp/gif）"},"url":{"type":"string","description":"可选，网络图片 URL（与 path 二选一）"}},"required":[]}}}
     ]""",
 ).apply { put(SubagentRunner.toolJson()) }
 
@@ -172,6 +178,7 @@ internal fun fetchUrlText(
     maxBytes: Int = 2 * 1024 * 1024,
     maxChars: Int = 8000,
     timeoutMs: Int = 30_000,
+    offset: Int = 0,
 ): String {
     val url = runCatching { URL(urlStr.trim()) }.getOrNull() ?: return "无效 URL：$urlStr"
     if (url.protocol != "http" && url.protocol != "https") return "只支持 http/https URL"
@@ -236,7 +243,7 @@ internal fun fetchUrlText(
             val looksHtml = ct.lowercase().contains("html") ||
                 trimmed.startsWith("<!doctype html", true) || trimmed.startsWith("<html", true) || trimmed.startsWith("<")
             if (looksHtml) text = htmlToPlainText(text)
-            return text.trim().take(maxChars).ifBlank { "(空响应)" }
+            return pageSlice(text.trim(), offset, maxChars).ifBlank { "(空响应)" }
         } catch (t: Throwable) {
             val brief = t.message ?: t.javaClass.simpleName
             lastMsg = "抓取失败（已重试 ${attempt - 1} 次）：$brief"
@@ -280,46 +287,106 @@ internal fun toolImagePath(output: String): String? =
 /** 执行 OpenAI 工具调用（顶层直调，不依赖 AgySession；供主循环与子代理共用）。 */
 internal fun executeToolDirect(name: String, argsJson: String): String {
     val args = runCatching { JSONObject(argsJson.ifBlank { "{}" }) }.getOrElse { JSONObject() }
+    fun fail(msg: String): String = classifyToolError(msg) + msg
     return when (name) {
         "run_command" -> {
             val cmd = args.optString("cmd").trim()
-            if (cmd.isEmpty()) "缺少 cmd 参数"
-            else runSuDirect(cmd, 20L).take(4000).ifBlank { "(无输出)" }
+            if (cmd.isEmpty()) fail("缺少 cmd 参数")
+            else truncateWithNotice(runSuDirect(cmd, 20L), 4000).ifBlank { "(无输出)" }
         }
         "read_file" -> {
             val path = args.optString("path").trim()
-            if (path.isEmpty()) "缺少 path 参数"
-            else runSuDirect("head -c 16000 ${shq(path)} 2>&1", 10L).take(8000).ifBlank { "(空文件或不存在)" }
+            if (path.isEmpty()) fail("缺少 path 参数")
+            else {
+                val raw = runSuDirect("head -c 64000 ${shq(path)} 2>&1", 10L)
+                if (raw.isBlank() || raw.contains("No such file or directory")) fail("文件不存在或为空：$path")
+                else truncateWithNotice(raw, 8000)
+            }
         }
         "write_file" -> {
             val path = args.optString("path").trim()
             val content = args.optString("content")
-            if (path.isEmpty()) "缺少 path 参数"
-            else {
-                val b64 = Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-                val out = runSuDirect(
-                    "mkdir -p \"${'$'}(dirname ${shq(path)})\" && printf %s ${shq(b64)} | base64 -d > ${shq(path)} && echo ok",
-                    15L,
-                )
-                if (out.trim().endsWith("ok")) "已写入 $path（${content.length} 字）" else out.ifBlank { "写入失败" }
+            if (path.isEmpty()) fail("缺少 path 参数") else writeTextFile(path, content)
+        }
+        "edit_file" -> {
+            val path = args.optString("path").trim()
+            val old = args.optString("old_text")
+            val new = args.optString("new_text")
+            val all = args.optBoolean("replace_all", false)
+            when {
+                path.isEmpty() -> fail("缺少 path 参数")
+                old.isEmpty() -> fail("缺少 old_text 参数")
+                else -> {
+                    val cur = runSuDirect("cat ${shq(path)} 2>/dev/null", 15L)
+                    when {
+                        cur.isEmpty() -> fail("文件不存在或为空：$path")
+                        else -> {
+                            val (next, err) = applyEdit(cur, old, new, all)
+                            if (err != null) fail(err) else writeTextFile(path, next)
+                        }
+                    }
+                }
             }
         }
         "fetch_url" -> {
             val url = args.optString("url").trim()
-            if (url.isEmpty()) "缺少 url 参数" else fetchUrlText(url)
+            val offset = args.optInt("offset", 0)
+            if (url.isEmpty()) fail("缺少 url 参数") else fetchUrlText(url, offset = offset)
+        }
+        "web_search" -> {
+            val q = args.optString("query").trim()
+            if (q.isEmpty()) fail("缺少 query 参数") else webSearchText(q)
+        }
+        "list_directory" -> {
+            val path = args.optString("path", ".").trim().ifEmpty { "." }
+            val raw = runSuDirect("ls -la ${shq(path)} 2>&1", 10L)
+            if (raw.contains("No such file") || raw.contains("Permission denied")) fail(raw.trim().take(300))
+            else formatDirectoryListing(raw)
+        }
+        "grep_files" -> {
+            val pattern = args.optString("pattern").trim()
+            val path = args.optString("path", ".").trim().ifEmpty { "." }
+            val glob = args.optString("glob").trim()
+            if (pattern.isEmpty()) fail("缺少 pattern 参数")
+            else {
+                val inc = if (glob.isEmpty()) "" else "--include=${shq(glob)} "
+                formatGrepOutput(
+                    runSuDirect("grep -rn $inc-- ${shq(pattern)} ${shq(path)} 2>/dev/null | head -50", 30L),
+                )
+            }
+        }
+        "glob_files" -> {
+            val pattern = args.optString("pattern").trim()
+            val path = args.optString("path", ".").trim().ifEmpty { "." }
+            if (pattern.isEmpty()) fail("缺少 pattern 参数")
+            else formatGlobOutput(
+                runSuDirect("find ${shq(path)} -maxdepth 6 -name ${shq(pattern)} 2>/dev/null | head -80", 30L),
+            )
+        }
+        "terminal_job" -> when (args.optString("action").trim().lowercase()) {
+            "start" -> TerminalJob.start(args.optString("cmd"))
+            "read" -> TerminalJob.read(args.optString("id"))
+            "stop" -> TerminalJob.stop(args.optString("id"))
+            "list", "" -> TerminalJob.list()
+            else -> fail("action 只能是 start/read/stop/list")
         }
         "read_image" -> {
-            val path = args.optString("path").trim()
+            val localPath = args.optString("path").trim()
+            val url = args.optString("url").trim()
             when {
-                path.isEmpty() -> "缺少 path 参数"
+                localPath.isEmpty() && url.isNotEmpty() -> {
+                    val (p, err) = downloadImageToTemp(url)
+                    if (p == null) fail("下载图片失败：$err") else IMAGE_TOOL_PREFIX + p
+                }
+                localPath.isEmpty() -> fail("缺少 path 或 url 参数")
                 else -> {
-                    val img = readImageFile(path)
-                    if (img == null) "无法读取图片（不存在、为空或超过 8MB）：$path"
-                    else IMAGE_TOOL_PREFIX + path
+                    val img = readImageFile(localPath)
+                    if (img == null) fail("无法读取图片（不存在、为空或超过 8MB）：$localPath")
+                    else IMAGE_TOOL_PREFIX + localPath
                 }
             }
         }
-        else -> "未知工具：$name"
+        else -> fail("未知工具：$name")
     }
 }
 
@@ -447,13 +514,36 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
     }
 
     val messages = JSONArray()
+    // 历史图片保留（开关默认关）：只把最近 2 条带图的用户消息按多模态格式重发
+    val keepIds = if (keepRecentImagesEnabled(context)) {
+        hist.filter { it.role == Role.User && it.imagePaths.isNotEmpty() }.takeLast(2).map { it.id }.toHashSet()
+    } else {
+        emptySet<String>()
+    }
     for (t in hist) {
         if (t.text.isBlank()) continue
-        messages.put(
-            JSONObject()
-                .put("role", if (t.role == Role.User) "user" else "assistant")
-                .put("content", t.text),
-        )
+        val roleName = if (t.role == Role.User) "user" else "assistant"
+        val imgs = if (t.id in keepIds) {
+            t.imagePaths.mapNotNull { p ->
+                val f = File(p)
+                if (!f.isFile) null else runCatching { f.readBytes() }.getOrNull()?.let { it to mimeTypeForImagePath(p) }
+            }
+        } else {
+            emptyList()
+        }
+        if (imgs.isEmpty()) {
+            messages.put(JSONObject().put("role", roleName).put("content", t.text))
+        } else {
+            val parts = JSONArray()
+            parts.put(JSONObject().put("type", "text").put("text", t.text))
+            for ((bytes, mime) in imgs) {
+                parts.put(
+                    JSONObject().put("type", "image_url")
+                        .put("image_url", JSONObject().put("url", "data:$mime;base64," + encodeBase64NoWrap(bytes))),
+                )
+            }
+            messages.put(JSONObject().put("role", roleName).put("content", parts))
+        }
     }
     val lastUser = JSONObject().put("role", "user")
     if (imageFiles.isEmpty()) {
@@ -1094,5 +1184,39 @@ internal fun AgySession.runProtocolCompat(
         if (!wasCancelled && text.isNotBlank()) {
             RunService.notifyDone(context, "agy 回复好了", text.take(120), session.id)
         }
+    }
+}
+
+/** 非流式请求：把长对话压成要点摘要（上下文压缩用，只支持 OpenAI Chat 协议）。 */
+internal fun summarizeWithOpenAi(cfg: OpenAiConfig, body: String): String {
+    val prompt = "把以下对话压缩成要点摘要，保留关键事实、结论、待办与具体数字/路径，不要寒暄：" +
+        "\n\n" + body.take(120_000)
+    val payload = JSONObject()
+        .put("model", cfg.model)
+        .put("stream", false)
+        .put(
+            "messages",
+            JSONArray().put(JSONObject().put("role", "user").put("content", prompt)),
+        )
+    val c = (URL(openAiEndpoint(cfg.baseUrl)).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 15_000
+        readTimeout = 120_000
+        requestMethod = "POST"
+        doOutput = true
+        useCaches = false
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Authorization", "Bearer ${cfg.apiKey}")
+        setRequestProperty("Accept", "application/json")
+    }
+    try {
+        c.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val code = c.responseCode
+        val text = (if (code in 200..299) c.inputStream else c.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) return ""
+        return JSONObject(text).optJSONArray("choices")?.optJSONObject(0)
+            ?.optJSONObject("message")?.optStringOrEmpty("content").orEmpty()
+    } finally {
+        runCatching { c.disconnect() }
     }
 }

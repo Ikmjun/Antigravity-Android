@@ -132,6 +132,24 @@ fun exportSessionToFile(ctx: Context, session: Session, asMarkdown: Boolean): Re
 }
 
 /**
+ * 导出会话为 JSON 或 HTML 文件到 /sdcard/Download。
+ */
+fun exportSessionStructured(ctx: Context, session: Session, asHtml: Boolean): Result<File> = runCatching {
+    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        ?.takeIf { it.exists() || it.mkdirs() }
+        ?: ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        ?: ctx.filesDir
+    val safeTitle = session.title.ifBlank { "未命名会话" }
+        .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+        .take(28)
+    val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+    val ext = if (asHtml) "html" else "json"
+    val outFile = File(dir, "FoldAgy_${safeTitle}_$ts.$ext")
+    outFile.writeText(if (asHtml) exportSessionHtml(session) else exportSessionJson(session))
+    outFile
+}
+
+/**
  * 发图前大图自动压缩：超过 1600px 或 800KB 时缩放并压缩为 JPEG 缓存，减少上传耗时与 Token 消耗。
  */
 fun compressImageIfNeeded(ctx: Context, srcPath: String, maxDim: Int = 1600, quality: Int = 82): String {

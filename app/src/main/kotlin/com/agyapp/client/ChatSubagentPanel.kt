@@ -37,6 +37,7 @@ import kotlinx.coroutines.delay
 internal fun SubagentActivityPanel(sessionId: String?) {
     var items by remember { mutableStateOf<List<SubagentActivity>>(emptyList()) }
     var detail by remember { mutableStateOf<SubagentActivity?>(null) }
+    var expandedId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(sessionId) {
         if (sessionId.isNullOrBlank()) {
             items = emptyList()
@@ -62,7 +63,7 @@ internal fun SubagentActivityPanel(sessionId: String?) {
                         .fillMaxWidth()
                         .clip(CouiShape(14.dp, 3f))
                         .background(cs.card)
-                        .clickable { detail = act }
+                        .clickable { expandedId = if (expandedId == act.id) null else act.id }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -104,6 +105,30 @@ internal fun SubagentActivityPanel(sessionId: String?) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (expandedId == act.id) {
+                            val body = act.resultPreview.ifBlank {
+                                if (act.error.isNotBlank()) act.error else "(暂无结果摘要)"
+                            }
+                            Text(
+                                text = body,
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurface,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                            Text(
+                                text = "收起",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.accent,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        } else if (act.status != "running") {
+                            Text(
+                                text = "展开结果",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.accent,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
                     }
                     if (act.status == "running") {
                         Button(

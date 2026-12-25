@@ -595,6 +595,64 @@ class AgySession(internal val context: Context) {
         save()
     }
 
+    /** 设置会话标签（逗号分隔的短词，最多 6 个，去重去空）。 */
+    fun setSessionTags(id: String, tags: List<String>) {
+        val target = sessions.firstOrNull { it.id == id } ?: return
+        val clean = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(6)
+        if (target.tags == clean) return
+        target.tags = clean
+        save()
+    }
+
+    /**
+     * 手动压缩上下文：把较早的轮次交给当前模型摘要，替换成一条摘要消息。
+     * 只支持 OpenAI Chat 协议（其他协议的非流式请求格式不同，暂不处理）。
+     */
+    fun compactContext(onDone: (String) -> Unit = {}) {
+        val session = current() ?: return
+        if (runs.containsKey(session.id)) {
+            onDone("正在运行，请先停止再压缩")
+            return
+        }
+        val list = turns.toList()
+        if (list.size <= 12) {
+            onDone("对话较短（${list.size} 条），无需压缩")
+            return
+        }
+        val keep = 10
+        val early = list.dropLast(keep)
+        val rest = list.takeLast(keep)
+        val source = early.joinToString("\n\n") { t ->
+            (if (t.role == Role.User) "用户：" else "助手：") + t.text.take(4000)
+        }
+        onDone("正在压缩 ${early.size} 条消息…")
+        Thread {
+            val cfg = Backends.openAiConfig(context)
+            val summary = if (!cfg.configured || cfg.protocol != ProviderProtocol.OpenAiChat) {
+                ""
+            } else {
+                runCatching { summarizeWithOpenAi(cfg, source) }.getOrDefault("")
+            }
+            main.post {
+                if (summary.isBlank()) {
+                    onDone("压缩失败：当前后端不支持或模型未返回内容")
+                    return@post
+                }
+                val newTurns = ArrayList<Turn>()
+                newTurns.add(list.first())
+                newTurns.add(Turn(role = Role.Agent, meta = "", text = "[上下文压缩摘要]\n" + summary.trim()))
+                newTurns.addAll(rest)
+                turns.clear()
+                turns.addAll(newTurns)
+                flushCurrent(); save()
+                onDone("已把 ${early.size} 条压缩成摘要")
+            }
+        }.start()
+    }
+
+    private fun pathToUri(path: String): Uri? =
+        runCatching { Uri.fromFile(java.io.File(path)) }.getOrNull()
+
     fun togglePinSession(id: String) {
         val idx = sessions.indexOfFirst { it.id == id }
         if (idx < 0) return
@@ -739,7 +797,7 @@ class AgySession(internal val context: Context) {
             turns.removeAt(idx + 1)
         }
         flushCurrent()
-        start(session, lastUser.text, emptyList())
+        start(session, lastUser.text, lastUser.imagePaths.mapNotNull { pathToUri(it) })
     }
 
     internal fun pumpWaiting(sessionId: String) {
@@ -754,9 +812,10 @@ class AgySession(internal val context: Context) {
         val session = current() ?: return
         if (runs.containsKey(session.id)) return
         if (index !in turns.indices) return
+        val keptImages = turns[index].imagePaths.mapNotNull { pathToUri(it) }
         while (turns.size > index) turns.removeAt(turns.lastIndex)
         flushCurrent(); save()
-        start(session, newText.trim(), emptyList())
+        start(session, newText.trim(), keptImages)
     }
 
     /** 编辑用户消息：若为最后一条用户消息则重发（返回 true），否则仅更新文本并持久化（返回 false）。 */

@@ -52,7 +52,10 @@ import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import androidx.compose.foundation.text.BasicTextField
+import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiSingleChoiceItem
+import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
@@ -122,6 +125,7 @@ fun DrawerContent(
     val isSearching = query.isNotBlank()
     val matches: (Session) -> Boolean = { sess ->
         !isSearching || sess.displayTitle().contains(query, true) || sess.title.contains(query, true) ||
+            sess.tags.any { it.contains(query, true) } ||
             sess.turns.any { t -> t.text.contains(query, true) }
     }
     // 正常列表只放未归档会话；归档会话永远单独成组，避免展开后和正常会话混在一起认不出来
@@ -564,8 +568,10 @@ private fun DrawerSessionRow(
     val shareIcon = CouiIcons.Outlined.Share
     val deleteIcon = CouiIcons.Outlined.Delete
     val dangerColor = CouiDestructive
+    var tagTarget by remember { mutableStateOf<Session?>(null) }
+    val isCurrentSession = item.id == s.currentId
     val menuItems = remember(
-        item.id, item.pinned, item.archived, busy,
+        item.id, item.pinned, item.archived, busy, isCurrentSession,
         pinIcon, archiveIcon, penIcon, forkIcon, docIcon, shareIcon, deleteIcon,
     ) {
         buildList {
@@ -573,8 +579,12 @@ private fun DrawerSessionRow(
             add(CouiMenuItem("archive", if (item.archived) "取消归档" else "归档", icon = archiveIcon))
             if (!busy) add(CouiMenuItem("rename", "改名", icon = penIcon))
             add(CouiMenuItem("fork", "分支", icon = forkIcon))
+            add(CouiMenuItem("tags", "编辑标签", icon = penIcon))
+            if (isCurrentSession) add(CouiMenuItem("compact", "压缩上下文", icon = shareIcon))
             add(CouiMenuItem("export_md", "导出为 Markdown (.md)", icon = docIcon, dividerBefore = true))
             add(CouiMenuItem("export_txt", "导出为纯文本 (.txt)", icon = shareIcon))
+            add(CouiMenuItem("export_json", "导出为 JSON (.json)", icon = docIcon))
+            add(CouiMenuItem("export_html", "导出为 HTML (.html)", icon = docIcon))
             add(CouiMenuItem(
                 "delete",
                 "删除",
@@ -608,6 +618,16 @@ private fun DrawerSessionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (item.tags.isNotEmpty()) {
+                Text(
+                    text = item.tags.take(2).joinToString("  ") { "#$it" },
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
         },
         summary = if (subText.isNotEmpty()) {
             {
@@ -655,6 +675,32 @@ private fun DrawerSessionRow(
                                         Toast.LENGTH_SHORT,
                                     ).show()
                                 }
+                                "tags" -> tagTarget = item
+                                "compact" -> s.compactContext { msg ->
+                                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                                }
+                                "export_json" -> {
+                                    val res = exportSessionStructured(ctx, item, asHtml = false)
+                                    Toast.makeText(
+                                        ctx,
+                                        res.fold(
+                                            onSuccess = { "已导出到 ${it.name}" },
+                                            onFailure = { "导出失败: ${it.message}" },
+                                        ),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                                "export_html" -> {
+                                    val res = exportSessionStructured(ctx, item, asHtml = true)
+                                    Toast.makeText(
+                                        ctx,
+                                        res.fold(
+                                            onSuccess = { "已导出到 ${it.name}" },
+                                            onFailure = { "导出失败: ${it.message}" },
+                                        ),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
                                 "export_txt" -> {
                                     val res = exportSessionToFile(ctx, item, asMarkdown = false)
                                     Toast.makeText(
@@ -675,6 +721,36 @@ private fun DrawerSessionRow(
         },
         onClick = { onPick(item) },
     )
+    tagTarget?.let { target ->
+        var draft by remember(target.id) { mutableStateOf(target.tags.joinToString("，")) }
+        Dialog(
+            onDismissRequest = { tagTarget = null },
+            title = "编辑标签",
+            confirmAction = CouiDialogAction("保存", onClick = {
+                s.setSessionTags(
+                    target.id,
+                    draft.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() },
+                )
+                tagTarget = null
+            }),
+        ) {
+            Text(
+                text = "多个标签用逗号分隔，最多 6 个（可用来搜索会话）",
+                kind = CouiTextKind.ItemSummary,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
+            BasicTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                textStyle = androidx.compose.ui.text.TextStyle(color = cs.onSurface),
+            )
+        }
+    }
 }
 
 private fun groupSessionsByTime(sessions: List<Session>): List<Pair<String, List<Session>>> {

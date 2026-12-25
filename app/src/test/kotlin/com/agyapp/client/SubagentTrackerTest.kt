@@ -40,12 +40,12 @@ class SubagentTrackerTest {
     @Test
     fun finish_setsStatusResultAndTruncatedPreview() {
         SubagentTracker.start("s1", "agent-1", "任务", false, true)
-        val full = "字".repeat(500)
+        val full = "字".repeat(2500)
         SubagentTracker.finish("s1", "agent-1", "done", result = full)
         val act = SubagentTracker.snapshotFor("s1").first()
         assertEquals("done", act.status)
-        assertEquals(500, act.resultChars)
-        assertEquals(200, act.resultPreview.length)
+        assertEquals(2500, act.resultChars)
+        assertEquals(2000, act.resultPreview.length)
         assertFalse(act.fork.not())
         assertTrue(act.finishedAt > 0L)
 

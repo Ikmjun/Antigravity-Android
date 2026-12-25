@@ -16,6 +16,7 @@ internal data class SubagentSpec(
     val readonly: Boolean = false,
     val fork: Boolean = false,
     val resume: String = "",
+    val model: String = "",
 )
 
 internal data class SubagentTurn(val role: String, val text: String)
@@ -40,11 +41,90 @@ internal data class SubagentActivity(
     val error: String = "",
 )
 
+/** 纯函数：把子代理活动列表编码成 JSON（供重启后恢复）。 */
+internal fun encodeActivities(list: List<SubagentActivity>): String {
+    val arr = JSONArray()
+    for (a in list) {
+        arr.put(
+            JSONObject()
+                .put("parent", a.parentSessionId)
+                .put("id", a.id)
+                .put("desc", a.description)
+                .put("readonly", a.readonly)
+                .put("fork", a.fork)
+                .put("status", a.status)
+                .put("startedAt", a.startedAt)
+                .put("finishedAt", a.finishedAt)
+                .put("rounds", a.rounds)
+                .put("resultChars", a.resultChars)
+                .put("resultPreview", a.resultPreview)
+                .put("error", a.error),
+        )
+    }
+    return arr.toString()
+}
+
+/** 纯函数：解码子代理活动列表（坏数据返回空表）。 */
+internal fun decodeActivities(json: String): List<SubagentActivity> {
+    val arr = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+    val out = ArrayList<SubagentActivity>()
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val parent = o.optStringOrEmpty("parent")
+        val id = o.optStringOrEmpty("id")
+        if (parent.isEmpty() || id.isEmpty()) continue
+        out.add(
+            SubagentActivity(
+                parentSessionId = parent,
+                id = id,
+                description = o.optStringOrEmpty("desc"),
+                readonly = o.optBoolean("readonly", false),
+                fork = o.optBoolean("fork", false),
+                status = o.optStringOrEmpty("status").ifEmpty { "done" },
+                startedAt = o.optLong("startedAt", 0L),
+                finishedAt = o.optLong("finishedAt", 0L),
+                rounds = o.optInt("rounds", 0),
+                resultChars = o.optInt("resultChars", 0),
+                resultPreview = o.optStringOrEmpty("resultPreview"),
+                error = o.optStringOrEmpty("error"),
+            ),
+        )
+    }
+    return out
+}
+
 /** 模型调用子代理的活动注册表：供聊天页实时轮询与单独停止。 */
 internal object SubagentTracker {
     private val lock = Any()
     private val byParent = LinkedHashMap<String, LinkedHashMap<String, SubagentActivity>>()
     private val cancelFlags = HashSet<String>()
+
+    @Volatile
+    private var persistFile: File? = null
+
+    /** 首次使用时挂上落盘文件并恢复历史条目（只恢复已结束的）。 */
+    fun attach(ctx: Context) {
+        if (persistFile != null) return
+        val f = File(ctx.filesDir, "subagents_activity.json")
+        persistFile = f
+        if (!f.exists()) return
+        val restored = decodeActivities(runCatching { f.readText() }.getOrDefault(""))
+        synchronized(lock) {
+            for (a in restored) {
+                if (a.status == "running") continue
+                byParent.getOrPut(a.parentSessionId) { LinkedHashMap() }[a.id] = a
+            }
+        }
+    }
+
+    private fun persist() {
+        val f = persistFile ?: return
+        val list = snapshot().filter { it.status != "running" }.takeLast(100)
+        runCatching {
+            f.parentFile?.mkdirs()
+            f.writeText(encodeActivities(list))
+        }
+    }
 
     private fun key(parentSessionId: String, id: String) = "$parentSessionId:$id"
 
@@ -101,11 +181,12 @@ internal object SubagentTracker {
                 status = status,
                 finishedAt = System.currentTimeMillis(),
                 resultChars = result.length,
-                resultPreview = result.take(200),
+                resultPreview = result.take(2000),
                 error = error.take(300),
             )
             cancelFlags.remove(key(parentSessionId, id))
         }
+        persist()
     }
 
     fun requestCancel(parentSessionId: String, id: String) {
@@ -131,6 +212,17 @@ internal object SubagentTracker {
     }
 }
 
+/** 同时运行的子代理上限（父循环一轮可能并发派发多个）。 */
+internal object SubagentGate {
+    private val sem = java.util.concurrent.Semaphore(3, true)
+    fun acquire() {
+        runCatching { sem.acquire() }
+    }
+    fun release() {
+        runCatching { sem.release() }
+    }
+}
+
 internal object SubagentRunner {
     const val TOOL_NAME = "subagent"
     /** 只读沙箱允许的工具集合（纯只读：读文件、抓网页、看图）。 */
@@ -140,7 +232,7 @@ internal object SubagentRunner {
     private val storeLock = Any()
 
     fun toolJson(): JSONObject = JSONObject(
-        """{"type":"function","function":{"name":"subagent","description":"派发一个隔离上下文的子代理去完成聚焦子任务，只把最终汇总返回给你（中间过程不污染当前上下文）。同一轮可并行调用多个。","parameters":{"type":"object","properties":{"description":{"type":"string","description":"3-8 字任务标题"},"prompt":{"type":"string","description":"交给子代理的完整任务指令"},"name":{"type":"string","description":"可选语义短名（小写字母/数字/连字符，字母开头，会话内唯一）"},"readonly":{"type":"boolean","description":"只读沙箱：只允许 read_file、fetch_url、read_image 等只读工具，禁止写入文件和执行命令，默认 false"},"fork":{"type":"boolean","description":"继承当前会话已有轮次作为上下文，默认 false"},"resume":{"type":"string","description":"续接已有子代理上下文（传之前的子代理 id），不可与 fork 同用"}},"required":["description","prompt"]}}}""",
+        """{"type":"function","function":{"name":"subagent","description":"派发一个隔离上下文的子代理去完成聚焦子任务，只把最终汇总返回给你（中间过程不污染当前上下文）。同一轮可并行调用多个。","parameters":{"type":"object","properties":{"description":{"type":"string","description":"3-8 字任务标题"},"prompt":{"type":"string","description":"交给子代理的完整任务指令"},"name":{"type":"string","description":"可选语义短名（小写字母/数字/连字符，字母开头，会话内唯一）"},"readonly":{"type":"boolean","description":"只读沙箱：只允许 read_file、fetch_url、read_image 等只读工具，禁止写入文件和执行命令，默认 false"},"fork":{"type":"boolean","description":"继承当前会话已有轮次作为上下文，默认 false"},"resume":{"type":"string","description":"续接已有子代理上下文（传之前的子代理 id），不可与 fork 同用"},"model":{"type":"string","description":"可选，指定子代理使用的模型名，留空跟随当前模型"}},"required":["description","prompt"]}}}""",
     )
 
     fun parseArgs(argsJson: String): SubagentSpec? {
@@ -156,6 +248,7 @@ internal object SubagentRunner {
             readonly = obj.optBoolean("readonly", false),
             fork = obj.optBoolean("fork", false),
             resume = obj.optStringOrEmpty("resume").trim(),
+            model = obj.optStringOrEmpty("model").trim(),
         )
     }
 
@@ -395,6 +488,9 @@ internal object SubagentRunner {
     ): String {
         if (!cfg.configured) return "子代理失败：AI 后端未配置"
         if (spec.prompt.isBlank()) return "子代理失败：缺少 prompt"
+        SubagentTracker.attach(ctx)
+        // 子代理可单独指定模型；留空则跟随父会话当前模型
+        val subCfg = if (spec.model.isNotBlank()) cfg.copy(model = spec.model.trim()) else cfg
         val file = storeFile(ctx, parentSessionId)
         val agentId: String
         val baseTurns: List<SubagentTurn>
@@ -446,6 +542,7 @@ internal object SubagentRunner {
         fun cancelled(): Boolean = isCancelled() || SubagentTracker.isCancelRequested(parentSessionId, agentId)
 
         var finalText = ""
+        SubagentGate.acquire()
         try {
             val payload = initialPayload(protocol, turns, sys)
             var conn: HttpURLConnection? = null
@@ -459,8 +556,8 @@ internal object SubagentRunner {
                 }
                 round++
                 SubagentTracker.progress(parentSessionId, agentId, round)
-                val body = buildBody(cfg, protocol, payload, tools, sys)
-                val url = protoEndpoint(cfg.baseUrl, protocol, cfg.model)
+                val body = buildBody(subCfg, protocol, payload, tools, sys)
+                val url = protoEndpoint(subCfg.baseUrl, protocol, subCfg.model)
                 val c = openSubHttpConnection(url)
                 conn = c
                 val toolAcc = sortedMapOf<Int, SubToolAcc>()
@@ -694,6 +791,8 @@ internal object SubagentRunner {
             SubagentTracker.finish(parentSessionId, agentId, "failed", error = msg)
             onNote("[子代理 $agentId 失败]")
             return "子代理失败：$msg"
+        } finally {
+            SubagentGate.release()
         }
     }
 }
