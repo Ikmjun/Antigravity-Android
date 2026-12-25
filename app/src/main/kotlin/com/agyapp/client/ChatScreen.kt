@@ -66,14 +66,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -113,7 +110,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -142,7 +138,6 @@ import com.itos.coui.motion.rememberCouiScaleVisibility
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Scaffold
-import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -594,43 +589,7 @@ fun AgyScreen(
 
         CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
         Box(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(drawerPanelWidthPx) {
-                    var lastDrag = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { lastDrag = 0f },
-                        onDragEnd = {
-                            val targetOpen = if (lastDrag > 12f) {
-                                true
-                            } else if (lastDrag < -12f) {
-                                false
-                            } else {
-                                drawerProgress.value > 0.35f
-                            }
-                            drawerOpen = targetOpen
-                            scope.launch {
-                                drawerProgress.animateTo(
-                                    targetValue = if (targetOpen) 1f else 0f,
-                                    animationSpec = CouiMotion.SheetSpring,
-                                )
-                            }
-                        },
-                        onDragCancel = {
-                            val targetOpen = drawerProgress.value > 0.35f
-                            drawerOpen = targetOpen
-                            scope.launch {
-                                drawerProgress.animateTo(if (targetOpen) 1f else 0f)
-                            }
-                        },
-                    ) { _, dragAmount ->
-                        if (drawerProgress.value > 0f || dragAmount > 0f) {
-                            lastDrag = dragAmount
-                            val next = (drawerProgress.value + dragAmount / drawerPanelWidthPx).coerceIn(0f, 1f)
-                            scope.launch { drawerProgress.snapTo(next) }
-                        }
-                    }
-                },
+            Modifier.fillMaxSize(),
         ) {
             // 页面整体的采样源：给「回到最新」按钮和顶部 toast 胶囊采背景
             val pageBackdrop = rememberCouiBackdrop()
@@ -1051,7 +1010,6 @@ fun AgyScreen(
                         onPickPrompt = { p -> s.send(p, emptyList()) },
                     )
                 } else {
-                    val overscroll = rememberCouiOverscrollEffect()
                     val measuredBottomDp = with(density) { bottomBarHeightPx.toDp() }
                     val measuredTopDp = with(density) { topBarHeightPx.toDp() }
                     // 「回到最新」按钮要按 COUI 浮动按钮（TopAppBarButton）绘制，它必须从正文采样背景，
@@ -1063,26 +1021,6 @@ fun AgyScreen(
                         Modifier
                             .fillMaxSize(),
                     ) {
-                        val chatScrollBy = remember(listState) {
-                            { dy: Float ->
-                                // 内嵌 WebView 接管纵向手势来滚动聊天列表，等同于用户手动滚动：先解除贴底
-                                stickToBottom = false
-                                listState.dispatchRawDelta(dy)
-                            }
-                        }
-                        val chatFling: (Float) -> Unit = remember(listState, scope) {
-                            { velocity ->
-                                // 惯性甩动同样属于用户驱动滚动：先解除贴底
-                                stickToBottom = false
-                                if (kotlin.math.abs(velocity) > 80f) {
-                                    val decay = androidx.compose.animation.core.exponentialDecay<Float>()
-                                    val dist = decay.calculateTargetValue(0f, velocity)
-                                    if (kotlin.math.abs(dist) > 4f) {
-                                        scope.launch { listState.animateScrollBy(dist) }
-                                    }
-                                }
-                            }
-                        }
                         val openWebZoom: (WebViewZoomRequest) -> Unit = remember {
                             { req ->
                                 webZoom = req
@@ -1100,15 +1038,12 @@ fun AgyScreen(
                             )
                         }
                         CompositionLocalProvider(
-                            LocalChatScrollBy provides chatScrollBy,
-                            LocalChatFling provides chatFling,
                             LocalWebViewZoom provides openWebZoom,
                             LocalChatSend provides chatSend,
                             LocalCardSource provides cardSource,
                         ) {
                         LazyColumn(
                             state = listState,
-                            overscrollEffect = overscroll,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .couiBackdrop(listBackdrop),

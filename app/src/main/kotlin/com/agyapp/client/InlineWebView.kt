@@ -2,7 +2,6 @@ package com.agyapp.client
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
-import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -24,30 +23,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInteropFilter
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import kotlin.math.abs
-
-/** pointerInteropFilter 的手势状态：记录按下点与基线，判断纵向拖动何时交给聊天列表。 */
-private class WvGestureState {
-    var downX = 0f
-    /** 该 AndroidView 节点在 Compose 根坐标系里的 top（onGloballyPositioned 更新）。 */
-    var nodeTop = 0f
-    /** 上一帧手指的「屏幕 Y」= ev.y + nodeTop。 */
-    var lastFingerY = 0f
-    var downFingerY = 0f
-    var downScrollY = 0
-    var handedToScroll = false
-    var vertical = false
-    var lastTime = 0L
-    var velY = 0f
-}
 
 /** 只量内容高度（不改装样式）。 */
 internal const val MEASURE_HEIGHT_JS = """(function(){try{var h=Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);var b=document.body;if(b){var sy=(window.pageYOffset||0);for(var i=0;i<b.children.length;i++){var r=b.children[i].getBoundingClientRect();h=Math.max(h,Math.round(r.bottom+sy));}}return h;}catch(e){return 0;}})()"""
@@ -75,10 +54,6 @@ internal fun InlineWebViewBlock(
 ) {
     var reloadKey by remember(html) { mutableStateOf(0) }
     val wvRef = remember { mutableStateOf<WebView?>(null) }
-    val gesture = remember { WvGestureState() }
-    val touchSlop = LocalViewConfiguration.current.touchSlop
-    val chatScrollBy = LocalChatScrollBy.current
-    val chatFling = LocalChatFling.current
     val openZoom = LocalWebViewZoom.current
     val isDark = com.itos.coui.theme.CouiTheme.isDark
     val density = LocalDensity.current
@@ -139,86 +114,7 @@ internal fun InlineWebViewBlock(
                     .fillMaxWidth()
                     // 卡片头用 rowPadding 16dp，内容也要跟它对齐；底部留 16dp，内容就不贴卡片下沿（圆角不会切到内容）
                     .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp)
-                    .height(targetH.dp)
-                    .onGloballyPositioned { gesture.nodeTop = it.positionInRoot().y }
-                    .pointerInteropFilter { ev ->
-                        val w = wvRef.value ?: return@pointerInteropFilter false
-                        when (ev.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> {
-                                gesture.downX = ev.x
-                                val fy0 = ev.y + gesture.nodeTop
-                                gesture.downFingerY = fy0
-                                gesture.lastFingerY = fy0
-                                gesture.downScrollY = w.scrollY
-                                gesture.handedToScroll = false
-                                gesture.vertical = false
-                                gesture.lastTime = ev.eventTime
-                                gesture.velY = 0f
-                                w.dispatchTouchEvent(ev)
-                                true
-                            }
-                            MotionEvent.ACTION_MOVE -> {
-                                val fingerY = ev.y + gesture.nodeTop
-                                val dyStep = fingerY - gesture.lastFingerY
-                                gesture.lastFingerY = fingerY
-                                val nowMs = ev.eventTime
-                                val dtMs = nowMs - gesture.lastTime
-                                if (dtMs > 0L) {
-                                    val inst = dyStep / dtMs * 1000f
-                                    gesture.velY = gesture.velY * 0.6f + inst * 0.4f
-                                }
-                                gesture.lastTime = nowMs
-                                if (!gesture.vertical) {
-                                    val dx = abs(ev.x - gesture.downX)
-                                    val dyAbs = abs(fingerY - gesture.downFingerY)
-                                    if (dyAbs > touchSlop && dyAbs > dx * 1.2f) gesture.vertical = true
-                                }
-                                when {
-                                    !gesture.vertical -> {
-                                        // 还没判定方向（含横向拖动）：原样交给 WebView
-                                        w.dispatchTouchEvent(ev)
-                                        true
-                                    }
-                                    gesture.handedToScroll -> {
-                                        // 已交给聊天列表：位移按像素滚列表（dispatchRawDelta 自己夹紧）
-                                        chatScrollBy?.invoke(-dyStep)
-                                        true
-                                    }
-                                    else -> {
-                                        // 纵向：卡片内部先滚（WebView 还能朝这个方向滚就让它滚）
-                                        // 手指上移 dyStep<0 → 内容向下翻 → canScrollVertically(1)
-                                        val dir = if (dyStep < 0f) 1 else -1
-                                        if (w.canScrollVertically(dir)) {
-                                            w.dispatchTouchEvent(ev)
-                                        } else if (chatScrollBy != null) {
-                                            // 已到卡片顶/底（或展开后内部无可滚内容）→ 剩余位移交给聊天列表
-                                            gesture.handedToScroll = true
-                                            val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
-                                            w.dispatchTouchEvent(cancel)
-                                            cancel.recycle()
-                                            chatScrollBy.invoke(-dyStep)
-                                        } else {
-                                            w.dispatchTouchEvent(ev)
-                                        }
-                                        true
-                                    }
-                                }
-                            }
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                if (ev.actionMasked == MotionEvent.ACTION_UP && gesture.handedToScroll) {
-                                    chatFling?.invoke(-gesture.velY)
-                                }
-                                if (!gesture.handedToScroll) w.dispatchTouchEvent(ev)
-                                gesture.handedToScroll = false
-                                gesture.vertical = false
-                                true
-                            }
-                            else -> {
-                                if (!gesture.handedToScroll) w.dispatchTouchEvent(ev)
-                                true
-                            }
-                        }
-                    },
+                    .height(targetH.dp),
                 factory = { ctx ->
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
