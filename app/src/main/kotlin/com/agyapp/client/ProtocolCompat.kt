@@ -193,8 +193,14 @@ internal fun parseGeminiSseLine(raw: String): ProtoDelta? {
     return if (delta.content.isEmpty() && delta.toolCalls.isEmpty() && finish.isEmpty()) null else delta
 }
 
-internal fun protoToolsJson(protocol: ProviderProtocol, includeSubagent: Boolean = true): JSONArray {
-    val baseTools = if (includeSubagent) OPENAI_TOOLS_JSON else filterSubagentTool(OPENAI_TOOLS_JSON, false)
+internal fun protoToolsJson(
+    protocol: ProviderProtocol,
+    includeSubagent: Boolean = true,
+    sourceTools: JSONArray? = null,
+): JSONArray {
+    // sourceTools 不为 null 时直接用调用方已过滤好的 Chat 格式工具表（工作模式 / 规划阶段工具集）
+    val baseTools = sourceTools
+        ?: if (includeSubagent) OPENAI_TOOLS_JSON else filterSubagentTool(OPENAI_TOOLS_JSON, false)
     if (protocol == ProviderProtocol.OpenAiChat) return baseTools
     val out = JSONArray()
     if (protocol == ProviderProtocol.Gemini) {

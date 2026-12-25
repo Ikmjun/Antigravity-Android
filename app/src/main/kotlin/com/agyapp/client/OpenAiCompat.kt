@@ -531,7 +531,8 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
         (if (it.role == Role.User) "user" else "assistant") to it.text
     }
 
-    val messages = JSONArray()
+    // 历史消息（不含本轮用户输入）：规划阶段与执行阶段共用
+    val histMsgs = JSONArray()
     // 历史图片保留（开关默认关）：只把最近 2 条带图的用户消息按多模态格式重发
     val keepIds = if (keepRecentImagesEnabled(context)) {
         hist.filter { it.role == Role.User && it.imagePaths.isNotEmpty() }.takeLast(2).map { it.id }.toHashSet()
@@ -550,7 +551,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             emptyList()
         }
         if (imgs.isEmpty()) {
-            messages.put(JSONObject().put("role", roleName).put("content", t.text))
+            histMsgs.put(JSONObject().put("role", roleName).put("content", t.text))
         } else {
             val parts = JSONArray()
             parts.put(JSONObject().put("type", "text").put("text", t.text))
@@ -560,28 +561,39 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                         .put("image_url", JSONObject().put("url", "data:$mime;base64," + encodeBase64NoWrap(bytes))),
                 )
             }
-            messages.put(JSONObject().put("role", roleName).put("content", parts))
+            histMsgs.put(JSONObject().put("role", roleName).put("content", parts))
         }
     }
-    val lastUser = JSONObject().put("role", "user")
-    if (effImages.isEmpty()) {
-        lastUser.put("content", effPrompt)
-    } else {
-        val parts = JSONArray()
-        parts.put(JSONObject().put("type", "text").put("text", effPrompt))
-        for ((path, mime) in effImages) {
-            val f = File(path)
-            if (!f.exists()) continue
-            val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
-            val b64 = encodeBase64NoWrap(bytes)
-            parts.put(
-                JSONObject().put("type", "image_url")
-                    .put("image_url", JSONObject().put("url", "data:$mime;base64,$b64")),
-            )
+    fun chatUserMessage(text: String): JSONObject {
+        val lastUser = JSONObject().put("role", "user")
+        if (effImages.isEmpty()) {
+            lastUser.put("content", text)
+        } else {
+            val parts = JSONArray()
+            parts.put(JSONObject().put("type", "text").put("text", text))
+            for ((path, mime) in effImages) {
+                val f = File(path)
+                if (!f.exists()) continue
+                val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
+                val b64 = encodeBase64NoWrap(bytes)
+                parts.put(
+                    JSONObject().put("type", "image_url")
+                        .put("image_url", JSONObject().put("url", "data:$mime;base64,$b64")),
+                )
+            }
+            lastUser.put("content", parts)
         }
-        lastUser.put("content", parts)
+        return lastUser
     }
-    messages.put(lastUser)
+    val messages = JSONArray()
+    for (i in 0 until histMsgs.length()) messages.put(histMsgs.opt(i))
+    messages.put(chatUserMessage(effPrompt))
+
+    // 工作模式 / 双阶段编排
+    val subSettings = SubagentConfig.load(context)
+    val workMode = WorkPrefs.mode(context)
+    val orchOn = WorkPrefs.orchestrator(context) && workMode != WorkMode.Chat
+    val chatTools = filterToolsForWorkMode(filterSubagentTool(OPENAI_TOOLS_JSON, subSettings.enabled), workMode)
 
     var conn: HttpURLConnection? = null
     var cancelled = false
@@ -592,8 +604,160 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
     var thoughtChunks = 0
     var contentChunks = 0
     try {
+        var plan = ""
+        if (orchOn) {
+            // 规划阶段：只读工具 + handoff_to_executor，最多 minOf(6, orchestratorCycles) 轮
+            val plannerToolList = plannerTools(filterSubagentTool(OPENAI_TOOLS_JSON, subSettings.enabled))
+            val planMsgs = JSONArray()
+            for (i in 0 until histMsgs.length()) planMsgs.put(histMsgs.opt(i))
+            planMsgs.put(JSONObject().put("role", "user").put("content", effPrompt + PLANNING_INSTRUCTION))
+            val maxPlanRounds = minOf(6, subSettings.orchestratorCycles.coerceIn(1, 20))
+            synchronized(ctx) { ctx.thoughtAcc.append("[规划] ") }
+            var pr = 0
+            while (pr < maxPlanRounds) {
+                if (ctx.cancelRequested) {
+                    cancelled = true
+                    break
+                }
+                pr++
+                val planBody = JSONObject()
+                    .put("model", cfg.model)
+                    .put("stream", true)
+                    .put("messages", planMsgs)
+                    .put("tools", plannerToolList)
+                    .put("tool_choice", "auto")
+                applyBackendParams(planBody, ProviderProtocol.OpenAiChat, cfg)
+                val pc = openHttpConnection(openAiEndpoint(cfg.baseUrl)) as HttpURLConnection
+                conn = pc
+                pc.connectTimeout = 15_000
+                pc.readTimeout = 120_000
+                pc.requestMethod = "POST"
+                pc.doOutput = true
+                pc.useCaches = false
+                pc.setRequestProperty("Content-Type", "application/json")
+                pc.setRequestProperty("Authorization", "Bearer ${cfg.apiKey}")
+                pc.setRequestProperty("Accept", "text/event-stream")
+                pc.setRequestProperty("Accept-Encoding", "identity")
+                pc.setRequestProperty("Cache-Control", "no-cache")
+                pc.setRequestProperty("User-Agent", "agyapp")
+                pc.outputStream.use { it.write(planBody.toString().toByteArray(Charsets.UTF_8)) }
+                val pcode = pc.responseCode
+                if (pcode !in 200..299) {
+                    val err = runCatching {
+                        (pc.errorStream ?: pc.inputStream).bufferedReader().use { it.readText() }
+                    }.getOrDefault("")
+                    runCatching { pc.disconnect() }
+                    val errText = runCatching {
+                        val o = JSONObject(err)
+                        val e = o.optJSONObject("error")
+                        e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
+                    }.getOrNull().orEmpty().ifEmpty { err.trim() }
+                    fail(session, "OpenAI 接口失败：HTTP $pcode ${errText.take(200)}")
+                    return
+                }
+                val pToolAcc = sortedMapOf<Int, OpenAiToolAcc>()
+                val roundText = StringBuilder()
+                val reader = pc.inputStream.bufferedReader()
+                try {
+                    while (true) {
+                        if (ctx.cancelRequested) {
+                            cancelled = true
+                            break
+                        }
+                        val line = reader.readLine() ?: break
+                        val d = parseOpenAiSseLine(line) ?: continue
+                        if (d.done) break
+                        val now = System.currentTimeMillis()
+                        if (d.reasoning.isNotEmpty()) {
+                            if (firstThoughtAt < 0) firstThoughtAt = now
+                            thoughtChunks++
+                            lastChunkAt = now
+                        }
+                        if (d.content.isNotEmpty()) {
+                            if (firstContentAt < 0) firstContentAt = now
+                            contentChunks++
+                            lastChunkAt = now
+                        }
+                        var appended = false
+                        if (d.content.isNotEmpty()) {
+                            roundText.append(d.content)
+                            synchronized(ctx) { ctx.thoughtAcc.append(d.content) }
+                            appended = true
+                        }
+                        if (d.reasoning.isNotEmpty()) {
+                            synchronized(ctx) { ctx.thoughtAcc.append(d.reasoning) }
+                            appended = true
+                        }
+                        for (tc in d.toolCalls) {
+                            val acc = pToolAcc.getOrPut(tc.index) { OpenAiToolAcc() }
+                            if (tc.id.isNotEmpty()) acc.id = tc.id
+                            if (tc.name.isNotEmpty()) acc.name.append(tc.name)
+                            if (tc.argumentsChunk.isNotEmpty()) acc.args.append(tc.argumentsChunk)
+                            appended = true
+                        }
+                        if (appended) scheduleStreamFlush(session.id, ctx)
+                    }
+                } finally {
+                    runCatching { reader.close() }
+                    runCatching { pc.disconnect() }
+                    conn = null
+                }
+                if (ctx.cancelRequested) {
+                    cancelled = true
+                    break
+                }
+                val calls = pToolAcc.values.filter { it.name.isNotBlank() }
+                val handoff = calls.firstOrNull { it.name.toString() == HANDOFF_TOOL_NAME }
+                if (handoff != null) {
+                    plan = parseHandoffPlan(handoff.args.toString())
+                    break
+                }
+                if (calls.isEmpty()) {
+                    // 模型没调工具直接结束：把本轮正文当计划
+                    plan = roundText.toString().trim()
+                    break
+                }
+                val toolCallsArr = JSONArray()
+                val prepared = calls.mapIndexed { i, acc ->
+                    val id = acc.id.ifBlank { "call_plan_${pr}_$i" }
+                    val name = acc.name.toString()
+                    val args = acc.args.toString().ifBlank { "{}" }
+                    toolCallsArr.put(
+                        JSONObject().put("id", id).put("type", "function")
+                            .put("function", JSONObject().put("name", name).put("arguments", args)),
+                    )
+                    Triple(id, name, args)
+                }
+                planMsgs.put(
+                    JSONObject().put("role", "assistant").put("content", "").put("tool_calls", toolCallsArr),
+                )
+                val planOutputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
+                for ((id, _, out) in planOutputs) {
+                    planMsgs.put(JSONObject().put("role", "tool").put("tool_call_id", id).put("content", out))
+                }
+                for ((_, _, out) in planOutputs) {
+                    val path = toolImagePath(out) ?: continue
+                    val img = readImageFile(path) ?: continue
+                    val b64 = encodeBase64NoWrap(img.first)
+                    val parts = JSONArray()
+                    parts.put(JSONObject().put("type", "text").put("text", "[工具返回的图片] $path"))
+                    parts.put(
+                        JSONObject().put("type", "image_url")
+                            .put("image_url", JSONObject().put("url", "data:${img.second};base64,$b64")),
+                    )
+                    planMsgs.put(JSONObject().put("role", "user").put("content", parts))
+                }
+                scheduleStreamFlush(session.id, ctx)
+            }
+            if (!cancelled && !ctx.cancelRequested && plan.isNotBlank()) {
+                // 把执行计划附在本轮用户输入末尾（重建最后一条 user，保留图片）
+                messages.remove(messages.length() - 1)
+                messages.put(chatUserMessage(effPrompt + "\n\n[执行计划]\n" + plan))
+            }
+        }
         var round = 0
-        while (round < 5) {
+        val maxRounds = if (orchOn) subSettings.orchestratorRounds.coerceIn(5, 60) else 5
+        while (round < maxRounds) {
             if (ctx.cancelRequested) {
                 cancelled = true
                 break
@@ -603,8 +767,9 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 .put("model", cfg.model)
                 .put("stream", true)
                 .put("messages", messages)
-                .put("tools", filterSubagentTool(OPENAI_TOOLS_JSON, SubagentConfig.load(context).enabled))
-                .put("tool_choice", "auto")
+            if (chatTools.length() > 0) {
+                bodyObj.put("tools", chatTools).put("tool_choice", "auto")
+            }
             applyBackendParams(bodyObj, ProviderProtocol.OpenAiChat, cfg)
             val body = bodyObj.toString()
 
@@ -846,50 +1011,68 @@ internal fun AgySession.runProtocolCompat(
         (if (it.role == Role.User) "user" else "assistant") to it.text
     }
 
-    val payload = JSONArray()
-    when (protocol) {
-        ProviderProtocol.OpenAiResponses -> {
-            for (t in hist) {
-                if (t.text.isBlank()) continue
-                val role = if (t.role == Role.User) "user" else "assistant"
-                val type = if (t.role == Role.User) "input_text" else "output_text"
-                payload.put(
-                    JSONObject().put("role", role).put(
-                        "content",
-                        JSONArray().put(JSONObject().put("type", type).put("text", t.text)),
-                    ),
-                )
+    // 按协议构造「历史 + 本轮用户输入」的请求负载（规划阶段与执行阶段各建一份）
+    fun buildPayload(text: String): JSONArray {
+        val arr = JSONArray()
+        when (protocol) {
+            ProviderProtocol.OpenAiResponses -> {
+                for (t in hist) {
+                    if (t.text.isBlank()) continue
+                    val role = if (t.role == Role.User) "user" else "assistant"
+                    val type = if (t.role == Role.User) "input_text" else "output_text"
+                    arr.put(
+                        JSONObject().put("role", role).put(
+                            "content",
+                            JSONArray().put(JSONObject().put("type", type).put("text", t.text)),
+                        ),
+                    )
+                }
+                val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", text))
+                appendProtoImages(content, effImages, "responses")
+                arr.put(JSONObject().put("role", "user").put("content", content))
             }
-            val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", effPrompt))
-            appendProtoImages(content, effImages, "responses")
-            payload.put(JSONObject().put("role", "user").put("content", content))
-        }
-        ProviderProtocol.AnthropicMessages -> {
-            for (t in hist) {
-                if (t.text.isBlank()) continue
-                payload.put(
-                    JSONObject().put("role", if (t.role == Role.User) "user" else "assistant")
-                        .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", t.text))),
-                )
+            ProviderProtocol.AnthropicMessages -> {
+                for (t in hist) {
+                    if (t.text.isBlank()) continue
+                    arr.put(
+                        JSONObject().put("role", if (t.role == Role.User) "user" else "assistant")
+                            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", t.text))),
+                    )
+                }
+                val content = JSONArray().put(JSONObject().put("type", "text").put("text", text))
+                appendProtoImages(content, effImages, "anthropic")
+                arr.put(JSONObject().put("role", "user").put("content", content))
             }
-            val content = JSONArray().put(JSONObject().put("type", "text").put("text", effPrompt))
-            appendProtoImages(content, effImages, "anthropic")
-            payload.put(JSONObject().put("role", "user").put("content", content))
-        }
-        ProviderProtocol.Gemini -> {
-            for (t in hist) {
-                if (t.text.isBlank()) continue
-                payload.put(
-                    JSONObject().put("role", if (t.role == Role.User) "user" else "model")
-                        .put("parts", JSONArray().put(JSONObject().put("text", t.text))),
-                )
+            ProviderProtocol.Gemini -> {
+                for (t in hist) {
+                    if (t.text.isBlank()) continue
+                    arr.put(
+                        JSONObject().put("role", if (t.role == Role.User) "user" else "model")
+                            .put("parts", JSONArray().put(JSONObject().put("text", t.text))),
+                    )
+                }
+                val parts = JSONArray().put(JSONObject().put("text", text))
+                appendProtoImages(parts, effImages, "gemini")
+                arr.put(JSONObject().put("role", "user").put("parts", parts))
             }
-            val parts = JSONArray().put(JSONObject().put("text", effPrompt))
-            appendProtoImages(parts, effImages, "gemini")
-            payload.put(JSONObject().put("role", "user").put("parts", parts))
+            else -> {}
         }
-        else -> {}
+        return arr
     }
+
+    var payload = buildPayload(effPrompt)
+
+    // 工作模式 / 双阶段编排
+    val subSettings = SubagentConfig.load(context)
+    val workMode = WorkPrefs.mode(context)
+    val orchOn = WorkPrefs.orchestrator(context) && workMode != WorkMode.Chat
+    val chatTools = filterToolsForWorkMode(filterSubagentTool(OPENAI_TOOLS_JSON, subSettings.enabled), workMode)
+    val toolsProto = if (chatTools.length() > 0) protoToolsJson(protocol, subSettings.enabled, chatTools) else JSONArray()
+    val plannerProto = protoToolsJson(
+        protocol,
+        true,
+        plannerTools(filterSubagentTool(OPENAI_TOOLS_JSON, subSettings.enabled)),
+    )
 
     var conn: HttpURLConnection? = null
     var cancelled = false
@@ -899,246 +1082,319 @@ internal fun AgySession.runProtocolCompat(
     var lastChunkAt = t0
     var thoughtChunks = 0
     var contentChunks = 0
+
+    // 发一次请求 + 读 SSE 并收集 toolCalls；返回 null 表示已取消 / 出错（fail 已处理）
+    fun protoRound(
+        pl: JSONArray,
+        toolsArr: JSONArray,
+        roundNo: Int,
+        onContent: (String) -> Unit,
+        onReasoning: (String) -> Unit,
+    ): Pair<List<Triple<String, String, String>>, String>? {
+        val body = JSONObject()
+        when (protocol) {
+            ProviderProtocol.OpenAiResponses -> body
+                .put("model", cfg.model)
+                .put("stream", true)
+                .put("input", pl)
+            ProviderProtocol.AnthropicMessages -> body
+                .put("model", cfg.model)
+                .put("max_tokens", 8192)
+                .put("stream", true)
+                .put("messages", pl)
+            ProviderProtocol.Gemini -> body
+                .put("contents", pl)
+                .put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
+            else -> return null
+        }
+        if (toolsArr.length() > 0) {
+            body.put("tools", toolsArr)
+            if (protocol == ProviderProtocol.OpenAiResponses) body.put("tool_choice", "auto")
+        }
+        applyBackendParams(body, protocol, cfg)
+        val c = openHttpConnection(protoEndpoint(cfg.baseUrl, protocol, cfg.model)) as HttpURLConnection
+        conn = c
+        c.connectTimeout = 15_000
+        c.readTimeout = 120_000
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.useCaches = false
+        applyProtoHeaders(c, cfg.apiKey, protocol)
+        c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+
+        val code = c.responseCode
+        if (code !in 200..299) {
+            val err = runCatching {
+                (c.errorStream ?: c.inputStream).bufferedReader().use { it.readText() }
+            }.getOrDefault("")
+            runCatching { c.disconnect() }
+            val errText = runCatching {
+                val o = JSONObject(err)
+                val e = o.optJSONObject("error")
+                e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
+            }.getOrNull().orEmpty().ifEmpty { err.trim() }
+            fail(session, "${protocol.label} 接口失败：HTTP $code ${errText.take(200)}")
+            return null
+        }
+        val toolAcc = sortedMapOf<Int, OpenAiToolAcc>()
+        var finishReason = ""
+        val reader = c.inputStream.bufferedReader()
+        try {
+            while (true) {
+                if (ctx.cancelRequested) {
+                    cancelled = true
+                    break
+                }
+                val line = reader.readLine() ?: break
+                val d = when (protocol) {
+                    ProviderProtocol.OpenAiResponses -> parseResponsesSseLine(line)
+                    ProviderProtocol.AnthropicMessages -> parseAnthropicSseLine(line)
+                    ProviderProtocol.Gemini -> parseGeminiSseLine(line)
+                    else -> null
+                } ?: continue
+                if (d.done) break
+                val now = System.currentTimeMillis()
+                if (d.finishReason.isNotEmpty()) finishReason = d.finishReason
+                if (d.reasoning.isNotEmpty()) {
+                    if (firstThoughtAt < 0) firstThoughtAt = now
+                    thoughtChunks++
+                    lastChunkAt = now
+                }
+                if (d.content.isNotEmpty()) {
+                    if (firstContentAt < 0) firstContentAt = now
+                    contentChunks++
+                    lastChunkAt = now
+                }
+                var appended = false
+                if (d.content.isNotEmpty()) {
+                    onContent(d.content)
+                    appended = true
+                }
+                if (d.reasoning.isNotEmpty()) {
+                    onReasoning(d.reasoning)
+                    appended = true
+                }
+                for (tc in d.toolCalls) {
+                    val acc = toolAcc.getOrPut(tc.index) { OpenAiToolAcc() }
+                    if (tc.id.isNotEmpty()) acc.id = tc.id
+                    if (tc.name.isNotEmpty()) acc.name.append(tc.name)
+                    if (tc.argsChunk.isNotEmpty()) acc.args.append(tc.argsChunk)
+                    appended = true
+                }
+                if (appended) scheduleStreamFlush(session.id, ctx)
+            }
+        } finally {
+            runCatching { reader.close() }
+            runCatching { c.disconnect() }
+            conn = null
+        }
+        if (ctx.cancelRequested) {
+            cancelled = true
+            return null
+        }
+        val calls = toolAcc.values.filter { it.name.isNotBlank() }
+        val prepared = calls.mapIndexed { i, acc ->
+            val id = acc.id.ifBlank { "call_${roundNo}_$i" }
+            val name = acc.name.toString()
+            val args = acc.args.toString().ifBlank { "{}" }
+            Triple(id, name, args)
+        }
+        return prepared to finishReason
+    }
+
+    // 把本轮的 assistant 工具调用追加到协议负载里
+    fun appendAssistantCalls(pl: JSONArray, prepared: List<Triple<String, String, String>>, roundText: String) {
+        when (protocol) {
+            ProviderProtocol.OpenAiResponses -> {
+                for ((id, name, args) in prepared) {
+                    pl.put(
+                        JSONObject().put("type", "function_call")
+                            .put("call_id", id)
+                            .put("name", name)
+                            .put("arguments", args),
+                    )
+                }
+            }
+            ProviderProtocol.AnthropicMessages -> {
+                val content = JSONArray()
+                if (roundText.isNotBlank()) {
+                    content.put(JSONObject().put("type", "text").put("text", roundText))
+                }
+                for ((id, name, args) in prepared) {
+                    val inputObj = runCatching { JSONObject(args) }.getOrElse { JSONObject() }
+                    content.put(
+                        JSONObject().put("type", "tool_use")
+                            .put("id", id)
+                            .put("name", name)
+                            .put("input", inputObj),
+                    )
+                }
+                pl.put(JSONObject().put("role", "assistant").put("content", content))
+            }
+            ProviderProtocol.Gemini -> {
+                val parts = JSONArray()
+                if (roundText.isNotBlank()) parts.put(JSONObject().put("text", roundText))
+                for ((_, name, args) in prepared) {
+                    val argsObj = runCatching { JSONObject(args) }.getOrElse { JSONObject() }
+                    parts.put(
+                        JSONObject().put(
+                            "functionCall",
+                            JSONObject().put("name", name).put("args", argsObj),
+                        ),
+                    )
+                }
+                pl.put(JSONObject().put("role", "model").put("parts", parts))
+            }
+            else -> {}
+        }
+    }
+
+    // 把工具结果（含 read_image 回传图片）追加到协议负载里
+    fun appendToolOutputs(pl: JSONArray, outputs: List<Triple<String, String, String>>) {
+        when (protocol) {
+            ProviderProtocol.OpenAiResponses -> {
+                for ((id, _, out) in outputs) {
+                    pl.put(
+                        JSONObject().put("type", "function_call_output")
+                            .put("call_id", id)
+                            .put("output", out),
+                    )
+                }
+                for ((_, _, out) in outputs) {
+                    val path = toolImagePath(out) ?: continue
+                    val img = readImageFile(path) ?: continue
+                    val b64 = encodeBase64NoWrap(img.first)
+                    val content = JSONArray()
+                    content.put(JSONObject().put("type", "input_text").put("text", "[工具返回的图片] $path"))
+                    content.put(
+                        JSONObject().put("type", "input_image")
+                            .put("image_url", "data:${img.second};base64,$b64"),
+                    )
+                    pl.put(JSONObject().put("role", "user").put("content", content))
+                }
+            }
+            ProviderProtocol.AnthropicMessages -> {
+                val content = JSONArray()
+                for ((id, _, out) in outputs) {
+                    content.put(
+                        JSONObject().put("type", "tool_result")
+                            .put("tool_use_id", id)
+                            .put("content", out),
+                    )
+                }
+                pl.put(JSONObject().put("role", "user").put("content", content))
+                for ((_, _, out) in outputs) {
+                    val path = toolImagePath(out) ?: continue
+                    val img = readImageFile(path) ?: continue
+                    val b64 = encodeBase64NoWrap(img.first)
+                    val imgContent = JSONArray()
+                    imgContent.put(JSONObject().put("type", "text").put("text", "[工具返回的图片] $path"))
+                    imgContent.put(
+                        JSONObject().put("type", "image")
+                            .put(
+                                "source",
+                                JSONObject().put("type", "base64")
+                                    .put("media_type", img.second).put("data", b64),
+                            ),
+                    )
+                    pl.put(JSONObject().put("role", "user").put("content", imgContent))
+                }
+            }
+            ProviderProtocol.Gemini -> {
+                val parts = JSONArray()
+                for ((_, name, out) in outputs) {
+                    parts.put(
+                        JSONObject().put(
+                            "functionResponse",
+                            JSONObject().put("name", name)
+                                .put("response", JSONObject().put("output", out)),
+                        ),
+                    )
+                }
+                for ((_, _, out) in outputs) {
+                    val path = toolImagePath(out) ?: continue
+                    val img = readImageFile(path) ?: continue
+                    val b64 = encodeBase64NoWrap(img.first)
+                    parts.put(JSONObject().put("text", "[工具返回的图片] $path"))
+                    parts.put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject().put("mimeType", img.second).put("data", b64),
+                        ),
+                    )
+                }
+                pl.put(JSONObject().put("role", "user").put("parts", parts))
+            }
+            else -> {}
+        }
+    }
+
     try {
+        var plan = ""
+        if (orchOn) {
+            // 规划阶段：只读工具 + handoff_to_executor
+            val planPayload = buildPayload(effPrompt + PLANNING_INSTRUCTION)
+            val maxPlanRounds = minOf(6, subSettings.orchestratorCycles.coerceIn(1, 20))
+            synchronized(ctx) { ctx.thoughtAcc.append("[规划] ") }
+            var pr = 0
+            while (pr < maxPlanRounds) {
+                if (ctx.cancelRequested) {
+                    cancelled = true
+                    break
+                }
+                pr++
+                val roundText = StringBuilder()
+                val res = protoRound(
+                    planPayload, plannerProto, pr,
+                    onContent = { d ->
+                        roundText.append(d)
+                        synchronized(ctx) { ctx.thoughtAcc.append(d) }
+                    },
+                    onReasoning = { r -> synchronized(ctx) { ctx.thoughtAcc.append(r) } },
+                ) ?: break
+                val (prepared, _) = res
+                val handoff = prepared.firstOrNull { it.second == HANDOFF_TOOL_NAME }
+                if (handoff != null) {
+                    plan = parseHandoffPlan(handoff.third)
+                    break
+                }
+                if (prepared.isEmpty()) {
+                    // 模型没调工具直接结束：把本轮正文当计划
+                    plan = roundText.toString().trim()
+                    break
+                }
+                appendAssistantCalls(planPayload, prepared, roundText.toString())
+                val outputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
+                appendToolOutputs(planPayload, outputs)
+                scheduleStreamFlush(session.id, ctx)
+            }
+            if (!cancelled && !ctx.cancelRequested && plan.isNotBlank()) {
+                // 把执行计划附在本轮用户输入末尾（重建最后一条 user，保留图片）
+                payload = buildPayload(effPrompt + "\n\n[执行计划]\n" + plan)
+            }
+        }
         var round = 0
-        while (round < 5) {
+        val maxRounds = if (orchOn) subSettings.orchestratorRounds.coerceIn(5, 60) else 5
+        while (round < maxRounds) {
             if (ctx.cancelRequested) {
                 cancelled = true
                 break
             }
             round++
-            val body = JSONObject()
-            when (protocol) {
-                ProviderProtocol.OpenAiResponses -> body
-                    .put("model", cfg.model)
-                    .put("stream", true)
-                    .put("input", payload)
-                    .put("tools", protoToolsJson(protocol, SubagentConfig.load(context).enabled))
-                    .put("tool_choice", "auto")
-                ProviderProtocol.AnthropicMessages -> body
-                    .put("model", cfg.model)
-                    .put("max_tokens", 8192)
-                    .put("stream", true)
-                    .put("messages", payload)
-                    .put("tools", protoToolsJson(protocol, SubagentConfig.load(context).enabled))
-                ProviderProtocol.Gemini -> body
-                    .put("contents", payload)
-                    .put("tools", protoToolsJson(protocol, SubagentConfig.load(context).enabled))
-                    .put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
-                else -> break
-            }
-            applyBackendParams(body, protocol, cfg)
-            val c = openHttpConnection(protoEndpoint(cfg.baseUrl, protocol, cfg.model)) as HttpURLConnection
-            conn = c
-            c.connectTimeout = 15_000
-            c.readTimeout = 120_000
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.useCaches = false
-            applyProtoHeaders(c, cfg.apiKey, protocol)
-            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-
-            val code = c.responseCode
-            if (code !in 200..299) {
-                val err = runCatching {
-                    (c.errorStream ?: c.inputStream).bufferedReader().use { it.readText() }
-                }.getOrDefault("")
-                runCatching { c.disconnect() }
-                val errText = runCatching {
-                    val o = JSONObject(err)
-                    val e = o.optJSONObject("error")
-                    e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
-                }.getOrNull().orEmpty().ifEmpty { err.trim() }
-                fail(session, "${protocol.label} 接口失败：HTTP $code ${errText.take(200)}")
-                return
-            }
-            val toolAcc = sortedMapOf<Int, OpenAiToolAcc>()
-            var finishReason = ""
             val roundText = StringBuilder()
-            val reader = c.inputStream.bufferedReader()
-            try {
-                while (true) {
-                    if (ctx.cancelRequested) {
-                        cancelled = true
-                        break
-                    }
-                    val line = reader.readLine() ?: break
-                    val d = when (protocol) {
-                        ProviderProtocol.OpenAiResponses -> parseResponsesSseLine(line)
-                        ProviderProtocol.AnthropicMessages -> parseAnthropicSseLine(line)
-                        ProviderProtocol.Gemini -> parseGeminiSseLine(line)
-                        else -> null
-                    } ?: continue
-                    if (d.done) break
-                    val now = System.currentTimeMillis()
-                    if (d.finishReason.isNotEmpty()) finishReason = d.finishReason
-                    if (d.reasoning.isNotEmpty()) {
-                        if (firstThoughtAt < 0) firstThoughtAt = now
-                        thoughtChunks++
-                        lastChunkAt = now
-                    }
-                    if (d.content.isNotEmpty()) {
-                        if (firstContentAt < 0) firstContentAt = now
-                        contentChunks++
-                        lastChunkAt = now
-                    }
-                    var appended = false
-                    if (d.content.isNotEmpty()) {
-                        synchronized(ctx) { ctx.acc.append(d.content) }
-                        roundText.append(d.content)
-                        appended = true
-                    }
-                    if (d.reasoning.isNotEmpty()) {
-                        synchronized(ctx) { ctx.thoughtAcc.append(d.reasoning) }
-                        appended = true
-                    }
-                    for (tc in d.toolCalls) {
-                        val acc = toolAcc.getOrPut(tc.index) { OpenAiToolAcc() }
-                        if (tc.id.isNotEmpty()) acc.id = tc.id
-                        if (tc.name.isNotEmpty()) acc.name.append(tc.name)
-                        if (tc.argsChunk.isNotEmpty()) acc.args.append(tc.argsChunk)
-                        appended = true
-                    }
-                    if (appended) scheduleStreamFlush(session.id, ctx)
-                }
-            } finally {
-                runCatching { reader.close() }
-                runCatching { c.disconnect() }
-                conn = null
-            }
-            if (ctx.cancelRequested) {
-                cancelled = true
-                break
-            }
-            val calls = toolAcc.values.filter { it.name.isNotBlank() }
-            if (calls.isEmpty()) break
-
-            val prepared = calls.mapIndexed { i, acc ->
-                val id = acc.id.ifBlank { "call_${round}_$i" }
-                val name = acc.name.toString()
-                val args = acc.args.toString().ifBlank { "{}" }
-                Triple(id, name, args)
-            }
-            when (protocol) {
-                ProviderProtocol.OpenAiResponses -> {
-                    for ((id, name, args) in prepared) {
-                        payload.put(
-                            JSONObject().put("type", "function_call")
-                                .put("call_id", id)
-                                .put("name", name)
-                                .put("arguments", args),
-                        )
-                    }
-                }
-                ProviderProtocol.AnthropicMessages -> {
-                    val content = JSONArray()
-                    if (roundText.isNotBlank()) {
-                        content.put(JSONObject().put("type", "text").put("text", roundText.toString()))
-                    }
-                    for ((id, name, args) in prepared) {
-                        val inputObj = runCatching { JSONObject(args) }.getOrElse { JSONObject() }
-                        content.put(
-                            JSONObject().put("type", "tool_use")
-                                .put("id", id)
-                                .put("name", name)
-                                .put("input", inputObj),
-                        )
-                    }
-                    payload.put(JSONObject().put("role", "assistant").put("content", content))
-                }
-                ProviderProtocol.Gemini -> {
-                    val parts = JSONArray()
-                    if (roundText.isNotBlank()) parts.put(JSONObject().put("text", roundText.toString()))
-                    for ((_, name, args) in prepared) {
-                        val argsObj = runCatching { JSONObject(args) }.getOrElse { JSONObject() }
-                        parts.put(
-                            JSONObject().put(
-                                "functionCall",
-                                JSONObject().put("name", name).put("args", argsObj),
-                            ),
-                        )
-                    }
-                    payload.put(JSONObject().put("role", "model").put("parts", parts))
-                }
-                else -> {}
-            }
+            val res = protoRound(
+                payload, toolsProto, round,
+                onContent = { d ->
+                    roundText.append(d)
+                    synchronized(ctx) { ctx.acc.append(d) }
+                },
+                onReasoning = { r -> synchronized(ctx) { ctx.thoughtAcc.append(r) } },
+            ) ?: break
+            val (prepared, finishReason) = res
+            if (prepared.isEmpty()) break
+            appendAssistantCalls(payload, prepared, roundText.toString())
             val outputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
-            when (protocol) {
-                ProviderProtocol.OpenAiResponses -> {
-                    for ((id, _, out) in outputs) {
-                        payload.put(
-                            JSONObject().put("type", "function_call_output")
-                                .put("call_id", id)
-                                .put("output", out),
-                        )
-                    }
-                    for ((_, _, out) in outputs) {
-                        val path = toolImagePath(out) ?: continue
-                        val img = readImageFile(path) ?: continue
-                        val b64 = encodeBase64NoWrap(img.first)
-                        val content = JSONArray()
-                        content.put(JSONObject().put("type", "input_text").put("text", "[工具返回的图片] $path"))
-                        content.put(
-                            JSONObject().put("type", "input_image")
-                                .put("image_url", "data:${img.second};base64,$b64"),
-                        )
-                        payload.put(JSONObject().put("role", "user").put("content", content))
-                    }
-                }
-                ProviderProtocol.AnthropicMessages -> {
-                    val content = JSONArray()
-                    for ((id, _, out) in outputs) {
-                        content.put(
-                            JSONObject().put("type", "tool_result")
-                                .put("tool_use_id", id)
-                                .put("content", out),
-                        )
-                    }
-                    payload.put(JSONObject().put("role", "user").put("content", content))
-                    for ((_, _, out) in outputs) {
-                        val path = toolImagePath(out) ?: continue
-                        val img = readImageFile(path) ?: continue
-                        val b64 = encodeBase64NoWrap(img.first)
-                        val imgContent = JSONArray()
-                        imgContent.put(JSONObject().put("type", "text").put("text", "[工具返回的图片] $path"))
-                        imgContent.put(
-                            JSONObject().put("type", "image")
-                                .put(
-                                    "source",
-                                    JSONObject().put("type", "base64")
-                                        .put("media_type", img.second).put("data", b64),
-                                ),
-                        )
-                        payload.put(JSONObject().put("role", "user").put("content", imgContent))
-                    }
-                }
-                ProviderProtocol.Gemini -> {
-                    val parts = JSONArray()
-                    for ((_, name, out) in outputs) {
-                        parts.put(
-                            JSONObject().put(
-                                "functionResponse",
-                                JSONObject().put("name", name)
-                                    .put("response", JSONObject().put("output", out)),
-                            ),
-                        )
-                    }
-                    for ((_, _, out) in outputs) {
-                        val path = toolImagePath(out) ?: continue
-                        val img = readImageFile(path) ?: continue
-                        val b64 = encodeBase64NoWrap(img.first)
-                        parts.put(JSONObject().put("text", "[工具返回的图片] $path"))
-                        parts.put(
-                            JSONObject().put(
-                                "inlineData",
-                                JSONObject().put("mimeType", img.second).put("data", b64),
-                            ),
-                        )
-                    }
-                    payload.put(JSONObject().put("role", "user").put("parts", parts))
-                }
-                else -> {}
-            }
+            appendToolOutputs(payload, outputs)
             scheduleStreamFlush(session.id, ctx)
             android.util.Log.i("OpenAiCompat", "round $round tool calls=${prepared.size} finish=$finishReason")
         }

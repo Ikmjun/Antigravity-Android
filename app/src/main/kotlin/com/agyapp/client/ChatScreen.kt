@@ -223,6 +223,8 @@ fun AgyScreen(
         val overlays = remember { ChatOverlayState() }
         val attachments = remember { mutableStateListOf<Uri>() }
         var showAttachMenu by remember { mutableStateOf(false) }
+        var workMode by remember { mutableStateOf(WorkPrefs.mode(ctx)) }
+        var orchestrator by remember { mutableStateOf(WorkPrefs.orchestrator(ctx)) }
         LaunchedEffect(s.vdispShowEvent) {
             if (s.vdispShowEvent > 0) overlays.showVdispCard = true
         }
@@ -817,11 +819,15 @@ fun AgyScreen(
                                         tint = Color.Unspecified,
                                         modifier = Modifier.size(19.dp),
                                     )
-                                    Menu(
+                                    AttachMenuPopup(
                                         expanded = showAttachMenu,
-                                        onDismissRequest = { showAttachMenu = false },
+                                        onDismiss = { showAttachMenu = false },
+                                        workMode = workMode,
+                                        onWorkModeChange = { m -> workMode = m; WorkPrefs.setMode(ctx, m) },
+                                        orchestrator = orchestrator,
+                                        onOrchestratorChange = { on -> orchestrator = on; WorkPrefs.setOrchestrator(ctx, on) },
                                         items = attachMenuItems,
-                                        onItemClick = { clicked -> pickAttachment(clicked.value) },
+                                        onPick = { pickAttachment(it) },
                                     )
                                 }
                                 Spacer(Modifier.weight(1f))
@@ -937,11 +943,15 @@ fun AgyScreen(
                                     ) {
                                         Box {
                                             AttachActionButton(onClick = { showAttachMenu = true })
-                                            Menu(
+                                            AttachMenuPopup(
                                                 expanded = showAttachMenu,
-                                                onDismissRequest = { showAttachMenu = false },
+                                                onDismiss = { showAttachMenu = false },
+                                                workMode = workMode,
+                                                onWorkModeChange = { m -> workMode = m; WorkPrefs.setMode(ctx, m) },
+                                                orchestrator = orchestrator,
+                                                onOrchestratorChange = { on -> orchestrator = on; WorkPrefs.setOrchestrator(ctx, on) },
                                                 items = attachMenuItems,
-                                                onItemClick = { clicked -> pickAttachment(clicked.value) },
+                                                onPick = { pickAttachment(it) },
                                             )
                                         }
                                         Spacer(Modifier.weight(1f))
