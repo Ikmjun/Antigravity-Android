@@ -6,6 +6,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -15,6 +17,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.itos.coui.effect.CouiFloatingShadow
 import com.itos.coui.messageinput.CouiMessageInputAction
 import com.itos.coui.messageinput.MessageInputBar
 import com.itos.coui.shape.CouiShape
@@ -54,6 +57,17 @@ internal fun CouiChatComposer(
         state = state,
         onSubmit = onSubmit,
         shape = CouiShape(24.dp, 3f),
+        // 不要输入栏投影（用户要求删掉输入框下面那圈细阴影）
+        shadow = CouiFloatingShadow(
+            elevation = 0f,
+            color = Color.Transparent,
+            lightY = 0f,
+            lightZ = 0f,
+            lightRadius = 0f,
+            causticColor = Color.Transparent,
+            layout = Rect.Zero,
+            sdf = 0f,
+        ),
         textStyle = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),
         placeholderStyle = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),
         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),

@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.toSize
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.LocalCouiBackdrop
 import com.itos.coui.effect.CouiFloatingMaterial
+import com.itos.coui.effect.CouiFloatingShadow
 import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.effect.CouiFloatingSurface
 import com.itos.coui.effect.LocalCouiContourGlowEnabled
@@ -109,6 +110,8 @@ fun MessageInputBar(
     colors: CouiMessageInputBarColors = CouiMessageInputBarDefaults.colors(dark),
     material: CouiFloatingMaterial = CouiMessageInputBarDefaults.material(dark).copy(themeTint = CouiTheme.materialTintFor(dark)),
     contourGlowEnabled: Boolean = LocalCouiContourGlowEnabled.current,
+    /** 可选自定义投影；传 null 用默认预设。传 elevation = 0 的 CouiFloatingShadow 可关闭投影。 */
+    shadow: CouiFloatingShadow? = null,
     shape: CouiShape = CouiMessageInputBarDefaults.shape,
     textStyle: TextStyle = TextStyle.Default,
     placeholder: String = "",
@@ -140,7 +143,7 @@ fun MessageInputBar(
     val density = LocalDensity.current
     val materialSettings = rememberCouiMaterialSettings()
     val contour = contourGlowEnabled && materialSettings.stroke
-    val shadow = CouiMessageInputBarDefaults.shadow(dark, density.density, contour)
+    val resolvedShadow = shadow ?: CouiMessageInputBarDefaults.shadow(dark, density.density, contour)
     val resolvedMaterial = if (materialSettings.blur) {
         if (themeTint == material.themeTint) material else material.copy(themeTint = themeTint)
     } else material.copy(
@@ -195,7 +198,7 @@ fun MessageInputBar(
         Box(Modifier.padding(surfacePadding).fillMaxWidth()
             .heightIn(min = minHeight)
             .onSizeChanged { boundsSize = it }
-            .couiFloatingSurface(surfaceBackdrop, renderer, resolvedMaterial, shadow, shape, contentLayer, contour,
+            .couiFloatingSurface(surfaceBackdrop, renderer, resolvedMaterial, resolvedShadow, shape, contentLayer, contour,
                 foregroundComposition = true, beforeContent = null, useMenuLightEdge = false,
                 sampleDrawnSurfaces = true) {
                 CouiFloatingSurface(Rect(Offset.Zero, boundsSize.toSize()), cornerWeight = shape.cornerWeight,
