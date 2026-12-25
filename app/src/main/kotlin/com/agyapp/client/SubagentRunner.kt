@@ -17,6 +17,7 @@ internal data class SubagentSpec(
     val fork: Boolean = false,
     val resume: String = "",
     val model: String = "",
+    val type: String = "",
 )
 
 internal data class SubagentTurn(val role: String, val text: String)
@@ -245,7 +246,7 @@ internal object SubagentRunner {
     private val storeLock = Any()
 
     fun toolJson(): JSONObject = JSONObject(
-        """{"type":"function","function":{"name":"subagent","description":"派发一个隔离上下文的子代理去完成聚焦子任务，只把最终汇总返回给你（中间过程不污染当前上下文）。同一轮可并行调用多个。","parameters":{"type":"object","properties":{"description":{"type":"string","description":"3-8 字任务标题"},"prompt":{"type":"string","description":"交给子代理的完整任务指令"},"name":{"type":"string","description":"可选语义短名（小写字母/数字/连字符，字母开头，会话内唯一）"},"readonly":{"type":"boolean","description":"只读沙箱：只允许 read_file、fetch_url、read_image 等只读工具，禁止写入文件和执行命令，默认 false"},"fork":{"type":"boolean","description":"继承当前会话已有轮次作为上下文，默认 false"},"resume":{"type":"string","description":"续接已有子代理上下文（传之前的子代理 id），不可与 fork 同用"},"model":{"type":"string","description":"可选，指定子代理使用的模型名，留空跟随当前模型"}},"required":["description","prompt"]}}}""",
+        """{"type":"function","function":{"name":"subagent","description":"派发一个隔离上下文的子代理去完成聚焦子任务，只把最终汇总返回给你（中间过程不污染当前上下文）。同一轮可并行调用多个。","parameters":{"type":"object","properties":{"description":{"type":"string","description":"3-8 字任务标题"},"prompt":{"type":"string","description":"交给子代理的完整任务指令"},"name":{"type":"string","description":"可选语义短名（小写字母/数字/连字符，字母开头，会话内唯一）"},"readonly":{"type":"boolean","description":"只读沙箱：只允许 read_file、fetch_url、read_image 等只读工具，禁止写入文件和执行命令，默认 false"},"fork":{"type":"boolean","description":"继承当前会话已有轮次作为上下文，默认 false"},"resume":{"type":"string","description":"续接已有子代理上下文（传之前的子代理 id），不可与 fork 同用"},"model":{"type":"string","description":"可选，指定子代理使用的模型名，留空跟随当前模型"},"type":{"type":"string","description":"可选，子代理类型：explore / coder / plan 或自定义子代理名；留空用默认"}},"required":["description","prompt"]}}}""",
     )
 
     fun parseArgs(argsJson: String): SubagentSpec? {
@@ -262,6 +263,7 @@ internal object SubagentRunner {
             fork = obj.optBoolean("fork", false),
             resume = obj.optStringOrEmpty("resume").trim(),
             model = obj.optStringOrEmpty("model").trim(),
+            type = obj.optStringOrEmpty("type").trim(),
         )
     }
 
@@ -500,10 +502,15 @@ internal object SubagentRunner {
         onNote: (String) -> Unit = {},
     ): String {
         if (!cfg.configured) return "子代理失败：AI 后端未配置"
+        val st = SubagentConfig.load(ctx)
+        if (!st.enabled) return "子代理已停用"
         if (spec.prompt.isBlank()) return "子代理失败：缺少 prompt"
         SubagentTracker.attach(ctx)
+        val prof = if (spec.type.isNotBlank()) SubagentConfig.findProfile(ctx, spec.type) else null
+        val effReadonly = spec.readonly || (prof?.readonly == true)
+        val modelName = spec.model.ifBlank { prof?.model.orEmpty() }.ifBlank { st.model }.ifBlank { cfg.model }
         // 子代理可单独指定模型；留空则跟随父会话当前模型
-        val subCfg = if (spec.model.isNotBlank()) cfg.copy(model = spec.model.trim()) else cfg
+        val subCfg = cfg.copy(model = modelName)
         val file = storeFile(ctx, parentSessionId)
         val agentId: String
         val baseTurns: List<SubagentTurn>
@@ -535,10 +542,10 @@ internal object SubagentRunner {
         }
         onNote("[子代理 $agentId 启动：${spec.description}]")
         val protocol = cfg.protocol
-        val sys = systemPrompt(spec.readonly)
+        val sys = systemPrompt(effReadonly) + if (prof != null && prof.prompt.isNotBlank()) "\n\n[角色]\n" + prof.prompt else ""
         val turns = baseTurns.toMutableList()
         turns.add(SubagentTurn("user", spec.prompt))
-        val toolDefs = filterTools(spec.readonly)
+        val toolDefs = filterTools(effReadonly)
         val tools = protoToolsFrom(toolDefs, protocol)
         fun persistFinal(result: String) {
             synchronized(storeLock) {
@@ -551,7 +558,7 @@ internal object SubagentRunner {
             }
         }
 
-        SubagentTracker.start(parentSessionId, agentId, spec.description, spec.readonly, spec.fork)
+        SubagentTracker.start(parentSessionId, agentId, spec.description, effReadonly, spec.fork)
         fun cancelled(): Boolean = isCancelled() || SubagentTracker.isCancelRequested(parentSessionId, agentId)
 
         var finalText = ""
@@ -560,7 +567,8 @@ internal object SubagentRunner {
             val payload = initialPayload(protocol, turns, sys)
             var conn: HttpURLConnection? = null
             var round = 0
-            while (round < MAX_ROUNDS) {
+            val maxRounds = if (st.normalRounds in 1..200) st.normalRounds else MAX_ROUNDS
+            while (round < maxRounds) {
                 if (cancelled()) {
                     persistFinal(finalText)
                     SubagentTracker.finish(parentSessionId, agentId, "cancelled", result = finalText)
@@ -570,6 +578,14 @@ internal object SubagentRunner {
                 round++
                 SubagentTracker.progress(parentSessionId, agentId, round)
                 val body = buildBody(subCfg, protocol, payload, tools, sys)
+                if (st.thinking != "auto") {
+                    when (protocol) {
+                        ProviderProtocol.OpenAiResponses -> body.put("reasoning", JSONObject().put("effort", st.thinking))
+                        ProviderProtocol.AnthropicMessages -> body.put("thinking", JSONObject().put("type", "enabled").put("budget_tokens", when (st.thinking) { "low" -> 1024; "medium" -> 4096; else -> 8192 }))
+                        ProviderProtocol.OpenAiChat -> body.put("reasoning_effort", st.thinking)
+                        else -> {}
+                    }
+                }
                 val url = protoEndpoint(subCfg.baseUrl, protocol, subCfg.model)
                 val c = openSubHttpConnection(url)
                 conn = c
@@ -694,7 +710,7 @@ internal object SubagentRunner {
                 val outputs = ArrayList<Pair<String, String>>() // (name, out)
                 for (call in calls) {
                     val out = when {
-                        spec.readonly && call.name !in READONLY_TOOLS -> "只读模式禁止该工具：${call.name}"
+                        effReadonly && call.name !in READONLY_TOOLS -> "只读模式禁止该工具：${call.name}"
                         call.name == TOOL_NAME -> "子代理不能再调用 subagent"
                         else -> executeToolDirect(call.name, call.args)
                     }

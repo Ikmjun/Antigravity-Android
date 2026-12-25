@@ -488,6 +488,19 @@ private class OpenAiToolAcc {
     val args = StringBuilder()
 }
 
+/** 纯函数：按开关过滤工具表里的 subagent 工具（enabled=true 返回原表）。 */
+internal fun filterSubagentTool(tools: JSONArray, enabled: Boolean): JSONArray {
+    if (enabled) return tools
+    val out = JSONArray()
+    for (i in 0 until tools.length()) {
+        val t = tools.optJSONObject(i) ?: continue
+        val name = t.optJSONObject("function")?.optStringOrEmpty("name").orEmpty()
+        if (name == SubagentRunner.TOOL_NAME) continue
+        out.put(t)
+    }
+    return out
+}
+
 internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageFiles: List<Pair<String, String>>) {
     val cfg = Backends.openAiConfig(context)
     if (!cfg.configured) {
@@ -590,7 +603,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 .put("model", cfg.model)
                 .put("stream", true)
                 .put("messages", messages)
-                .put("tools", OPENAI_TOOLS_JSON)
+                .put("tools", filterSubagentTool(OPENAI_TOOLS_JSON, SubagentConfig.load(context).enabled))
                 .put("tool_choice", "auto")
             applyBackendParams(bodyObj, ProviderProtocol.OpenAiChat, cfg)
             val body = bodyObj.toString()
@@ -900,17 +913,17 @@ internal fun AgySession.runProtocolCompat(
                     .put("model", cfg.model)
                     .put("stream", true)
                     .put("input", payload)
-                    .put("tools", protoToolsJson(protocol))
+                    .put("tools", protoToolsJson(protocol, SubagentConfig.load(context).enabled))
                     .put("tool_choice", "auto")
                 ProviderProtocol.AnthropicMessages -> body
                     .put("model", cfg.model)
                     .put("max_tokens", 8192)
                     .put("stream", true)
                     .put("messages", payload)
-                    .put("tools", protoToolsJson(protocol))
+                    .put("tools", protoToolsJson(protocol, SubagentConfig.load(context).enabled))
                 ProviderProtocol.Gemini -> body
                     .put("contents", payload)
-                    .put("tools", protoToolsJson(protocol))
+                    .put("tools", protoToolsJson(protocol, SubagentConfig.load(context).enabled))
                     .put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
                 else -> break
             }

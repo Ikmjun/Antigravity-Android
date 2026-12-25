@@ -193,13 +193,14 @@ internal fun parseGeminiSseLine(raw: String): ProtoDelta? {
     return if (delta.content.isEmpty() && delta.toolCalls.isEmpty() && finish.isEmpty()) null else delta
 }
 
-internal fun protoToolsJson(protocol: ProviderProtocol): JSONArray {
-    if (protocol == ProviderProtocol.OpenAiChat) return OPENAI_TOOLS_JSON
+internal fun protoToolsJson(protocol: ProviderProtocol, includeSubagent: Boolean = true): JSONArray {
+    val baseTools = if (includeSubagent) OPENAI_TOOLS_JSON else filterSubagentTool(OPENAI_TOOLS_JSON, false)
+    if (protocol == ProviderProtocol.OpenAiChat) return baseTools
     val out = JSONArray()
     if (protocol == ProviderProtocol.Gemini) {
         val decls = JSONArray()
-        for (i in 0 until OPENAI_TOOLS_JSON.length()) {
-            val fn = OPENAI_TOOLS_JSON.optJSONObject(i)?.optJSONObject("function") ?: continue
+        for (i in 0 until baseTools.length()) {
+            val fn = baseTools.optJSONObject(i)?.optJSONObject("function") ?: continue
             val d = JSONObject()
                 .put("name", fn.optStringOrEmpty("name"))
                 .put("description", fn.optStringOrEmpty("description"))
@@ -209,8 +210,8 @@ internal fun protoToolsJson(protocol: ProviderProtocol): JSONArray {
         out.put(JSONObject().put("functionDeclarations", decls))
         return out
     }
-    for (i in 0 until OPENAI_TOOLS_JSON.length()) {
-        val fn = OPENAI_TOOLS_JSON.optJSONObject(i)?.optJSONObject("function") ?: continue
+    for (i in 0 until baseTools.length()) {
+        val fn = baseTools.optJSONObject(i)?.optJSONObject("function") ?: continue
         val o = when (protocol) {
             ProviderProtocol.OpenAiResponses -> JSONObject()
                 .put("type", "function")
