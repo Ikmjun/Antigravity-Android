@@ -54,6 +54,9 @@ data class OpenAiConfig(
     val apiKey: String = "",
     val model: String = "",
     val protocol: ProviderProtocol = ProviderProtocol.OpenAiChat,
+    val systemPrompt: String = "",
+    val temperature: Double = -1.0,
+    val maxTokens: Int = 0,
 ) {
     val configured: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank()
 }
@@ -72,9 +75,16 @@ object Backends {
     private const val KEY_OPENAI_API_KEY = "openai_api_key"
     private const val KEY_OPENAI_MODEL = "openai_model"
     private const val KEY_OPENAI_PROTOCOL = "openai_protocol"
+    private const val KEY_OPENAI_SYSTEM_PROMPT = "openai_system_prompt"
+    private const val KEY_OPENAI_TEMPERATURE = "openai_temperature"
+    private const val KEY_OPENAI_MAX_TOKENS = "openai_max_tokens"
 
     fun openAiConfig(ctx: Context): OpenAiConfig {
         ProviderStore.migrateLegacyIfNeeded(ctx)
+        val sp = ctx.getSharedPreferences(PREFS, 0)
+        val systemPrompt = sp.getString(KEY_OPENAI_SYSTEM_PROMPT, null).orEmpty()
+        val temperature = sp.getFloat(KEY_OPENAI_TEMPERATURE, -1.0f).toDouble()
+        val maxTokens = sp.getInt(KEY_OPENAI_MAX_TOKENS, 0)
         val provider = ProviderStore.storedActiveProvider(ctx)
         if (provider != null) {
             return OpenAiConfig(
@@ -82,15 +92,20 @@ object Backends {
                 apiKey = ProviderStore.apiKey(ctx, provider.id),
                 model = ProviderStore.chosenModel(ctx, provider.id),
                 protocol = provider.protocol,
+                systemPrompt = systemPrompt,
+                temperature = temperature,
+                maxTokens = maxTokens,
             )
         }
-        val sp = ctx.getSharedPreferences(PREFS, 0)
         return OpenAiConfig(
             baseUrl = sp.getString(KEY_OPENAI_BASE_URL, null).orEmpty(),
             apiKey = SecretStore.decrypt(ctx, sp.getString(KEY_OPENAI_API_KEY, null).orEmpty()),
             model = sp.getString(KEY_OPENAI_MODEL, null).orEmpty(),
             protocol = runCatching { ProviderProtocol.valueOf(sp.getString(KEY_OPENAI_PROTOCOL, null).orEmpty()) }
                 .getOrDefault(ProviderProtocol.OpenAiChat),
+            systemPrompt = systemPrompt,
+            temperature = temperature,
+            maxTokens = maxTokens,
         )
     }
 
@@ -101,6 +116,9 @@ object Backends {
             .putString(KEY_OPENAI_API_KEY, encKey)
             .putString(KEY_OPENAI_MODEL, c.model)
             .putString(KEY_OPENAI_PROTOCOL, c.protocol.name)
+            .putString(KEY_OPENAI_SYSTEM_PROMPT, c.systemPrompt)
+            .putFloat(KEY_OPENAI_TEMPERATURE, c.temperature.toFloat())
+            .putInt(KEY_OPENAI_MAX_TOKENS, c.maxTokens)
             .apply()
     }
 

@@ -481,4 +481,31 @@ object ProviderStore {
             runCatching { conn.disconnect() }
         }
     }
+
+    /** 模型能力标注（纯函数）：按模型名规则返回 "vision" / "reasoning" / "tools" 的子集。 */
+    fun modelCapabilities(model: String): Set<String> {
+        val m = model.trim().lowercase()
+        if (m.isEmpty()) return setOf("tools")
+        val out = LinkedHashSet<String>()
+        val visionKeys = listOf(
+            "vl", "vision", "omni", "gemini", "gpt-4o", "gpt-4.1", "gpt-5", "claude",
+            "glm-4v", "glm-4.5v", "mimo-v2-vl", "qwen-vl", "doubao-seed", "kimi-vl", "grok-4",
+        )
+        if (visionKeys.any { m.contains(it) }) out.add("vision")
+        val reasoningKeys = listOf(
+            "reason", "r1", "thinking", "o1", "o3", "o4", "qwq", "deepseek-reasoner",
+            "gemini-2.5", "gemini-3", "qwen3",
+        )
+        if (reasoningKeys.any { m.contains(it) }) out.add("reasoning")
+        val noTools = listOf("o1-mini", "o1-preview")
+        if (noTools.none { m.contains(it) }) out.add("tools")
+        return out
+    }
+
+    /** 一组模型的能力并集（用于提供商行的能力汇总）。 */
+    fun modelsCapabilities(models: List<String>): Set<String> {
+        val out = LinkedHashSet<String>()
+        models.forEach { out.addAll(modelCapabilities(it)) }
+        return out
+    }
 }

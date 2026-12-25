@@ -1,11 +1,15 @@
 package com.agyapp.client
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -36,8 +40,17 @@ internal object LocalMcpServer {
     /** 暴露给 CLI 的 app 工具（与 OPENAI_TOOLS_JSON 定义一致）。 */
     val APP_TOOL_NAMES: List<String> = listOf("run_command", "read_file", "write_file", "fetch_url", "read_image")
 
+    /** 暴露给 CLI 的手机能力工具（无障碍 UI 树 / 截图 / 点击 / 滑动 / 输入 / 剪贴板）。 */
+    val PHONE_TOOL_NAMES: List<String> = listOf(
+        "phone_ui_tree", "phone_screenshot", "phone_tap", "phone_swipe", "phone_input_text",
+        "phone_clipboard_get", "phone_clipboard_set",
+    )
+
     /** 需要用户确认的写类工具。 */
-    fun requiresApproval(toolName: String): Boolean = toolName == "run_command" || toolName == "write_file"
+    fun requiresApproval(toolName: String): Boolean =
+        toolName == "run_command" || toolName == "write_file" ||
+            toolName == "phone_tap" || toolName == "phone_swipe" ||
+            toolName == "phone_input_text" || toolName == "phone_clipboard_set"
 
     /** 测试用审批钩子；非空时绕过 Compose/Handler，直接返回是否允许。 */
     @Volatile var approvalHook: ((String, String) -> Boolean)? = null
@@ -58,6 +71,10 @@ internal object LocalMcpServer {
             val content = args.optString("content")
             "$path（${content.length} 字）\n" + content.take(300)
         }
+        "phone_tap" -> "点击 (${args.optString("x")}, ${args.optString("y")})"
+        "phone_swipe" -> "滑动 (${args.optString("x1")}, ${args.optString("y1")}) → (${args.optString("x2")}, ${args.optString("y2")})"
+        "phone_input_text" -> "输入文本：${args.optString("text").take(200)}"
+        "phone_clipboard_set" -> "写入剪贴板：${args.optString("text").take(200)}"
         else -> args.toString().take(300)
     }
 
@@ -110,6 +127,230 @@ internal object LocalMcpServer {
         val arr = JSONArray()
         for (n in APP_TOOL_NAMES) mcpToolDef(n)?.let { arr.put(it) }
         return arr
+    }
+
+    private fun objSchema(props: JSONObject, required: List<String> = emptyList()): JSONObject {
+        val o = JSONObject().put("type", "object").put("properties", props)
+        if (required.isNotEmpty()) {
+            val req = JSONArray()
+            required.forEach { req.put(it) }
+            o.put("required", req)
+        }
+        return o
+    }
+
+    private fun phoneToolsArray(): JSONArray {
+        val arr = JSONArray()
+        arr.put(
+            JSONObject().put("name", "phone_ui_tree")
+                .put("description", "读取当前屏幕的无障碍 UI 树摘要（节点文本、描述与坐标）。只读，不需要审批。")
+                .put("inputSchema", objSchema(JSONObject())),
+        )
+        arr.put(
+            JSONObject().put("name", "phone_screenshot")
+                .put("description", "截取当前屏幕，返回 PNG 图片内容块。只读，不需要审批。")
+                .put("inputSchema", objSchema(JSONObject())),
+        )
+        arr.put(
+            JSONObject().put("name", "phone_tap")
+                .put("description", "点击屏幕坐标 (x, y)（像素）。写操作，需要用户确认。")
+                .put(
+                    "inputSchema",
+                    objSchema(
+                        JSONObject()
+                            .put("x", JSONObject().put("type", "number").put("description", "屏幕 x 像素"))
+                            .put("y", JSONObject().put("type", "number").put("description", "屏幕 y 像素")),
+                        listOf("x", "y"),
+                    ),
+                ),
+        )
+        arr.put(
+            JSONObject().put("name", "phone_swipe")
+                .put("description", "从 (x1, y1) 滑动到 (x2, y2)，可指定时长毫秒。写操作，需要用户确认。")
+                .put(
+                    "inputSchema",
+                    objSchema(
+                        JSONObject()
+                            .put("x1", JSONObject().put("type", "number"))
+                            .put("y1", JSONObject().put("type", "number"))
+                            .put("x2", JSONObject().put("type", "number"))
+                            .put("y2", JSONObject().put("type", "number"))
+                            .put("durationMs", JSONObject().put("type", "integer").put("description", "滑动时长毫秒，默认 300")),
+                        listOf("x1", "y1", "x2", "y2"),
+                    ),
+                ),
+        )
+        arr.put(
+            JSONObject().put("name", "phone_input_text")
+                .put("description", "向当前焦点输入框输入文本。写操作，需要用户确认。")
+                .put(
+                    "inputSchema",
+                    objSchema(
+                        JSONObject().put("text", JSONObject().put("type", "string").put("description", "要输入的文本")),
+                        listOf("text"),
+                    ),
+                ),
+        )
+        arr.put(
+            JSONObject().put("name", "phone_clipboard_get")
+                .put("description", "读取系统剪贴板当前文本。只读，不需要审批。")
+                .put("inputSchema", objSchema(JSONObject())),
+        )
+        arr.put(
+            JSONObject().put("name", "phone_clipboard_set")
+                .put("description", "把文本写入系统剪贴板。写操作，需要用户确认。")
+                .put(
+                    "inputSchema",
+                    objSchema(
+                        JSONObject().put("text", JSONObject().put("type", "string").put("description", "写入剪贴板的文本")),
+                        listOf("text"),
+                    ),
+                ),
+        )
+        return arr
+    }
+
+    /** 把 uiautomator dump 的 XML 摘要成「类名 text=… desc=… bounds」行（纯函数，可单测）。 */
+    internal fun summarizeUiXml(xml: String): String {
+        val tagRe = Regex("<node[^>]*>")
+        fun attr(tag: String, name: String): String =
+            Regex("\\b$name=\"([^\"]*)\"").find(tag)?.groupValues?.get(1).orEmpty()
+        val lines = ArrayList<String>()
+        for (m in tagRe.findAll(xml)) {
+            val tag = m.value
+            val text = attr(tag, "text")
+            val desc = attr(tag, "content-desc")
+            if (text.isBlank() && desc.isBlank()) continue
+            val cls = attr(tag, "class").substringAfterLast('.')
+            val bounds = attr(tag, "bounds")
+            val parts = ArrayList<String>()
+            parts.add(cls.ifBlank { "node" })
+            if (text.isNotBlank()) parts.add("text=\"$text\"")
+            if (desc.isNotBlank()) parts.add("desc=\"$desc\"")
+            if (bounds.isNotBlank()) parts.add(bounds)
+            lines.add(parts.joinToString(" "))
+            if (lines.size >= 120) break
+        }
+        return if (lines.isEmpty()) "(UI 树中没有带文本的节点)" else lines.joinToString("\n")
+    }
+
+    private fun phoneUiTree(): JSONObject {
+        val a11y = runCatching { AgyAccessibilityService.instance?.captureUiText().orEmpty() }.getOrDefault("")
+        if (a11y.isNotBlank()) {
+            val blocked = a11y == "[SECURITY_BLOCKED]"
+            return toolResult(if (blocked) a11y else a11y.take(8000), blocked)
+        }
+        val out = runSuDirect(
+            "uiautomator dump /data/local/tmp/agy_mcp_ui.xml >/dev/null 2>&1; cat /data/local/tmp/agy_mcp_ui.xml 2>/dev/null",
+            20L,
+        )
+        if (out.isBlank()) return toolResult("无法获取 UI 树：无障碍服务未开启且 uiautomator dump 失败", true)
+        return toolResult(summarizeUiXml(out).take(8000), false)
+    }
+
+    private fun phoneScreenshot(): JSONObject {
+        val path = "/data/local/tmp/agy_mcp_shot.png"
+        val out = runSuDirect("screencap -p $path 2>&1", 15L)
+        val f = File(path)
+        val bytes = if (f.isFile) runCatching { f.readBytes() }.getOrNull() else null
+        if (bytes == null || bytes.isEmpty()) {
+            return toolResult("截图失败：${out.trim().take(200).ifBlank { "未生成文件" }}", true)
+        }
+        runCatching { f.delete() }
+        val content = JSONArray()
+        content.put(
+            JSONObject().put("type", "image")
+                .put("data", encodeBase64NoWrap(bytes))
+                .put("mimeType", "image/png"),
+        )
+        return JSONObject().put("content", content).put("isError", false)
+    }
+
+    private fun phoneInputText(text: String): JSONObject {
+        val svc = AgyAccessibilityService.instance
+        if (svc != null) {
+            val found = runCatching { svc.findNode("", "edit", false) }.getOrDefault("NOT_FOUND")
+            if (found.startsWith("FOUND")) {
+                val id = found.split(" ").getOrNull(1)?.toIntOrNull()
+                if (id != null) {
+                    val r = runCatching { svc.setNodeText(id, text) }.getOrDefault("FAIL")
+                    if (r == "SET_TEXT_OK") return toolResult("已输入文本", false)
+                    if (r == "[SECURITY_BLOCKED]") return toolResult(r, true)
+                }
+            }
+        }
+        val escaped = text.replace(" ", "%s")
+        val out = runSuDirect("input text ${shq(escaped)} 2>&1", 10L)
+        val failed = out.contains("Exception") || out.contains("Error") || out.contains("error")
+        return toolResult(if (out.isBlank()) "已输入文本" else out.trim().take(200), failed)
+    }
+
+    private fun clipboardGet(): JSONObject {
+        val ctx = AppCtx.get() ?: return toolResult("应用上下文不可用", true)
+        val latch = CountDownLatch(1)
+        var text = ""
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                text = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+            }
+            latch.countDown()
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        return toolResult(text, false)
+    }
+
+    private fun clipboardSet(text: String): JSONObject {
+        val ctx = AppCtx.get() ?: return toolResult("应用上下文不可用", true)
+        val latch = CountDownLatch(1)
+        var ok = false
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("agy-mcp", text))
+                ok = true
+            }
+            latch.countDown()
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        return toolResult(if (ok) "已写入剪贴板" else "写入剪贴板失败", !ok)
+    }
+
+    private fun runPhoneTool(name: String, args: JSONObject): JSONObject = when (name) {
+        "phone_ui_tree" -> phoneUiTree()
+        "phone_screenshot" -> phoneScreenshot()
+        "phone_tap" -> {
+            val x = args.opt("x")?.toString()?.toFloatOrNull()
+            val y = args.opt("y")?.toString()?.toFloatOrNull()
+            if (x == null || y == null) {
+                toolResult("缺少 x 或 y 参数", true)
+            } else {
+                val xi = x.toInt()
+                val yi = y.toInt()
+                val out = runSuDirect("input tap $xi $yi 2>&1", 10L)
+                toolResult(if (out.isBlank()) "已点击 ($xi, $yi)" else out.trim().take(200), false)
+            }
+        }
+        "phone_swipe" -> {
+            val x1 = args.opt("x1")?.toString()?.toFloatOrNull()
+            val y1 = args.opt("y1")?.toString()?.toFloatOrNull()
+            val x2 = args.opt("x2")?.toString()?.toFloatOrNull()
+            val y2 = args.opt("y2")?.toString()?.toFloatOrNull()
+            if (x1 == null || y1 == null || x2 == null || y2 == null) {
+                toolResult("缺少 x1 / y1 / x2 / y2 参数", true)
+            } else {
+                val dur = args.optInt("durationMs", 300).coerceIn(50, 3000)
+                val out = runSuDirect("input swipe ${x1.toInt()} ${y1.toInt()} ${x2.toInt()} ${y2.toInt()} $dur 2>&1", 10L)
+                toolResult(if (out.isBlank()) "已滑动" else out.trim().take(200), false)
+            }
+        }
+        "phone_input_text" -> {
+            val text = args.optString("text")
+            if (text.isEmpty()) toolResult("缺少 text 参数", true) else phoneInputText(text)
+        }
+        "phone_clipboard_get" -> clipboardGet()
+        "phone_clipboard_set" -> clipboardSet(args.optString("text"))
+        else -> toolResult("未知手机工具：$name", true)
     }
 
     @Synchronized
@@ -197,6 +438,8 @@ internal object LocalMcpServer {
                 val tools = JSONArray().put(cardTool)
                 val appTools = appToolsArray()
                 for (i in 0 until appTools.length()) tools.put(appTools.opt(i))
+                val phoneTools = phoneToolsArray()
+                for (i in 0 until phoneTools.length()) tools.put(phoneTools.opt(i))
                 result(id, JSONObject().put("tools", tools))
             }
             "tools/call" -> {
@@ -223,6 +466,12 @@ internal object LocalMcpServer {
                     } else {
                         val out = executeToolDirect(name, args.toString())
                         result(id, toolResult(out, out.startsWith("未知工具") || out.startsWith("缺少 ")))
+                    }
+                } else if (name in PHONE_TOOL_NAMES) {
+                    if (requiresApproval(name) && !requestToolApproval(name, args)) {
+                        result(id, toolResult("用户拒绝了该操作，或等待确认超时。", true))
+                    } else {
+                        result(id, runPhoneTool(name, args))
                     }
                 } else if (name != TOOL_NAME) {
                     result(id, toolResult("未知工具：$name", true))

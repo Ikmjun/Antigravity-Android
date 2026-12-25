@@ -42,11 +42,17 @@ class LocalMcpServerTest {
         val (_, body) = post("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val tools = JSONObject(body).getJSONObject("result").getJSONArray("tools")
         val names = (0 until tools.length()).map { tools.getJSONObject(it).getString("name") }
-        assertEquals(6, tools.length())
+        assertEquals(6 + LocalMcpServer.PHONE_TOOL_NAMES.size, tools.length())
         assertTrue(names.contains("render_cards"))
         for (n in listOf("run_command", "read_file", "write_file", "fetch_url", "read_image")) {
             assertTrue("缺少工具 $n", names.contains(n))
         }
+        for (n in LocalMcpServer.PHONE_TOOL_NAMES) {
+            assertTrue("缺少手机工具 $n", names.contains(n))
+        }
+        val tap = (0 until tools.length()).map { tools.getJSONObject(it) }
+            .first { it.getString("name") == "phone_tap" }
+        assertEquals("object", tap.getJSONObject("inputSchema").getString("type"))
         val fetch = (0 until tools.length()).map { tools.getJSONObject(it) }
             .first { it.getString("name") == "fetch_url" }
         assertEquals("object", fetch.getJSONObject("inputSchema").getString("type"))
@@ -58,6 +64,13 @@ class LocalMcpServerTest {
         assertFalse(LocalMcpServer.requiresApproval("read_file"))
         assertFalse(LocalMcpServer.requiresApproval("fetch_url"))
         assertFalse(LocalMcpServer.requiresApproval("read_image"))
+        assertTrue(LocalMcpServer.requiresApproval("phone_tap"))
+        assertTrue(LocalMcpServer.requiresApproval("phone_swipe"))
+        assertTrue(LocalMcpServer.requiresApproval("phone_input_text"))
+        assertTrue(LocalMcpServer.requiresApproval("phone_clipboard_set"))
+        assertFalse(LocalMcpServer.requiresApproval("phone_ui_tree"))
+        assertFalse(LocalMcpServer.requiresApproval("phone_screenshot"))
+        assertFalse(LocalMcpServer.requiresApproval("phone_clipboard_get"))
     }
 
     @Test fun toolsCall_writeToolDeniedByApproval_returnsError() {

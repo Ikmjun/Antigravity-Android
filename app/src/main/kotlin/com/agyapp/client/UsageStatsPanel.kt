@@ -1,41 +1,56 @@
 package com.agyapp.client
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonDefaults
+import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.TextField
 import com.itos.coui.theme.CouiTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 设置 → 用量统计：近 7 天调用次数 / 耗时 / 按后端·模型聚合。 */
+/** 设置 → 用量统计：近 7 天调用次数 / 耗时 / 按后端·模型聚合 / 每日柱状图 / 预算告警。 */
 @Composable
 internal fun UsageStatsPanel(pad: PaddingValues) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
     var refresh by remember { mutableStateOf(0) }
     var confirmClear by remember { mutableStateOf(false) }
+    var showBudget by remember { mutableStateOf(false) }
+    var budgetText by remember { mutableStateOf("") }
 
     val now = remember(refresh) { System.currentTimeMillis() }
     val records = remember(refresh) { UsageStats.list(ctx) }
@@ -43,9 +58,65 @@ internal fun UsageStatsPanel(pad: PaddingValues) {
     val recent = remember(refresh) { records.filter { it.ts >= since } }
     val summaries = remember(refresh) { UsageStats.summarize(records, since) }
     val totalElapsed = recent.sumOf { it.elapsedMs }
+    val byDay = remember(refresh) { UsageStats.byDay(ctx, 7) }
+    val todayCount = remember(refresh) { UsageStats.todayCount(ctx) }
+    val budget = remember(refresh) { UsageStats.usageBudget(ctx) }
     val fmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+    val maxDay = remember(byDay) { byDay.maxOfOrNull { it.second } ?: 0 }
 
     SettingsLazyList(pad) {
+        if (budget > 0 && todayCount >= budget) {
+            item {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(
+                        text = "今日已达预算 $budget 条（今日 $todayCount 条）",
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiDestructive,
+                    )
+                }
+            }
+        }
+        item {
+            Group(title = "每日调用次数（近 7 天）") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().height(96.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        byDay.forEachIndexed { idx, (day, count) ->
+                            val barH = if (maxDay <= 0) 2f else (64f * count / maxDay).coerceAtLeast(2f)
+                            val isToday = idx == byDay.lastIndex
+                            Column(
+                                Modifier.weight(1f).height(96.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Bottom,
+                            ) {
+                                Text(
+                                    text = if (count > 0) "$count" else "",
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(barH.dp)
+                                        .clip(CouiShape(4.dp, 3f))
+                                        .background(if (isToday) cs.accent else cs.accent.copy(alpha = 0.5f)),
+                                )
+                                Text(
+                                    text = day.takeLast(5),
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         item {
             Group(title = "近 7 天概览") {
                 SettingItem(
@@ -58,6 +129,18 @@ internal fun UsageStatsPanel(pad: PaddingValues) {
                     title = "总耗时",
                     value = formatUsageDuration(totalElapsed),
                     valueColor = cs.onSurface,
+                )
+                Divider()
+                SettingItem(
+                    title = "用量预算告警",
+                    value = if (budget > 0) "$budget 条/天" else "关闭",
+                    valueColor = cs.onSurface,
+                    summary = "今日已调用 $todayCount 次，点击设置每日条数上限",
+                    showArrow = true,
+                    onClick = {
+                        budgetText = if (budget > 0) budget.toString() else ""
+                        showBudget = true
+                    },
                 )
             }
         }
@@ -131,6 +214,43 @@ internal fun UsageStatsPanel(pad: PaddingValues) {
                 refresh++
             },
         )
+    }
+
+    if (showBudget) {
+        Dialog(
+            onDismissRequest = { showBudget = false },
+            title = "用量预算告警",
+            dismissAction = CouiDialogAction("取消", onClick = { showBudget = false }),
+            confirmAction = CouiDialogAction(
+                text = "保存",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    val n = budgetText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    UsageStats.setUsageBudget(ctx, n)
+                    showBudget = false
+                    refresh++
+                },
+            ),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "每日调用条数上限，今日调用数达到上限时在页面顶部显示红字提示；填 0 关闭告警。",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                )
+                TextField(
+                    value = budgetText,
+                    onValueChange = { budgetText = it },
+                    title = "每日上限（0 = 关闭）",
+                    placeholder = "例如 100",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
 }
 

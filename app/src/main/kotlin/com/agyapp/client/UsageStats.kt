@@ -34,6 +34,7 @@ data class UsageSummary(
 object UsageStats {
     private const val PREFS = "agy"
     private const val KEY = "usage_records"
+    private const val KEY_BUDGET = "usage_budget"
     const val MAX_RECORDS = 200
 
     internal fun encode(records: List<UsageRecord>): String {
@@ -101,6 +102,47 @@ object UsageStats {
             .sortedByDescending { it.lastTs }
     }
 
+    /** 按天聚合调用次数：返回 days 天（从早到晚，yyyy-MM-dd → 条数）。纯函数，可单测。 */
+    internal fun groupByDay(
+        records: List<UsageRecord>,
+        days: Int,
+        now: Long = System.currentTimeMillis(),
+        tz: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): List<Pair<String, Int>> {
+        val n = days.coerceAtLeast(1)
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = tz }
+        val cal = java.util.Calendar.getInstance(tz).apply {
+            timeInMillis = now
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            add(java.util.Calendar.DAY_OF_YEAR, -(n - 1))
+        }
+        val keys = ArrayList<String>(n)
+        for (i in 0 until n) {
+            keys.add(fmt.format(cal.time))
+            cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        }
+        val counts = HashMap<String, Int>()
+        for (r in records) {
+            val k = fmt.format(java.util.Date(r.ts))
+            counts[k] = (counts[k] ?: 0) + 1
+        }
+        return keys.map { it to (counts[it] ?: 0) }
+    }
+
+    /** 今天的调用次数（纯函数，可单测）。 */
+    internal fun todayCount(
+        records: List<UsageRecord>,
+        now: Long = System.currentTimeMillis(),
+        tz: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): Int {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = tz }
+        val today = fmt.format(java.util.Date(now))
+        return records.count { fmt.format(java.util.Date(it.ts)) == today }
+    }
+
     private fun sp(ctx: Context) = ctx.getSharedPreferences(PREFS, 0)
 
     fun list(ctx: Context): List<UsageRecord> =
@@ -118,5 +160,16 @@ object UsageStats {
 
     fun clear(ctx: Context) {
         sp(ctx).edit().remove(KEY).apply()
+    }
+
+    fun byDay(ctx: Context, days: Int): List<Pair<String, Int>> = groupByDay(list(ctx), days)
+
+    fun todayCount(ctx: Context): Int = todayCount(list(ctx))
+
+    /** 每日调用条数预算；0 表示关闭告警。 */
+    fun usageBudget(ctx: Context): Int = sp(ctx).getInt(KEY_BUDGET, 0)
+
+    fun setUsageBudget(ctx: Context, n: Int) {
+        sp(ctx).edit().putInt(KEY_BUDGET, n.coerceAtLeast(0)).apply()
     }
 }

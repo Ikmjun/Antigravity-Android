@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -552,8 +554,14 @@ private fun ProviderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val caps = ProviderStore.modelsCapabilities(p.models)
+            val capText = buildList {
+                if ("vision" in caps) add("支持视觉")
+                if ("reasoning" in caps) add("支持推理")
+            }.joinToString(" · ")
             Text(
-                text = "${p.protocol.label} · ${p.models.size} 个模型 · ${if (p.builtin) "内置" else "自定义"}",
+                text = "${p.protocol.label} · ${p.models.size} 个模型 · ${if (p.builtin) "内置" else "自定义"}" +
+                    if (capText.isNotEmpty()) " · $capText" else "",
                 kind = CouiTextKind.GroupFooter,
                 color = onSurfaceVariant,
                 maxLines = 1,
@@ -644,6 +652,7 @@ private fun CouiRadioRow(
     text: String,
     selected: Boolean,
     enabled: Boolean = true,
+    tags: String = "",
     onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
@@ -673,6 +682,14 @@ private fun CouiRadioRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (tags.isNotEmpty()) {
+            Text(
+                text = tags,
+                kind = CouiTextKind.GroupFooter,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
         RadioButton(selected = selected, enabled = enabled, colors = radioColors)
     }
 }
@@ -693,6 +710,14 @@ private fun ProviderConfigDialog(
     var models by remember(p.id) { mutableStateOf(ProviderStore.modelsFor(ctx, p.id)) }
     var fetching by remember(p.id) { mutableStateOf(false) }
     var showKey by remember(p.id) { mutableStateOf(false) }
+    val initCfg = remember(p.id) { Backends.openAiConfig(ctx) }
+    var systemPrompt by remember(p.id) { mutableStateOf(initCfg.systemPrompt) }
+    var temperatureText by remember(p.id) { mutableStateOf(if (initCfg.temperature < 0) "" else initCfg.temperature.toString()) }
+    var maxTokensText by remember(p.id) { mutableStateOf(if (initCfg.maxTokens <= 0) "" else initCfg.maxTokens.toString()) }
+    var probing by remember(p.id) { mutableStateOf(false) }
+    var testing by remember(p.id) { mutableStateOf(false) }
+    fun toast(msg: String, long: Boolean = false) =
+        Toast.makeText(ctx, msg, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -701,7 +726,23 @@ private fun ProviderConfigDialog(
             text = "保存并使用",
             style = CouiButtonStyle.Primary,
             enabled = key.trim().isNotEmpty() && model.trim().isNotEmpty(),
-            onClick = { onSave(key.trim(), model.trim()) },
+            onClick = {
+                val temp = temperatureText.trim().toDoubleOrNull()?.coerceIn(0.0, 2.0) ?: -1.0
+                val maxTok = maxTokensText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+                Backends.saveOpenAiConfig(
+                    ctx,
+                    OpenAiConfig(
+                        baseUrl = p.baseUrl.trim(),
+                        apiKey = key.trim(),
+                        model = model.trim(),
+                        protocol = p.protocol,
+                        systemPrompt = systemPrompt.trim(),
+                        temperature = temp,
+                        maxTokens = maxTok,
+                    ),
+                )
+                onSave(key.trim(), model.trim())
+            },
         ),
     ) {
         Column(
@@ -713,6 +754,71 @@ private fun ProviderConfigDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ProviderDialogHeader(p)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    text = if (testing) "测试中…" else "测试连通性",
+                    kind = CouiTextKind.ItemValue,
+                    color = if (testing) cs.onSurfaceVariant else cs.accent,
+                    modifier = Modifier
+                        .clip(CouiShape(6.dp, 3f))
+                        .clickable(enabled = !testing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty()) {
+                            testing = true
+                            val base = p.baseUrl.trim()
+                            val apiKey = key.trim()
+                            val modelName = model.trim()
+                            Thread {
+                                val r = runCatching {
+                                    testProviderConnectivity(
+                                        base, apiKey, modelName, p.protocol,
+                                        openConn = { s.openHttpConnection(it) },
+                                    )
+                                }
+                                Handler(Looper.getMainLooper()).post {
+                                    testing = false
+                                    toast(r.getOrElse { "失败：${it.message ?: "未知错误"}" }, long = true)
+                                }
+                            }.apply { isDaemon = true }.start()
+                        }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                )
+                Text(
+                    text = if (probing) "探测中…" else "自动探测协议",
+                    kind = CouiTextKind.ItemValue,
+                    color = if (probing) cs.onSurfaceVariant else cs.accent,
+                    modifier = Modifier
+                        .clip(CouiShape(6.dp, 3f))
+                        .clickable(enabled = !probing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty()) {
+                            probing = true
+                            val base = p.baseUrl.trim()
+                            val apiKey = key.trim()
+                            val modelName = model.trim()
+                            Thread {
+                                val r = runCatching {
+                                    probeFirstProtocol(
+                                        base, apiKey, modelName,
+                                        openConn = { s.openHttpConnection(it) },
+                                    )
+                                }
+                                Handler(Looper.getMainLooper()).post {
+                                    probing = false
+                                    val res = r.getOrNull()
+                                    val msg = when {
+                                        res == null -> "探测失败：${r.exceptionOrNull()?.message ?: "未知错误"}"
+                                        res.protocol == null -> "都不可用：${res.detail}"
+                                        res.protocol == p.protocol -> "探测结果：${res.protocol.label} 可用"
+                                        else -> "探测结果：${res.protocol.label} 可用（当前为 ${p.protocol.label}，可在编辑提供商中切换）"
+                                    }
+                                    toast(msg, long = true)
+                                }
+                            }.apply { isDaemon = true }.start()
+                        }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                )
+            }
             Divider()
             TextField(
                 value = key,
@@ -788,10 +894,41 @@ private fun ProviderConfigDialog(
                         .selectableGroup(),
                 ) {
                     models.take(80).forEach { m ->
-                        CouiRadioRow(text = m, selected = m == model, onClick = { model = m })
+                        val caps = ProviderStore.modelCapabilities(m)
+                        val tags = buildList {
+                            if ("vision" in caps) add("视觉")
+                            if ("reasoning" in caps) add("推理")
+                            if ("tools" in caps) add("工具")
+                        }.joinToString(" ")
+                        CouiRadioRow(text = m, selected = m == model, tags = tags, onClick = { model = m })
                     }
                 }
             }
+            TextField(
+                value = systemPrompt,
+                onValueChange = { systemPrompt = it },
+                title = "系统提示词（可选）",
+                placeholder = "例如：你是一个严谨的助手",
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextField(
+                value = temperatureText,
+                onValueChange = { temperatureText = it },
+                title = "温度（可选，0–2，留空不传）",
+                placeholder = "例如 0.7",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextField(
+                value = maxTokensText,
+                onValueChange = { maxTokensText = it },
+                title = "最大输出 token（可选，留空默认）",
+                placeholder = "例如 4096",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
             if (onRequestEdit != null) {
                 Divider()
                 Text(

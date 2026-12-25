@@ -459,7 +459,7 @@ internal object SubagentRunner {
             .put("tools", tools)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
             .put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
-    }
+    }.also { applyBackendParams(it, protocol, cfg) }
 
     private fun openSubHttpConnection(urlStr: String): HttpURLConnection {
         val c = URL(urlStr).openConnection() as HttpURLConnection

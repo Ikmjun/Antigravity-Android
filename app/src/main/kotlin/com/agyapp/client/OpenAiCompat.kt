@@ -498,6 +498,11 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
         runProtocolCompat(session, prompt, imageFiles, cfg)
         return
     }
+    val visionOk = "vision" in ProviderStore.modelCapabilities(cfg.model)
+    val effPrompt = if (!visionOk && imageFiles.isNotEmpty()) {
+        prompt + "\n\n[提示：当前模型可能不支持图片输入，已跳过 ${imageFiles.size} 张图片]"
+    } else prompt
+    val effImages = if (visionOk) imageFiles else emptyList()
     val ctx = runs[session.id] ?: return
 
     // 历史在主线程拷贝（Compose 状态），去掉尾部「刚加的用户气泡 + 正在跑的 Agent 占位」。
@@ -546,12 +551,12 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
         }
     }
     val lastUser = JSONObject().put("role", "user")
-    if (imageFiles.isEmpty()) {
-        lastUser.put("content", prompt)
+    if (effImages.isEmpty()) {
+        lastUser.put("content", effPrompt)
     } else {
         val parts = JSONArray()
-        parts.put(JSONObject().put("type", "text").put("text", prompt))
-        for ((path, mime) in imageFiles) {
+        parts.put(JSONObject().put("type", "text").put("text", effPrompt))
+        for ((path, mime) in effImages) {
             val f = File(path)
             if (!f.exists()) continue
             val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
@@ -581,13 +586,14 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 break
             }
             round++
-            val body = JSONObject()
+            val bodyObj = JSONObject()
                 .put("model", cfg.model)
                 .put("stream", true)
                 .put("messages", messages)
                 .put("tools", OPENAI_TOOLS_JSON)
                 .put("tool_choice", "auto")
-                .toString()
+            applyBackendParams(bodyObj, ProviderProtocol.OpenAiChat, cfg)
+            val body = bodyObj.toString()
 
             val c = openHttpConnection(openAiEndpoint(cfg.baseUrl)) as HttpURLConnection
             conn = c
@@ -753,7 +759,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     backendLabel = Backends.active(context).label,
                     model = cfg.model,
                     elapsedMs = System.currentTimeMillis() - t0,
-                    promptChars = prompt.length,
+                    promptChars = effPrompt.length,
                     replyChars = text.length,
                 ),
             )
@@ -810,6 +816,11 @@ internal fun AgySession.runProtocolCompat(
 ) {
     val ctx = runs[session.id] ?: return
     val protocol = cfg.protocol
+    val visionOk = "vision" in ProviderStore.modelCapabilities(cfg.model)
+    val effPrompt = if (!visionOk && imageFiles.isNotEmpty()) {
+        prompt + "\n\n[提示：当前模型可能不支持图片输入，已跳过 ${imageFiles.size} 张图片]"
+    } else prompt
+    val effImages = if (visionOk) imageFiles else emptyList()
     val latch = CountDownLatch(1)
     var snapshot: List<Turn> = emptyList()
     main.post {
@@ -836,8 +847,8 @@ internal fun AgySession.runProtocolCompat(
                     ),
                 )
             }
-            val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", prompt))
-            appendProtoImages(content, imageFiles, "responses")
+            val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", effPrompt))
+            appendProtoImages(content, effImages, "responses")
             payload.put(JSONObject().put("role", "user").put("content", content))
         }
         ProviderProtocol.AnthropicMessages -> {
@@ -848,8 +859,8 @@ internal fun AgySession.runProtocolCompat(
                         .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", t.text))),
                 )
             }
-            val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
-            appendProtoImages(content, imageFiles, "anthropic")
+            val content = JSONArray().put(JSONObject().put("type", "text").put("text", effPrompt))
+            appendProtoImages(content, effImages, "anthropic")
             payload.put(JSONObject().put("role", "user").put("content", content))
         }
         ProviderProtocol.Gemini -> {
@@ -860,8 +871,8 @@ internal fun AgySession.runProtocolCompat(
                         .put("parts", JSONArray().put(JSONObject().put("text", t.text))),
                 )
             }
-            val parts = JSONArray().put(JSONObject().put("text", prompt))
-            appendProtoImages(parts, imageFiles, "gemini")
+            val parts = JSONArray().put(JSONObject().put("text", effPrompt))
+            appendProtoImages(parts, effImages, "gemini")
             payload.put(JSONObject().put("role", "user").put("parts", parts))
         }
         else -> {}
@@ -903,6 +914,7 @@ internal fun AgySession.runProtocolCompat(
                     .put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
                 else -> break
             }
+            applyBackendParams(body, protocol, cfg)
             val c = openHttpConnection(protoEndpoint(cfg.baseUrl, protocol, cfg.model)) as HttpURLConnection
             conn = c
             c.connectTimeout = 15_000
@@ -1162,7 +1174,7 @@ internal fun AgySession.runProtocolCompat(
                     backendLabel = Backends.active(context).label,
                     model = cfg.model,
                     elapsedMs = System.currentTimeMillis() - t0,
-                    promptChars = prompt.length,
+                    promptChars = effPrompt.length,
                     replyChars = text.length,
                 ),
             )

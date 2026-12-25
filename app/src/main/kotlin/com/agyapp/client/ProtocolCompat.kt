@@ -231,3 +231,63 @@ internal fun protoToolsJson(protocol: ProviderProtocol): JSONArray {
     }
     return out
 }
+
+/** 把每个后端独立参数（系统提示词 / 温度 / 最大输出 token）注入请求体（纯函数，可单测）。 */
+internal fun applyBackendParams(body: JSONObject, protocol: ProviderProtocol, cfg: OpenAiConfig) {
+    val sys = cfg.systemPrompt.trim()
+    if (sys.isNotEmpty()) {
+        when (protocol) {
+            ProviderProtocol.OpenAiChat -> {
+                val msgs = body.optJSONArray("messages")
+                if (msgs == null) {
+                    body.put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", sys)))
+                } else if (msgs.length() > 0 && msgs.optJSONObject(0)?.optStringOrEmpty("role") == "system") {
+                    val first = msgs.optJSONObject(0)!!
+                    val cur = first.optStringOrEmpty("content")
+                    if (!cur.contains(sys)) first.put("content", if (cur.isBlank()) sys else cur + "\n\n" + sys)
+                } else {
+                    val next = JSONArray().put(JSONObject().put("role", "system").put("content", sys))
+                    for (i in 0 until msgs.length()) next.put(msgs.opt(i))
+                    body.put("messages", next)
+                }
+            }
+            ProviderProtocol.OpenAiResponses -> {
+                val cur = body.optStringOrEmpty("instructions")
+                body.put("instructions", if (cur.isBlank()) sys else if (cur.contains(sys)) cur else cur + "\n\n" + sys)
+            }
+            ProviderProtocol.AnthropicMessages -> {
+                val cur = body.optStringOrEmpty("system")
+                body.put("system", if (cur.isBlank()) sys else if (cur.contains(sys)) cur else cur + "\n\n" + sys)
+            }
+            ProviderProtocol.Gemini -> {
+                val inst = body.optJSONObject("systemInstruction")
+                    ?: JSONObject().also { body.put("systemInstruction", it) }
+                val parts = inst.optJSONArray("parts") ?: JSONArray().also { inst.put("parts", it) }
+                parts.put(JSONObject().put("text", sys))
+            }
+        }
+    }
+    if (cfg.temperature >= 0) {
+        when (protocol) {
+            ProviderProtocol.OpenAiChat, ProviderProtocol.OpenAiResponses, ProviderProtocol.AnthropicMessages ->
+                body.put("temperature", cfg.temperature)
+            ProviderProtocol.Gemini -> {
+                val g = body.optJSONObject("generationConfig")
+                    ?: JSONObject().also { body.put("generationConfig", it) }
+                g.put("temperature", cfg.temperature)
+            }
+        }
+    }
+    if (cfg.maxTokens > 0) {
+        when (protocol) {
+            ProviderProtocol.OpenAiChat -> body.put("max_tokens", cfg.maxTokens)
+            ProviderProtocol.OpenAiResponses -> body.put("max_output_tokens", cfg.maxTokens)
+            ProviderProtocol.AnthropicMessages -> body.put("max_tokens", cfg.maxTokens)
+            ProviderProtocol.Gemini -> {
+                val g = body.optJSONObject("generationConfig")
+                    ?: JSONObject().also { body.put("generationConfig", it) }
+                g.put("maxOutputTokens", cfg.maxTokens)
+            }
+        }
+    }
+}
