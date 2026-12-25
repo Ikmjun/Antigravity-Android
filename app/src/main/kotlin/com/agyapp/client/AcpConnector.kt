@@ -1101,7 +1101,7 @@ private class PendingToolUpdate(
 private val toolUpdatePending = java.util.concurrent.ConcurrentHashMap<String, PendingToolUpdate>()
 private val toolFlushScheduled = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
-private fun AgySession.enqueueToolUpdate(
+internal fun AgySession.enqueueToolUpdate(
     sessionId: String,
     ctx: RunCtx,
     tcId: String,

@@ -394,7 +394,64 @@ internal fun executeToolDirect(name: String, argsJson: String): String {
 internal fun AgySession.executeOpenAiTool(name: String, argsJson: String): String =
     executeToolDirect(name, argsJson)
 
-/** 一批工具调用：subagent 走后台线程并行隔离执行，其余工具按原顺序执行；结果保持原顺序。 */
+private val compatToolSeq = java.util.concurrent.atomic.AtomicLong()
+
+/** 纯函数：OpenAI 兼容路径工具卡片的一行摘要（≤200 字，非法 JSON 回退压缩后的原始参数）。 */
+internal fun compatToolDetail(name: String, argsJson: String): String {
+    val raw = argsJson.trim()
+    val obj = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrNull()
+    fun field(k: String): String = obj?.optStringOrEmpty(k)?.trim().orEmpty()
+    val ws = Regex("\\s+")
+    val fallback = ws.replace(raw, " ").trim().take(160)
+    var detail = when (name) {
+        "run_command" -> field("cmd")
+        "read_file", "edit_file" -> field("path")
+        "write_file" -> {
+            val path = field("path")
+            val content = ws.replace(field("content"), " ").take(40)
+            when {
+                path.isNotEmpty() && content.isNotEmpty() -> "$path · $content"
+                else -> path.ifEmpty { content }
+            }
+        }
+        "read_image" -> field("path").ifEmpty { field("url") }
+        "fetch_url" -> field("url")
+        "web_search" -> field("query")
+        "grep_files" -> listOf(field("pattern"), field("path")).filter { it.isNotEmpty() }.joinToString(" · ")
+        HANDOFF_TOOL_NAME -> parseHandoffPlan(raw).let { ws.replace(it, " ").trim().take(160) }
+        else -> fallback
+    }
+    if (detail.isBlank()) detail = fallback
+    detail = ws.replace(detail, " ").trim()
+    return if (detail.length <= 200) detail else detail.take(200)
+}
+
+/** 纯函数：OpenAI 兼容路径工具输出是否应标红为失败（[image] 读取成功不算失败）。 */
+internal fun compatToolFailed(output: String): Boolean {
+    val out = output.trim()
+    if (out.isEmpty()) return false
+    if (out.startsWith(IMAGE_TOOL_PREFIX.trim())) return false
+    if (out.startsWith("[ERR]") || out.startsWith("[RETRY]") || out.startsWith("[ARG]") ||
+        out.startsWith("[NOTFOUND]") || out.startsWith("[PERM]")) return true
+    if ("失败：" in out || "未知工具" in out || out.startsWith("缺少 ")) return true
+    return false
+}
+
+/** 把一条工具的终态写入 Turn.tools（图片输出转成卡片 imagePath）。 */
+private fun AgySession.updateCompatToolCard(
+    sessionId: String,
+    ctx: RunCtx,
+    tcId: String,
+    name: String,
+    detail: String,
+    rawOutput: String,
+) {
+    val img = toolImagePath(rawOutput)
+    val outText = if (img != null) rawOutput.removePrefix(IMAGE_TOOL_PREFIX).trim().let { "已读取图片：$it" } else rawOutput
+    enqueueToolUpdate(sessionId, ctx, tcId, name, detail, outText, true, compatToolFailed(rawOutput), img)
+}
+
+/** 一批工具调用：先按顺序登记本轮全部工具卡片（running），subagent 走后台线程并行隔离执行，其余工具按原顺序执行；结果保持原顺序。 */
 private fun AgySession.executeToolBatch(
     sessionId: String,
     ctx: RunCtx,
@@ -403,8 +460,13 @@ private fun AgySession.executeToolBatch(
     prepared: List<Triple<String, String, String>>,
 ): List<Triple<String, String, String>> {
     val results = arrayOfNulls<String>(prepared.size)
-    for ((_, name, args) in prepared) {
-        synchronized(ctx) { ctx.thoughtAcc.append("\n[调用 $name: ${args.take(160)}]\n") }
+    val tcIds = prepared.mapIndexed { i, (id, _, _) ->
+        "oa-${compatToolSeq.incrementAndGet()}-$i-${id.take(24)}"
+    }
+    val details = prepared.map { (_, name, args) -> compatToolDetail(name, args) }
+    // 先按模型给出的顺序登记整批卡片（running），再开始执行，保证卡片顺序与 tool_calls 一致
+    prepared.forEachIndexed { i, (_, name, _) ->
+        enqueueToolUpdate(sessionId, ctx, tcIds[i], name, details[i], "", false, false, null)
     }
     val appCtx = context.applicationContext
     val threads = ArrayList<Thread>()
@@ -412,19 +474,20 @@ private fun AgySession.executeToolBatch(
         if (name == SubagentRunner.TOOL_NAME) {
             val t = Thread({
                 val spec = SubagentRunner.parseArgs(args)
-                results[i] = if (spec == null) {
+                val out = if (spec == null) {
                     "子代理参数无效：缺少 prompt"
                 } else {
                     try {
                         SubagentRunner.run(
                             appCtx, sessionId, cfg, parentHist, spec,
                             isCancelled = { ctx.cancelRequested },
-                            onNote = { note -> synchronized(ctx) { ctx.thoughtAcc.append("\n$note\n") } },
                         )
                     } catch (t: Throwable) {
                         "子代理失败：${t.message ?: t.javaClass.simpleName}"
                     }
                 }
+                results[i] = out
+                updateCompatToolCard(sessionId, ctx, tcIds[i], name, details[i], out)
                 scheduleStreamFlush(sessionId, ctx)
             }, "agy-subagent-$i")
             t.isDaemon = true
@@ -435,7 +498,9 @@ private fun AgySession.executeToolBatch(
     for (i in prepared.indices) {
         val (_, name, args) = prepared[i]
         if (name != SubagentRunner.TOOL_NAME) {
-            results[i] = executeOpenAiTool(name, args)
+            val out = executeOpenAiTool(name, args)
+            results[i] = out
+            updateCompatToolCard(sessionId, ctx, tcIds[i], name, details[i], out)
         }
     }
     for (t in threads) runCatching { t.join() }
