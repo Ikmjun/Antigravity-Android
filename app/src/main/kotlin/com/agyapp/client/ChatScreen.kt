@@ -142,7 +142,6 @@ import com.itos.coui.motion.rememberCouiScaleVisibility
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Scaffold
-import com.itos.coui.topappbar.TopAppBarSurface
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
@@ -702,24 +701,7 @@ fun AgyScreen(
                             .fillMaxWidth()
                             .onSizeChanged { bottomBarHeightPx = it.height },
                     ) {
-                        // 底栏背景用 COUI 的模糊容器 TopAppBarSurface（文档里的"可自由排版的背景容器"）。
-                        // 它把模糊与不透明渐变都锚在"自身上下沿"，对底栏是反的：
-                        // 外层纵向翻转一次，模糊才会落在栏位顶边、底色落在底部 composer 那一侧。
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .graphicsLayer { scaleY = -1f },
-                        ) {
-                            TopAppBarSurface(
-                                modifier = Modifier.fillMaxSize(),
-                                gradientColor = cs.background,
-                                fadeHeight = 96.dp,
-                                useCouiBlur = true,
-                                dark = dark,
-                            ) {
-                                Box(Modifier.fillMaxSize()) {}
-                            }
-                        }
+                        // 底栏不再画渐进模糊（用户要求删掉输入栏下方的模糊）
                         Column(
                             Modifier.fillMaxWidth(),
                         ) {
