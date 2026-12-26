@@ -561,14 +561,20 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         // 本机卡片工具 render_cards：有 mcp 能力的后端（目前只有 agy）追加一个回环 MCP 服务；
         // 复制一份数组再改，别动 McpPluginBridge 的缓存。
         val mcpArray = JSONArray()
-        if (spec.cap(Backends.CAP_MCP)) {
-            val baseArr = McpPluginBridge.serversForPrompt(promptHint)
-            for (i in 0 until baseArr.length()) baseArr.opt(i)?.let { mcpArray.put(it) }
-        }
-        // 本机 MCP（卡片 + agyapp 工具）对所有 ACP 后端都注册，含内置工具之外的能力补充
-        if (spec.command.isNotBlank()) {
-            val mcpPort = LocalMcpServer.ensureStarted()
-            if (mcpPort > 0) mcpArray.put(LocalMcpServer.selfServerConfig(mcpPort))
+        // 只给白名单后端注入 mcpServers：codex-acp 2.16.1 的 http MCP schema 要求 headers 数组，
+        // 我们传的 agyapp-cards（name/url/type）会被判 -32602 Invalid params，整个 session/new 失败
+        //（连带模型表拿不到、只剩旧列表）。之前被判过不支持 mcpServers 的后端也不再注入。
+        val injectMcp = backendSupportsMcpServers(spec.id) && spec.id !in mcpUnsupportedBackends
+        if (injectMcp) {
+            if (spec.cap(Backends.CAP_MCP)) {
+                val baseArr = McpPluginBridge.serversForPrompt(promptHint)
+                for (i in 0 until baseArr.length()) baseArr.opt(i)?.let { mcpArray.put(it) }
+            }
+            // 本机 MCP（卡片 + agyapp 工具），含内置工具之外的能力补充
+            if (spec.command.isNotBlank()) {
+                val mcpPort = LocalMcpServer.ensureStarted()
+                if (mcpPort > 0) mcpArray.put(LocalMcpServer.selfServerConfig(mcpPort))
+            }
         }
         val base = JSONObject()
             .put("cwd", cwdPath)
@@ -590,6 +596,22 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         // 统一给 60 秒
         val sessionTimeout = 60_000L
         var resp = rpc(method, base, sessionTimeout)
+        // 带 mcpServers 的请求被后端判 Invalid params（典型：codex-acp 的 MCP schema 拒绝我们的 http 条目）：
+        // 去掉 mcpServers 重试一次并记住该后端不支持，避免每次建会话都先失败一轮。
+        if (mcpArray.length() > 0 && resp?.optJSONObject("result") == null) {
+            val errObj = resp?.optJSONObject("error")
+            if (errObj != null) {
+                val errCode = errObj.optInt("code", 0)
+                val errMsg = errObj.optString("message")
+                val errData = errObj.optJSONObject("data")?.toString().orEmpty()
+                if (isMcpUnsupportedError(errCode, errMsg, errData)) {
+                    android.util.Log.w("agy", "[ACP.mcp] ${spec.id} 拒绝 mcpServers（$errCode $errMsg），去 mcpServers 重试")
+                    mcpUnsupportedBackends.add(spec.id)
+                    base.put("mcpServers", JSONArray())
+                    resp = rpc(method, base, sessionTimeout)
+                }
+            }
+        }
         // session/load 超时（rpc 无响应返回 null）：服务端可能只是冷启动慢，不能当会话失效清指针，
         // 否则会白丢上下文、下一轮直接 session/new 新建空会话。保留原指针，本轮报错，下轮重试 load。
         if (method == "session/load" && resp == null) {
@@ -827,6 +849,29 @@ internal enum class LoadFailurePlan {
 
     /** 「超时/无响应」：会话可能只是冷启动慢 → 保留原会话指针，本轮失败返回 null，下轮重试 load */
     KEEP,
+}
+
+/**
+ * 哪些后端的 ACP `session/new` / `session/load` 可以注入 `mcpServers`。
+ *
+ * 目前只白名单 agy：codex-acp 2.16.1 的 `zMcpServerHttp` 要求 http 条目必须带 `headers` 数组，
+ * 我们的本机服务 `agyapp-cards` 只有 name/url/type，会被判 -32602 Invalid params，
+ * 导致整个 session/new 失败（模型表也拿不到）。其它后端先不注入，后续验证兼容再逐个加入。
+ */
+internal fun backendSupportsMcpServers(backendId: String): Boolean = backendId == Backends.DEFAULT_ID
+
+/**
+ * 会话请求的 JSON-RPC 错误是否属于「后端不接受 mcpServers」：
+ * - code -32602 / Invalid params；data 里错误路径指向 mcpServers 时最确定；
+ * - 后端没给 data 时只能按 Invalid params 兜底（调用方只在确实注入了 mcpServers 时才重试）。
+ */
+internal fun isMcpUnsupportedError(code: Int, message: String, data: String = ""): Boolean {
+    val msg = message.lowercase()
+    val invalid = code == -32602 || msg.contains("invalid params")
+    if (!invalid) return false
+    val d = data.lowercase()
+    if (d.isNotBlank()) return d.contains("mcp")
+    return true
 }
 
 /**

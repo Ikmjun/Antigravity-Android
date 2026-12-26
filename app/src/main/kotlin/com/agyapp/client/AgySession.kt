@@ -312,6 +312,8 @@ class AgySession(internal val context: Context) {
     internal val acpModelSynced = HashMap<String, String>()
     /** 该 ACP 会话的模型走 configOptions（新版 ACP：opencode / pi）而不是 session/set_model */
     internal val acpModelConfig = HashSet<String>()
+    /** session/new / session/load 拒绝过 mcpServers 的后端（如 codex-acp 的 MCP schema 不兼容）：下次不再注入 */
+    internal val mcpUnsupportedBackends = HashSet<String>()
     /** 聊天页错误卡「去登录」请求：要打开的登录弹窗对应的后端 id（null 表示无请求，由 ChatOverlayHost 消费） */
     var requestBackendLogin by mutableStateOf<String?>(null)
     internal val runs = HashMap<String, RunCtx>()          // 我们的会话 id -> 进行中的 run
