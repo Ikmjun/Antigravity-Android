@@ -200,7 +200,6 @@ fun AgyScreen(
         var jumpTurn by remember { mutableStateOf<Int?>(null) }
         var highlightTurn by remember { mutableStateOf<Int?>(null) }
         val searchVisible = remember { mutableStateOf(false) }
-        val globalSearchVisible = remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
 
         var drawerOpen by remember { mutableStateOf(false) }
@@ -313,7 +312,6 @@ fun AgyScreen(
             overlays.showQuotaSheet.value ||
             modelPickerState.value ||
             searchVisible.value ||
-            globalSearchVisible.value ||
             subPage != null ||
             showAttachMenu ||
             drawerOpen
@@ -335,7 +333,6 @@ fun AgyScreen(
                 overlays.showQuotaSheet.value -> overlays.showQuotaSheet.value = false
                 modelPickerState.value -> modelPickerState.value = false
                 searchVisible.value -> searchVisible.value = false
-                globalSearchVisible.value -> globalSearchVisible.value = false
                 showAttachMenu -> showAttachMenu = false
                 subPage != null -> subPage = null
                 drawerOpen -> drawerOpen = false
@@ -1203,17 +1200,7 @@ fun AgyScreen(
                 onDismissDrawer = { drawerOpen = false },
                 onOpenSettings = onOpenSettings,
                 onOpenFavorites = { subPage = "favcards" },
-                onOpenGlobalSearch = { globalSearchVisible.value = true },
                 onJumpToTurn = { idx -> jumpTurn = idx },
-            )
-
-            GlobalSearchSheet(
-                visible = globalSearchVisible,
-                s = s,
-                onOpen = { sid, idx ->
-                    s.select(sid)
-                    jumpTurn = idx
-                },
             )
 
             TopToastCapsule(

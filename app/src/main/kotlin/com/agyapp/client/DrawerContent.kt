@@ -105,7 +105,6 @@ fun DrawerContent(
     onNew: () -> Unit,
     onSettings: () -> Unit,
     onOpenFavorites: () -> Unit = {},
-    onOpenGlobalSearch: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
@@ -350,32 +349,6 @@ fun DrawerContent(
                             backdrop = searchBackdrop,
                         )
 
-                        Spacer(Modifier.height(6.dp))
-                        Box(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
-                            Group {
-                                Item(
-                                    title = {
-                                        Text(
-                                            text = if (query.isBlank()) "搜索全部会话消息"
-                                            else "在全部会话中搜索 “$query”",
-                                            kind = CouiTextKind.ItemTitle,
-                                            color = cs.accent,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                    trailing = {
-                                        Icon(
-                                            imageVector = CouiIcons.Outlined.Next,
-                                            contentDescription = null,
-                                            tint = cs.accent,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    },
-                                    onClick = onOpenGlobalSearch,
-                                )
-                            }
-                        }
                         Spacer(Modifier.height(6.dp))
 
                     }

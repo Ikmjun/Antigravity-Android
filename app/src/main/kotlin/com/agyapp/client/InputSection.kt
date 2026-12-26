@@ -400,7 +400,6 @@ internal fun DrawerOverlay(
     onNew: () -> Unit,
     onSettings: () -> Unit,
     onOpenFavorites: () -> Unit = {},
-    onOpenGlobalSearch: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val visible by remember {
@@ -445,7 +444,6 @@ internal fun DrawerOverlay(
                 onNew = onNew,
                 onSettings = onSettings,
                 onOpenFavorites = onOpenFavorites,
-                onOpenGlobalSearch = onOpenGlobalSearch,
                 onClose = onClose,
             )
         }
