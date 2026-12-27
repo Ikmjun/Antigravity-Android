@@ -520,6 +520,36 @@ internal fun AgySession.sha512OfPath(path: String): String {
         }.getOrDefault("")
     }
 
+internal fun isValidSha512Hex(v: String?): Boolean {
+    val s = v?.trim().orEmpty()
+    return s.length == 128 && s.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+}
+
+/** 运行包允许的顶层条目（官方包只有 antigravity 单个二进制）。 */
+private val TAR_ALLOWED_TOP_LEVEL = setOf("antigravity")
+
+/** 校验 tar 成员名：禁止绝对路径、.. 穿越与白名单之外的条目；null 表示合法。 */
+internal fun validateTarEntryName(name: String): String? {
+    val raw = name.trim()
+    if (raw.isEmpty()) return "空条目"
+    if (raw.startsWith("/") || raw.startsWith("\\")) return "绝对路径：$raw"
+    if (Regex("^[A-Za-z]:").containsMatchIn(raw)) return "盘符路径：$raw"
+    val parts = raw.split('/', '\\')
+    if (parts.any { it == ".." }) return "路径穿越：$raw"
+    val norm = parts.filter { it.isNotEmpty() && it != "." }
+    if (norm.isEmpty()) return null
+    if (norm.first() !in TAR_ALLOWED_TOP_LEVEL) return "白名单之外的条目：$raw"
+    return null
+}
+
+internal fun validateTarEntries(names: List<String>): String? {
+    if (names.isEmpty()) return "压缩包为空"
+    for (n in names) validateTarEntryName(n)?.let { return it }
+    return null
+}
+
+private const val MAX_RUNTIME_EXTRACT_KB = 1_572_864L // 1.5 GiB
+
     /** 拉官方 manifest，下载 android_arm64 原生包并安装到 /data/local/tmp/agy/bin。 */
 fun AgySession.downloadRuntime() {        if (initializing) return
         initializing = true
@@ -556,6 +586,13 @@ fun AgySession.downloadRuntime() {        if (initializing) return
                 val url = obj.optString("url")
                 if (url.isEmpty()) {
                     failDownload("清单失败：清单里没有下载地址")
+                    return@Thread
+                }
+                // 清单必须同时给出合法的压缩包与二进制 sha512，否则不下载/不安装
+                val expect = obj.optString("sha512").trim()
+                val expectBinSha = obj.optString("binarySha512").trim()
+                if (!isValidSha512Hex(expect) || !isValidSha512Hex(expectBinSha)) {
+                    failDownload("清单校验失败：缺少有效的 sha512 / binarySha512")
                     return@Thread
                 }
 
@@ -642,19 +679,16 @@ fun AgySession.downloadRuntime() {        if (initializing) return
                     return@Thread
                 }
 
-                // 3. 校验压缩包 sha512
-                val expect = obj.optString("sha512")
-                if (expect.isNotEmpty()) {
-                    main.post { initLog = "校验 sha512…" }
-                    val actual = sha512Of(tgz)
-                    if (!actual.equals(expect, ignoreCase = true)) {
-                        tgz.delete()
-                        failDownload("校验失败：包损坏或被篡改（期望 ${expect.take(12)}… 实际 ${actual.take(12)}…）")
-                        return@Thread
-                    }
+                // 3. 校验压缩包 sha512（清单已强制要求存在）
+                main.post { initLog = "校验 sha512…" }
+                val actual = sha512Of(tgz)
+                if (!actual.equals(expect, ignoreCase = true)) {
+                    tgz.delete()
+                    failDownload("校验失败：包损坏或被篡改（期望 ${expect.take(12)}… 实际 ${actual.take(12)}…）")
+                    return@Thread
                 }
 
-                // 4. 探测 tar 并解包
+                // 4. 探测 tar，先列成员校验再解包
                 main.post { initLog = "解包安装…" }
                 val tarCmd = detectTarCmd()
                 if (tarCmd == null) {
@@ -662,6 +696,23 @@ fun AgySession.downloadRuntime() {        if (initializing) return
                     return@Thread
                 }
                 val agyRoot = RuntimeEnv.agyRoot()
+                fun cleanupTmpDir() {
+                    runCatching { execSu("rm -rf ${shq("$agyRoot/tmp")}/*").waitFor() }
+                }
+                val listP = execSu("$tarCmd -tzf ${shq(tgz.absolutePath)} 2>&1")
+                val listOut = listP.inputStream.bufferedReader().readText()
+                val listCode = listP.waitFor()
+                if (listCode != 0) {
+                    cleanupTmpDir()
+                    failDownload("解包失败：无法读取压缩包清单（exit $listCode）")
+                    return@Thread
+                }
+                val entryNames = listOut.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                validateTarEntries(entryNames)?.let { reason ->
+                    cleanupTmpDir()
+                    failDownload("解包失败：压缩包内容不安全（$reason）")
+                    return@Thread
+                }
                 val unpackP = execSu(
                     "mkdir -p $agyRoot/bin $agyRoot/tmp && " +
                         "rm -rf $agyRoot/tmp/* && " +
@@ -670,27 +721,36 @@ fun AgySession.downloadRuntime() {        if (initializing) return
                 val unpackOut = unpackP.inputStream.bufferedReader().readText()
                 val unpackCode = unpackP.waitFor()
                 if (unpackCode != 0) {
+                    cleanupTmpDir()
                     failDownload("解包失败：" + unpackOut.trim().ifEmpty { "exit $unpackCode" }.take(160))
                     return@Thread
                 }
 
-                // 5. 解包后校验产物
+                // 5. 解包后校验总大小与产物
+                val sizeKb = runCatching {
+                    val p = execSu("du -sk ${shq("$agyRoot/tmp")} 2>/dev/null | cut -f1")
+                    p.inputStream.bufferedReader().readText().trim().toLongOrNull().also { p.waitFor() }
+                }.getOrNull() ?: -1L
+                if (sizeKb > MAX_RUNTIME_EXTRACT_KB) {
+                    cleanupTmpDir()
+                    failDownload("校验失败：解包后体积超限（${sizeKb / 1024} MB）")
+                    return@Thread
+                }
                 val extracted = "$agyRoot/tmp/antigravity"
                 val sizeP = execSu("if [ -f $extracted ]; then wc -c < $extracted; else echo -1; fi")
                 val binSize = sizeP.inputStream.bufferedReader().readText().trim().toLongOrNull() ?: -1L
                 sizeP.waitFor()
-                if (binSize <= 100L * 1024L * 1024L) {
+                if (binSize <= 100L * 1024L * 1024L || binSize > MAX_RUNTIME_EXTRACT_KB * 1024L) {
+                    cleanupTmpDir()
                     failDownload("校验失败：解包产物不存在或大小异常（${binSize} 字节）")
                     return@Thread
                 }
-                val expectBinSha = obj.optString("binarySha512")
-                if (expectBinSha.isNotEmpty()) {
-                    main.post { initLog = "校验二进制 sha512…" }
-                    val actualBinSha = sha512OfPath(extracted)
-                    if (!actualBinSha.equals(expectBinSha, ignoreCase = true)) {
-                        failDownload("校验失败：二进制 sha512 不匹配（期望 ${expectBinSha.take(12)}… 实际 ${actualBinSha.take(12)}…）")
-                        return@Thread
-                    }
+                main.post { initLog = "校验二进制 sha512…" }
+                val actualBinSha = sha512OfPath(extracted)
+                if (!actualBinSha.equals(expectBinSha, ignoreCase = true)) {
+                    cleanupTmpDir()
+                    failDownload("校验失败：二进制 sha512 不匹配（期望 ${expectBinSha.take(12)}… 实际 ${actualBinSha.take(12)}…）")
+                    return@Thread
                 }
 
                 // 6. 备份旧版本并安装（失败回滚）
@@ -705,6 +765,7 @@ fun AgySession.downloadRuntime() {        if (initializing) return
                     runCatching {
                         execSu("if [ -f ${NATIVE}.bak ]; then mv -f ${NATIVE}.bak $NATIVE && chmod 755 $NATIVE; fi").waitFor()
                     }
+                    cleanupTmpDir()
                     failDownload("安装失败：" + installOut.trim().ifEmpty { "exit $installCode" }.take(160))
                     return@Thread
                 }

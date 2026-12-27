@@ -145,8 +145,8 @@ internal object MemoryStore {
         return sb.toString().also { coreCache = key to it }
     }
 
-    /** 从整份 Markdown 里抠出「# 核心记忆」到下一个「# 」之间。 */
-    private fun extractCore(full: String): String {
+    /** 从整份 Markdown 里抠出「# 核心记忆」到下一个「# 」或「## 自动记录」之间。 */
+    internal fun extractCore(full: String): String {
         val lines = full.lines()
         var started = false
         val out = StringBuilder()
@@ -160,6 +160,8 @@ internal object MemoryStore {
                 }
                 continue
             }
+            // 「## 自动记录」之后是自动记录区，不属于核心区
+            if (started && line.trimStart().startsWith("## 自动记录")) break
             if (started) out.append(line).append('\n')
         }
         return out.toString()
@@ -171,10 +173,10 @@ internal object MemoryStore {
     /** 整份文件字数。 */
     fun totalCharCount(ctx: Context): Int = read(ctx).length
 
-    /** 去掉核心区里重复的 “- xxx” 行，返回移除条数。 */
-    fun dedupe(ctx: Context): Int = runCatching {
-        val full = read(ctx)
-        val lines = full.lines().toMutableList()
+    /** 纯函数版去重：保留原文件的换行符与末尾换行，只删重复行。 */
+    internal fun dedupeText(full: String): Pair<String, Int> {
+        val sep = if (full.contains("\r\n")) "\r\n" else "\n"
+        val lines = full.split(sep)
         val seen = HashSet<String>()
         var removed = 0
         val out = ArrayList<String>(lines.size)
@@ -182,6 +184,11 @@ internal object MemoryStore {
         for (line in lines) {
             if (line.startsWith("# ") && !line.startsWith("## ")) {
                 inCore = line.trimStart().startsWith(CORE_MARKER)
+                out.add(line)
+                continue
+            }
+            if (inCore && line.trimStart().startsWith("## 自动记录")) {
+                inCore = false
                 out.add(line)
                 continue
             }
@@ -194,42 +201,56 @@ internal object MemoryStore {
             }
             out.add(line)
         }
-        if (removed > 0) write(ctx, out.joinToString("\n"))
+        return out.joinToString(sep) to removed
+    }
+
+    /** 去掉核心区里重复的 “- xxx” 行，返回移除条数。 */
+    fun dedupe(ctx: Context): Int = runCatching {
+        val (updated, removed) = dedupeText(read(ctx))
+        if (removed > 0) write(ctx, updated)
         removed
     }.getOrDefault(0)
+
+    /** 纯函数：把一条新内容插到核心区末尾，返回新全文。 */
+    internal fun appendCoreText(full: String, clean: String): String {
+        val nl = if (full.contains("\r\n")) "\r\n" else "\n"
+        val coreBody = extractCore(full)
+        if (!full.contains(CORE_MARKER)) {
+            return "$CORE_MARKER$nl$nl- $clean$nl$nl" + full
+        }
+        if (coreBody.trim().isEmpty()) {
+            return full.replaceFirst(CORE_MARKER, "$CORE_MARKER$nl$nl- $clean")
+        }
+        // 插到核心区最后一行之后（偏移量必须把首行长度与换行算进去）
+        val idx = full.indexOf(CORE_MARKER)
+        val after = full.substring(idx)
+        val ls = after.lines()
+        var acc = ls[0].length + nl.length
+        var stop = after.length
+        for (l in ls.drop(1)) {
+            if (l.startsWith("# ") && !l.startsWith("## ")) {
+                stop = acc
+                break
+            }
+            if (l.trimStart().startsWith("## 自动记录")) {
+                stop = acc
+                break
+            }
+            acc += l.length + nl.length
+        }
+        val insertAt = idx + stop
+        return full.substring(0, insertAt).trimEnd() + nl + "- $clean" + nl + full.substring(insertAt)
+    }
 
     /** 写入一段新内容到核心区末尾。 */
     fun appendToCore(ctx: Context, text: String): Boolean {
         val clean = text.trim().replace("\n", " ")
         if (clean.isEmpty()) return false
         return runCatching {
-            val full = read(ctx)
-            val coreBody = extractCore(full)
-            val updated = if (coreBody.trim().isEmpty()) {
-                full.replaceFirst(
-                    CORE_MARKER,
-                    "$CORE_MARKER\n\n- $clean",
-                )
-            } else {
-                // 插到核心区最后一行之后
-                val idx = full.indexOf(CORE_MARKER)
-                val after = full.substring(idx)
-                val endOfCore = run {
-                    val ls = after.lines()
-                    var acc = 0
-                    var stop = after.length
-                    var seenContent = false
-                    for (l in ls.drop(1)) {
-                        if (l.startsWith("# ") && !l.startsWith("## ")) { stop = acc; break }
-                        acc += l.length + 1
-                        if (l.isNotBlank() && !l.startsWith("#")) seenContent = true
-                    }
-                    if (!seenContent) stop else stop
-                }
-                val insertAt = idx + endOfCore
-                full.substring(0, insertAt).trimEnd() + "\n- $clean\n" + full.substring(insertAt)
-            }
+            val updated = appendCoreText(read(ctx), clean)
             AtomicFileWriter.writeText(file(ctx), updated)
+            readCache = null
+            coreCache = null
             true
         }.getOrDefault(false)
     }

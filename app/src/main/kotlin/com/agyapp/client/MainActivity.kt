@@ -13,6 +13,8 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -57,6 +59,10 @@ class MainActivity : ComponentActivity() {
             !composeReady || (onboardingDoneAtLaunch &&
                 (!session.sessionsLoaded || !session.startupChatReady))
         }
+        // 超时兜底：加载异常时最多 5 秒也必须退出启动遮罩
+        Handler(Looper.getMainLooper()).postDelayed({
+            runCatching { splashScreen.setKeepOnScreenCondition { false } }
+        }, 5_000L)
         super.onCreate(savedInstanceState)
         registerShortcuts()
         if (savedInstanceState == null && wantsNewChat(intent)) pendingNewChat = true

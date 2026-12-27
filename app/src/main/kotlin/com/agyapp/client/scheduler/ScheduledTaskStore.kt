@@ -1,6 +1,7 @@
 package com.agyapp.client.scheduler
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -15,17 +16,32 @@ internal object ScheduledTaskStore {
 
     private const val PREFS = "agy_scheduled_tasks"
     private const val KEY = "tasks_v1"
+    private const val KEY_BAD = "tasks_v1.bad"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun load(ctx: Context): List<ScheduledTask> {
         val raw = prefs(ctx).getString(KEY, null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i ->
-                runCatching { fromJson(arr.getJSONObject(i)) }.getOrNull()
-            }
-        }.getOrDefault(emptyList())
+        if (raw.isBlank()) return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull()
+        if (arr == null) {
+            runCatching { prefs(ctx).edit().putString(KEY_BAD, raw).apply() }
+            Log.w("ScheduledTaskStore", "定时任务 JSON 损坏，原始内容已备份到 $KEY_BAD")
+            return emptyList()
+        }
+        val list = ArrayList<ScheduledTask>(arr.length())
+        val bad = JSONArray()
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i)
+            val obj = item as? JSONObject
+            val parsed = obj?.let { runCatching { fromJson(it) }.getOrNull() }
+            if (parsed != null) list.add(parsed) else runCatching { bad.put(item) }
+        }
+        if (bad.length() > 0) {
+            runCatching { prefs(ctx).edit().putString(KEY_BAD, bad.toString()).apply() }
+            Log.w("ScheduledTaskStore", "跳过 ${bad.length()} 条损坏任务，原始 JSON 已备份到 $KEY_BAD")
+        }
+        return list
     }
 
     fun save(ctx: Context, tasks: List<ScheduledTask>) {
@@ -51,13 +67,8 @@ internal object ScheduledTaskStore {
     fun nextEnabledTask(ctx: Context): ScheduledTask? =
         load(ctx).filter { it.enabled && it.nextRunAt != null }.minByOrNull { it.nextRunAt!! }
 
-    /**
-     * 重启或改系统时间之后，把过期太久的下一次触发时间按 misfirePolicy 重算。
-     * 逻辑与 Eta 的 reconcileAfterRestartOrClockChange 对齐：只补算未来时间，不补跑历史。
-     */
-    fun reconcileAfterRestartOrClockChange(ctx: Context) {
-        val now = System.currentTimeMillis()
-        val list = load(ctx)
+    /** 纯函数：按 misfirePolicy 重算过期任务的下一次触发时间。 */
+    internal fun reconcileTasks(list: List<ScheduledTask>, now: Long): Pair<List<ScheduledTask>, Boolean> {
         var changed = false
         val updated = list.map { task ->
             if (!task.enabled) return@map task
@@ -67,10 +78,23 @@ internal object ScheduledTaskStore {
                 schedule = task.schedule,
                 afterMs = now,
                 quietHours = task.quietHours,
-            ) ?: return@map task.copy(enabled = false, nextRunAt = null, lastStatus = ScheduledTaskRunStatus.SKIPPED)
+            )
+            if (recomputed == null) {
+                changed = true
+                return@map task.copy(enabled = false, nextRunAt = null, lastStatus = ScheduledTaskRunStatus.SKIPPED)
+            }
             changed = true
             task.copy(nextRunAt = recomputed)
         }
+        return updated to changed
+    }
+
+    /**
+     * 重启或改系统时间之后，把过期太久的下一次触发时间按 misfirePolicy 重算。
+     * 逻辑与 Eta 的 reconcileAfterRestartOrClockChange 对齐：只补算未来时间，不补跑历史。
+     */
+    fun reconcileAfterRestartOrClockChange(ctx: Context) {
+        val (updated, changed) = reconcileTasks(load(ctx), System.currentTimeMillis())
         if (changed) save(ctx, updated)
     }
 

@@ -1,9 +1,14 @@
 package com.agyapp.client
 
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
+
+private fun JSONObject.str(key: String): String? = if (isNull(key)) null else optString(key, "")
+private fun JSONArray.str(i: Int): String? = if (isNull(i)) null else optString(i, "")
 
 /**
  * 会话表：一个会话持有历史与配置，一个 run 持有一次执行。
@@ -74,22 +79,86 @@ class SessionStore(private val legacyFile: File) {
 
     fun load(): Pair<List<Session>, String?> {
         migrateLegacyIfNeeded()
-        if (!indexFile.exists()) return emptyList<Session>() to null
+        cleanupTmpFiles()
+        if (!dir.isDirectory) return emptyList<Session>() to null
+        val idxText = if (indexFile.exists()) runCatching { indexFile.readText() }.getOrNull() else null
+        val idx = idxText?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (idx == null) {
+            // index.json 缺失或解析失败：扫描目录里的会话文件重建，不删除任何文件
+            val rebuilt = rebuildFromDir()
+            if (rebuilt.first.isEmpty()) {
+                if (idxText != null) Log.w("SessionStore", "index.json 解析失败，且目录里没有可用的会话文件")
+                return emptyList<Session>() to null
+            }
+            val ids = JSONArray()
+            rebuilt.first.forEach { ids.put(it.id) }
+            val newIndex = JSONObject().put("ids", ids).put("current", rebuilt.second ?: "").toString()
+            if (writeAtomic(indexFile, newIndex)) lastIndexText = newIndex
+            knownIds.clear()
+            knownIds.addAll(rebuilt.first.map { it.id })
+            Log.w("SessionStore", "已从 ${rebuilt.first.size} 个会话文件重建 index.json")
+            return rebuilt
+        }
         return runCatching {
-            val idx = JSONObject(indexFile.readText())
             val ids = idx.optJSONArray("ids") ?: JSONArray()
             val list = ArrayList<Session>(ids.length())
             for (i in 0 until ids.length()) {
-                val id = ids.optString(i)
-                if (id.isEmpty()) continue
+                val id = ids.str(i)?.takeIf { it.isNotEmpty() } ?: continue
                 val f = File(dir, "$id.json")
                 if (!f.exists()) continue
-                val sess = runCatching { parseSession(JSONObject(f.readText())) }.getOrNull() ?: continue
+                val sess = runCatching { parseSession(JSONObject(f.readText())) }.getOrNull()
+                if (sess == null) {
+                    quarantineCorrupt(f)
+                    Log.w("SessionStore", "会话 $id 解析失败，原文件已改名保留为 .corrupt")
+                    continue
+                }
                 fingerprints[sess.id] = fingerprint(sess)
                 list.add(sess)
             }
-            list to idx.optString("current").ifEmpty { null }
-        }.getOrDefault(emptyList<Session>() to null)
+            knownIds.clear()
+            knownIds.addAll(list.map { it.id })
+            lastIndexText = idxText
+            list to idx.str("current")?.takeIf { it.isNotEmpty() }
+        }.getOrElse {
+            Log.w("SessionStore", "load 失败：${it.message ?: it.javaClass.simpleName}")
+            emptyList<Session>() to null
+        }
+    }
+
+    /** 删除上次写到一半留下的临时文件（*.tmp*）。 */
+    private fun cleanupTmpFiles() {
+        runCatching {
+            dir.listFiles { f -> f.isFile && f.name.contains(".tmp") }?.forEach { f ->
+                if (f.delete()) Log.w("SessionStore", "清理残留临时文件 ${f.name}")
+            }
+        }
+    }
+
+    /** 把损坏的会话文件改名留存，避免丢掉还能人工恢复的数据。 */
+    private fun quarantineCorrupt(f: File) {
+        runCatching {
+            val bad = File(f.parentFile, f.name + ".corrupt")
+            if (bad.exists()) bad.delete()
+            if (!f.renameTo(bad)) f.copyTo(bad, overwrite = true)
+        }
+    }
+
+    /** 扫描目录里的会话文件重建列表（index.json 缺失/损坏时兜底）。 */
+    private fun rebuildFromDir(): Pair<List<Session>, String?> {
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") && f.name != "index.json" }.orEmpty()
+        val list = ArrayList<Session>(files.size)
+        for (f in files) {
+            val sess = runCatching { parseSession(JSONObject(f.readText())) }.getOrNull()
+            if (sess == null) {
+                quarantineCorrupt(f)
+                Log.w("SessionStore", "扫描时跳过损坏会话 ${f.name}")
+                continue
+            }
+            fingerprints[sess.id] = fingerprint(sess)
+            list.add(sess)
+        }
+        list.sortByDescending { it.updatedAt }
+        return list to list.firstOrNull()?.id
     }
 
     /** 解析一份旧的 sessions.json 文本（导入用）。 */
@@ -109,51 +178,80 @@ class SessionStore(private val legacyFile: File) {
     }
 
     fun save(sessions: List<Session>, currentId: String?) {
-        runCatching {
+        try {
             dir.mkdirs()
             val keep = HashSet<String>(sessions.size)
+            var failed = 0
+            val failedIds = ArrayList<String>()
             sessions.forEach { s ->
                 keep.add(s.id)
                 val target = File(dir, "${s.id}.json")
                 val fp = fingerprint(s)
                 if (fingerprints[s.id] == fp && target.exists()) return@forEach
-                writeAtomic(target, sessionTo(s).toString())
-                fingerprints[s.id] = fp
+                val ok = runCatching { writeAtomic(target, sessionTo(s).toString()) }.getOrDefault(false)
+                if (ok) {
+                    fingerprints[s.id] = fp
+                } else {
+                    failed++
+                    if (failedIds.size < 3) failedIds.add(s.id)
+                    Log.w("SessionStore", "写入会话 ${s.id} 失败")
+                }
+            }
+            if (failed > 0) {
+                Log.w("SessionStore", "save 有 $failed 个会话写入失败：$failedIds")
             }
             // #17 index.json 只在 id 列表 / 当前会话变化时重写（原来每次保存都写一遍）
             val ids = JSONArray()
             sessions.forEach { ids.put(it.id) }
             val indexText = JSONObject().put("ids", ids).put("current", currentId ?: "").toString()
             if (indexText != lastIndexText) {
-                // 会话集合变了才扫目录清掉已删除的会话文件
+                // 会话集合变了：只清掉已不在 keep 里的指纹；磁盘上的孤儿文件保留不删，仅告警
                 if (knownIds != keep) {
-                    dir.listFiles { f -> f.isFile && f.name.endsWith(".json") && f.name != "index.json" }
-                        ?.forEach { f ->
-                            val id = f.name.removeSuffix(".json")
-                            if (id !in keep) {
-                                f.delete()
-                                fingerprints.remove(id)
-                            }
-                        }
+                    val stale = fingerprints.keys.filter { it !in keep }
+                    stale.forEach { fingerprints.remove(it) }
+                    val orphans = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") && f.name != "index.json" }
+                        ?.map { it.name.removeSuffix(".json") }
+                        ?.filter { it !in keep }
+                        .orEmpty()
+                    if (orphans.isNotEmpty()) {
+                        Log.w("SessionStore", "保留 ${orphans.size} 个未在列表中的会话文件（不自动删除）")
+                    }
                 }
-                writeAtomic(indexFile, indexText)
-                lastIndexText = indexText
-                knownIds.clear()
-                knownIds.addAll(keep)
+                if (writeAtomic(indexFile, indexText)) {
+                    lastIndexText = indexText
+                    knownIds.clear()
+                    knownIds.addAll(keep)
+                } else {
+                    Log.w("SessionStore", "写入 index.json 失败")
+                }
             }
+        } catch (t: Throwable) {
+            Log.w("SessionStore", "save 异常：${t.message ?: t.javaClass.simpleName}")
         }
     }
 
     // ---------- 内部 ----------
 
-    /** 写 tmp 再 rename：避免进程被杀 / 断电时留下半截文件。 */
-    private fun writeAtomic(target: File, text: String) {
+    /** 写唯一临时文件 + fsync 再 rename：失败时保留原文件，只清理临时文件。 */
+    private fun writeAtomic(target: File, text: String): Boolean {
         target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, target.name + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(target)) {
-            target.delete()
-            tmp.renameTo(target)
+        val tmp = File(target.parentFile, target.name + ".tmp." + UUID.randomUUID())
+        return try {
+            FileOutputStream(tmp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            if (tmp.renameTo(target)) {
+                true
+            } else {
+                runCatching { tmp.delete() }
+                false
+            }
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            Log.w("SessionStore", "写 ${target.name} 失败：${t.message ?: t.javaClass.simpleName}")
+            false
         }
     }
 
@@ -201,7 +299,7 @@ class SessionStore(private val legacyFile: File) {
         for (i in 0 until arr.length()) {
             parseSession(arr.optJSONObject(i) ?: continue)?.let { list.add(it) }
         }
-        list to root.optString("current").ifEmpty { null }
+        list to root.str("current")?.takeIf { it.isNotEmpty() }
     }.getOrDefault(emptyList<Session>() to null)
 
     private fun sessionTo(s: Session): JSONObject {
@@ -243,34 +341,34 @@ class SessionStore(private val legacyFile: File) {
             }
         }
         return Session(
-            id = o.optString("id").ifEmpty { UUID.randomUUID().toString() },
-            title = o.optString("title", "新对话"),
+            id = o.str("id")?.takeIf { it.isNotEmpty() && it != "null" } ?: UUID.randomUUID().toString(),
+            title = o.str("title")?.takeIf { it.isNotEmpty() && it != "null" } ?: "新对话",
             createdAt = o.optLong("createdAt", 0L),
             updatedAt = o.optLong("updatedAt", 0L),
-            agyId = o.optString("agyId").ifEmpty { null },
+            agyId = o.str("agyId")?.takeIf { it.isNotEmpty() && it != "null" },
             workspace = o.optInt("workspace"),
-            model = o.optString("model").ifEmpty { null },
-            permission = o.optString("permission").ifEmpty { null },
+            model = o.str("model")?.takeIf { it.isNotEmpty() && it != "null" },
+            permission = o.str("permission")?.takeIf { it.isNotEmpty() && it != "null" },
             turns = turns,
             contextUsed = o.optInt("contextUsed", 0),
             contextLimit = o.optInt("contextLimit", 1_000_000).coerceAtLeast(1),
             pinned = o.optBoolean("pinned", false),
             archived = o.optBoolean("archived", false),
-            backend = o.optString("backend").ifEmpty { "agy" },
+            backend = o.str("backend")?.takeIf { it.isNotEmpty() && it != "null" } ?: "agy",
             backendSessions = o.optJSONObject("backendSessions")?.let { jo ->
-                buildMap { jo.keys().forEach { k -> jo.optString(k).takeIf { it.isNotEmpty() }?.let { put(k, it) } } }
+                buildMap { jo.keys().forEach { k -> jo.str(k)?.takeIf { it.isNotEmpty() && it != "null" }?.let { put(k, it) } } }
             } ?: emptyMap(),
             backendModels = o.optJSONObject("backendModels")?.let { jo ->
-                buildMap { jo.keys().forEach { k -> jo.optString(k).takeIf { it.isNotEmpty() }?.let { put(k, it) } } }
+                buildMap { jo.keys().forEach { k -> jo.str(k)?.takeIf { it.isNotEmpty() && it != "null" }?.let { put(k, it) } } }
             } ?: emptyMap(),
-            cwdHost = o.optString("cwdHost"),
-            customTitle = o.optString("customTitle").trim().ifEmpty { null },
+            cwdHost = o.str("cwdHost")?.takeIf { it != "null" } ?: "",
+            customTitle = o.str("customTitle")?.trim()?.takeIf { it.isNotEmpty() && it != "null" },
             tags = run {
                 val arr = o.optJSONArray("tags") ?: return@run emptyList()
                 buildList {
                     for (i in 0 until arr.length()) {
-                        val v = arr.optString(i).trim()
-                        if (v.isNotEmpty()) add(v)
+                        val v = arr.str(i)?.trim() ?: continue
+                        if (v.isNotEmpty() && v != "null") add(v)
                     }
                 }
             },
@@ -332,16 +430,16 @@ class SessionStore(private val legacyFile: File) {
         val tools = mutableListOf<ToolCall>()
         o.optJSONArray("tools")?.let { ta ->
             for (j in 0 until ta.length()) {
-                val c = ta.getJSONObject(j)
+                val c = ta.optJSONObject(j) ?: continue
                 tools.add(
                     ToolCall(
-                        name = c.optString("name"),
-                        detail = c.optString("detail"),
-                        output = c.optString("output"),
+                        name = c.str("name") ?: "",
+                        detail = c.str("detail") ?: "",
+                        output = c.str("output") ?: "",
                         running = false,
                         failed = c.optBoolean("failed"),
                         expanded = c.optBoolean("expanded"),
-                        imagePath = c.optString("imagePath").ifEmpty { null },
+                        imagePath = c.str("imagePath")?.takeIf { it.isNotEmpty() && it != "null" },
                     ),
                 )
             }
@@ -349,28 +447,28 @@ class SessionStore(private val legacyFile: File) {
         val changedFiles = mutableListOf<String>()
         o.optJSONArray("changedFiles")?.let { ca ->
             for (j in 0 until ca.length()) {
-                val f = ca.optString(j)
-                if (f.isNotEmpty()) changedFiles.add(f)
+                val f = ca.str(j) ?: continue
+                if (f.isNotEmpty() && f != "null") changedFiles.add(f)
             }
         }
         val imagePaths = mutableListOf<String>()
         o.optJSONArray("imagePaths")?.let { ia ->
             for (j in 0 until ia.length()) {
-                val p = ia.optString(j)
-                if (p.isNotEmpty()) imagePaths.add(p)
+                val p = ia.str(j) ?: continue
+                if (p.isNotEmpty() && p != "null") imagePaths.add(p)
             }
         }
         val files = mutableListOf<TurnFileAttachment>()
         o.optJSONArray("files")?.let { fa ->
             for (j in 0 until fa.length()) {
                 val fo = fa.optJSONObject(j) ?: continue
-                val path = fo.optString("path")
-                if (path.isNotEmpty()) {
+                val path = fo.str("path") ?: continue
+                if (path.isNotEmpty() && path != "null") {
                     files.add(
                         TurnFileAttachment(
-                            name = fo.optString("name", "文件"),
+                            name = fo.str("name")?.takeIf { it.isNotEmpty() && it != "null" } ?: "文件",
                             sizeBytes = fo.optLong("sizeBytes", 0L),
-                            mime = fo.optString("mime", "application/octet-stream"),
+                            mime = fo.str("mime")?.takeIf { it.isNotEmpty() && it != "null" } ?: "application/octet-stream",
                             path = path,
                         ),
                     )
@@ -380,30 +478,30 @@ class SessionStore(private val legacyFile: File) {
         val artifacts = mutableListOf<String>()
         o.optJSONArray("artifacts")?.let { aa ->
             for (j in 0 until aa.length()) {
-                val p = aa.optString(j)
-                if (p.isNotEmpty()) artifacts.add(p)
+                val p = aa.str(j) ?: continue
+                if (p.isNotEmpty() && p != "null") artifacts.add(p)
             }
         }
         return Turn(
-            role = runCatching { Role.valueOf(o.optString("role", "Agent")) }.getOrDefault(Role.Agent),
-            text = o.optString("text"),
-            meta = o.optString("meta"),
+            role = runCatching { Role.valueOf(o.str("role") ?: "Agent") }.getOrDefault(Role.Agent),
+            text = o.str("text") ?: "",
+            meta = o.str("meta") ?: "",
             tools = tools,
             thought = o.optInt("thought"),
-            thoughtText = o.optString("thoughtText"),
-            imagePath = o.optString("imagePath").ifEmpty { null },
+            thoughtText = o.str("thoughtText") ?: "",
+            imagePath = o.str("imagePath")?.takeIf { it.isNotEmpty() && it != "null" },
             imagePaths = imagePaths,
             files = files,
-            runId = o.optString("runId"),
-            status = runCatching { RunStatus.valueOf(o.optString("status", "FINISHED")) }
+            runId = o.str("runId") ?: "",
+            status = runCatching { RunStatus.valueOf(o.str("status") ?: "FINISHED") }
                 .getOrDefault(RunStatus.FINISHED),
             changedFiles = changedFiles,
             artifacts = artifacts,
-            snapshotRef = o.optString("snapshotRef"),
-            snapshotHost = o.optString("snapshotHost"),
+            snapshotRef = o.str("snapshotRef") ?: "",
+            snapshotHost = o.str("snapshotHost") ?: "",
             reverted = o.optBoolean("reverted"),
             // 老数据没有 id，这里补一个并随下次保存落盘；稳定 id 是列表 key 的前提
-            id = o.optString("id").ifEmpty { UUID.randomUUID().toString() },
+            id = o.str("id")?.takeIf { it.isNotEmpty() && it != "null" } ?: UUID.randomUUID().toString(),
         )
     }
 

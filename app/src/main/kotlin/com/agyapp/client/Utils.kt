@@ -21,19 +21,18 @@ internal object AtomicFileWriter {
     fun writeText(target: File, content: String) {
         val dir = target.parentFile
         if (dir != null && !dir.exists() && !dir.mkdirs()) return
-        val tmp = File(dir, target.name + ".tmp")
+        // 唯一临时名 + fsync；rename 失败时保留原文件，只清理临时文件
+        val tmp = File(dir, target.name + ".tmp." + java.util.UUID.randomUUID())
         try {
             FileOutputStream(tmp).use { out ->
                 out.write(content.toByteArray(Charset.forName("UTF-8")))
                 out.flush()
                 out.fd.sync()
             }
+            if (tmp.renameTo(target)) return
         } catch (e: Exception) {
-            runCatching { tmp.delete() }
-            return
+            // 落到下面统一清理
         }
-        if (tmp.renameTo(target)) return
-        if (target.delete() && tmp.renameTo(target)) return
         runCatching { tmp.delete() }
     }
 

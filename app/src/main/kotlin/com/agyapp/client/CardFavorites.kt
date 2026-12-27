@@ -1,12 +1,14 @@
 package com.agyapp.client
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 
 /** 一条收藏：AI 卡片（card 非 null）或 Markdown 原生块（mdText 非空）。 */
 internal data class FavEntry(
@@ -28,19 +30,58 @@ internal object CardFavorites {
     var version by mutableStateOf(0)
         private set
 
-    private fun keyOf(card: AiCardSpec): String = PREFIX + card.id.ifBlank { "h" + card.raw.hashCode() }
-    internal fun mdKey(mdText: String): String = "md:" + mdText.hashCode()
+    private fun keyOf(card: AiCardSpec): String = PREFIX + card.id.ifBlank { "h" + sha256Short(card.raw) }
+    internal fun mdKey(mdText: String): String = "md:" + sha256Short(mdText)
+
+    /** SHA-256 前 16 字节的小写 hex，避免 String.hashCode 撞车。 */
+    private fun sha256Short(s: String): String =
+        MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
+            .take(16).joinToString("") { "%02x".format(it) }
 
     private fun file(ctx: Context) = File(ctx.filesDir, FILE_NAME)
 
     private fun read(ctx: Context): JSONArray {
         val f = file(ctx)
         if (!f.isFile) return JSONArray()
-        return runCatching { JSONArray(f.readText()) }.getOrDefault(JSONArray())
+        val text = runCatching { f.readText() }.getOrNull() ?: return JSONArray()
+        val arr = runCatching { JSONArray(text) }.getOrElse {
+            runCatching {
+                val bad = File(f.parentFile, f.name + ".bad")
+                if (bad.exists()) bad.delete()
+                f.copyTo(bad, overwrite = true)
+            }
+            Log.w("CardFavorites", "收藏文件解析失败，原文件已备份为 .bad：${it.message}")
+            return JSONArray()
+        }
+        // 兼容旧数据：旧版 md key 用 hashCode、无 id 卡片 key 用 raw.hashCode，读到后迁移到 sha256
+        var migrated = false
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val md = o.optString("md")
+            if (md.isNotBlank()) {
+                val newKey = mdKey(md)
+                if (o.optString("key") != newKey) {
+                    o.put("key", newKey)
+                    migrated = true
+                }
+            } else {
+                val raw = o.optString("raw")
+                val oldKey = o.optString("key")
+                if (raw.isNotBlank() && oldKey.startsWith(PREFIX + "h")) {
+                    val newKey = PREFIX + "h" + sha256Short(raw)
+                    if (oldKey != newKey) {
+                        o.put("key", newKey)
+                        migrated = true
+                    }
+                }
+            }
+        }
+        if (migrated) write(ctx, arr)
+        return arr
     }
 
     private fun write(ctx: Context, arr: JSONArray) {
-        runCatching { file(ctx).writeText(arr.toString()) }
+        runCatching { AtomicFileWriter.writeText(file(ctx), arr.toString()) }
     }
 
     private fun removeKey(ctx: Context, key: String) {
@@ -113,22 +154,22 @@ internal object CardFavorites {
     /** 批量删除（按 key）。 */
     fun deleteKeys(ctx: Context, keys: Set<String>) {
         if (keys.isEmpty()) return
+        val baseKeys = keys.map { it.substringBefore('#') }.toSet()
         val arr = read(ctx)
         val out = JSONArray()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("key") !in keys) out.put(o)
+            if (o.optString("key") !in baseKeys) out.put(o)
         }
         write(ctx, out)
-        keys.forEach { k ->
+        baseKeys.forEach { k ->
             if (k.startsWith(PREFIX)) ctx.getSharedPreferences(PREFS, 0).edit().putBoolean(k, false).apply()
         }
         version++
     }
 
-    /** 收藏列表（新收藏在前）。 */
-    fun loadEntries(ctx: Context): List<FavEntry> {
-        val arr = read(ctx)
+    /** 纯函数：解析收藏 JSON 数组，新收藏在前；同一 raw 多卡用 key#index 区分。 */
+    internal fun parseEntries(arr: JSONArray): List<FavEntry> {
         val out = ArrayList<FavEntry>()
         for (i in arr.length() - 1 downTo 0) {
             val o = arr.optJSONObject(i) ?: continue
@@ -140,16 +181,20 @@ internal object CardFavorites {
             val sessionTitle = o.optString("sessionTitle")
             when {
                 raw.isNotBlank() -> when (val r = parseAiCards(raw)) {
-                    is AiCardParseResult.Ok -> r.cards.forEach { c ->
-                        out.add(FavEntry(key, c, "", c.title.ifBlank { o.optString("title") }, sessionId, sessionTitle, savedAt))
+                    is AiCardParseResult.Ok -> r.cards.forEachIndexed { idx, c ->
+                        val entryKey = if (r.cards.size > 1) "$key#$idx" else key
+                        out.add(FavEntry(entryKey, c, "", c.title.ifBlank { o.optString("title") }, sessionId, sessionTitle, savedAt))
                     }
                     else -> Unit
                 }
                 md.isNotBlank() -> out.add(FavEntry(key, null, md, o.optString("title"), sessionId, sessionTitle, savedAt))
             }
         }
-        return out
+        return out.sortedByDescending { it.savedAt }
     }
+
+    /** 收藏列表（新收藏在前）。 */
+    fun loadEntries(ctx: Context): List<FavEntry> = parseEntries(read(ctx))
 
     /** 只取 AI 卡片（兼容入口）。 */
     fun load(ctx: Context): List<AiCardSpec> = loadEntries(ctx).mapNotNull { it.card }
