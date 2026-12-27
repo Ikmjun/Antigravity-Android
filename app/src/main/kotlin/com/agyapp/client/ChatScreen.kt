@@ -659,7 +659,7 @@ fun AgyScreen(
             BackHandler(enabled = drawerVisible) { drawerOpen = false }
             // 底层：抽屉面板（不含遮罩），页面层压在它上面
             DrawerPanelLayer(
-                drawerValue = drawerValue,
+                drawerValue = { drawerValue },
                 visible = drawerVisible,
                 panelWidthPx = drawerPanelWidthPx,
                 s = s,

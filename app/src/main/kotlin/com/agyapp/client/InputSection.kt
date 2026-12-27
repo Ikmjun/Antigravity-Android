@@ -422,7 +422,9 @@ internal fun Modifier.pressBounce(onClick: () -> Unit): Modifier = composed {
 
 @Composable
 internal fun DrawerPanelLayer(
-    drawerValue: Float,
+    // 抽屉进度（0..1）以 lambda 形式在 graphicsLayer 绘制阶段读取，
+    // 拖动每帧改变进度时只刷新图层属性，不触发本组件与 DrawerContent 子树重组。
+    drawerValue: () -> Float,
     visible: Boolean = true,
     panelWidthPx: Float,
     s: AgySession,
@@ -447,8 +449,9 @@ internal fun DrawerPanelLayer(
             .widthIn(max = 328.dp)
             .padding(end = 8.dp)
             .graphicsLayer {
-                translationX = (drawerValue - 1f) * panelWidthPx
-                alpha = if (drawerValue > 0.001f) 1f else 0f
+                val v = drawerValue()
+                translationX = (v - 1f) * panelWidthPx
+                alpha = if (v > 0.001f) 1f else 0f
                 shape = drawerPanelShape
                 clip = true
                 shadowElevation = 8.dp.toPx()
