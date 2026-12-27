@@ -653,7 +653,12 @@ fun AgyScreen(
             )
             // 页面层（Eta 式侧滑平移）：抽屉进度驱动整页右移 + 等比缩小 + 圆角 + 投影；
             // 压暗与点击关闭也放在页面层内，跟着页面一起缩放/圆角，只压暗页面不压底层抽屉
-            val pageShiftPx = with(density) { screenWidthDp.toPx() } * 0.30f
+            // 露出整个抽屉面板：缩放 0.92 后页面左边缘在 0.04*W，再平移使左边缘落到面板右沿
+            val pageWidthPx = with(density) { screenWidthDp.toPx() }
+            val pageShiftPx = maxOf(
+                drawerPanelWidthPx - pageWidthPx * 0.04f,
+                pageWidthPx * 0.60f,
+            )
             Box(
                 Modifier
                     .fillMaxSize()
