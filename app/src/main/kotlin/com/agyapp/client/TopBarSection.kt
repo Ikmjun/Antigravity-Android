@@ -77,6 +77,7 @@ internal fun ChatTopBarSection(
     onOpenTerminal: () -> Unit,
     onOpenQuotaSheet: () -> Unit,
     onOpenSearch: (String) -> Unit,
+    blurEnabled: Boolean = true,
 ) {
     val cs = CouiTheme.colorScheme
     val titleStyle = CouiTopAppBarDefaults.titleTextStyle()
@@ -215,6 +216,7 @@ internal fun ChatTopBarSection(
         fadeHeight = 120.dp,
         bottomExtension = 16.dp,
         useCouiBlur = true,
+        blurEnabled = blurEnabled,
         dark = dark,
     ) { barContent() }
 }
@@ -227,6 +229,7 @@ internal fun MultiSelectTopBarSection(
     dark: Boolean,
     onCopy: () -> Unit,
     onCancel: () -> Unit,
+    blurEnabled: Boolean = true,
 ) {
     val cs = CouiTheme.colorScheme
     val barContent: @Composable () -> Unit = {
@@ -286,6 +289,7 @@ internal fun MultiSelectTopBarSection(
         fadeHeight = 120.dp,
         bottomExtension = 16.dp,
         useCouiBlur = true,
+        blurEnabled = blurEnabled,
         dark = dark,
     ) { barContent() }
 }

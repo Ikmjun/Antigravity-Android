@@ -7,6 +7,7 @@ import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
@@ -85,6 +86,7 @@ fun ProvideCouiTopAppBarBlur(useComposeBlur: Boolean, content: @Composable () ->
  * 显式颜色覆盖默认值，其 alpha 与渐变透明度相乘。Color.Transparent 关闭遮罩。
  * topExtension 在测量时读取，背景向上延伸并平移，不改变内容占位或触摸范围。
  * useCouiBlur 在 Android 13 及以上选择 COUI 渐进模糊；默认使用 Compose，可由作用域覆盖。
+ * blurEnabled 为 false 时不采样背景、不做模糊与渐隐，直接铺纯色 gradientColor；作用域 locals 照常提供。
  */
 @Composable
 fun TopAppBarSurface(
@@ -101,6 +103,7 @@ fun TopAppBarSurface(
     dark: Boolean = CouiTheme.isDark,
     topExtension: () -> androidx.compose.ui.unit.Dp = { 0.dp },
     useCouiBlur: Boolean = LocalUseCouiTopAppBarBlur.current,
+    blurEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current.density
@@ -111,7 +114,9 @@ fun TopAppBarSurface(
         CouiTopAppBarDefaults.defaultBackgroundColor(CouiTheme.colorSchemeFor(dark).background)
     }.takeOrElse { Color.Transparent }
     val opacity = backgroundAlpha.coerceIn(0f, 1f)
-    val backgroundModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val backgroundModifier = if (!blurEnabled) {
+        Modifier.background(resolvedGradientColor.copy(alpha = resolvedGradientColor.alpha * opacity))
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val tint = CouiGradientTint(resolvedGradientColor, opacity, dark)
         if (useCouiBlur) {
             Modifier.drawCouiGradientBackdrop(
@@ -135,7 +140,7 @@ fun TopAppBarSurface(
             effects = { progressiveBlur(blurEffects, fadeHeight) },
         )
     }
-    val gradient = remember(resolvedGradientColor, dark) {
+    val gradient = if (!blurEnabled) null else remember(resolvedGradientColor, dark) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU || resolvedGradientColor.alpha == 0f) return@remember null
         val color = resolvedGradientColor.copy(alpha = 1f)
         val transparent = color.copy(alpha = 0f)
@@ -156,7 +161,7 @@ fun TopAppBarSurface(
                 // 空白处也参与命中，挡住下层正文，并让栏内控件自行处理事件。
                 .pointerInput(Unit) {},
             content = {
-                Box(Modifier.couiBackdrop(destination)) {
+                Box(if (blurEnabled) Modifier.couiBackdrop(destination) else Modifier) {
                     Spacer(Modifier.matchParentSize().then(backgroundModifier))
                     if (gradient != null) {
                         Spacer(Modifier.matchParentSize().drawBehind {
