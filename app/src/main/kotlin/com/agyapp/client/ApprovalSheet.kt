@@ -53,15 +53,10 @@ internal fun PermissionBottomSheet(
     onCopy: (String) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    val sheetVisible = remember(perm) { mutableStateOf(true) }
-    var submitting by remember(perm) { mutableStateOf(false) }
-    val allow = perm.options.firstOrNull { it.first.contains("allow", ignoreCase = true) }?.first
-        ?: perm.options.firstOrNull()?.first
-    val deny = perm.options.firstOrNull {
-        it.first.contains("deny", ignoreCase = true) ||
-            it.first.contains("reject", ignoreCase = true) ||
-            it.first.contains("cancel", ignoreCase = true)
-    }?.first ?: perm.options.lastOrNull()?.first
+    val sheetVisible = remember(perm.requestId) { mutableStateOf(true) }
+    var submitting by remember(perm.requestId) { mutableStateOf(false) }
+    val allow = perm.options.firstOrNull { isAllowOption(it.first) }?.first
+    val deny = perm.options.firstOrNull { isDenyOption(it.first) && it.first != allow }?.first
     val toolLabel = perm.tool.ifBlank { "工具调用" }
     val cmdText = perm.title.ifBlank { toolLabel }
 
@@ -157,10 +152,14 @@ internal fun PermissionBottomSheet(
             ) {
                 Button(
                     text = if (submitting) "处理中…" else "拒绝",
-                    enabled = !submitting,
+                    enabled = !submitting && deny != null,
                     onClick = {
-                        submitting = true
-                        deny?.let { s.approvePerm(it) }
+                        val opt = deny
+                        if (opt != null) {
+                            submitting = true
+                            runCatching { s.approvePerm(opt, perm.requestId) }
+                                .onFailure { submitting = false }
+                        }
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -169,10 +168,14 @@ internal fun PermissionBottomSheet(
                 Button(
                     text = if (submitting) "处理中…" else "允许",
                     style = CouiButtonStyle.Primary,
-                    enabled = !submitting,
+                    enabled = !submitting && allow != null,
                     onClick = {
-                        submitting = true
-                        allow?.let { s.approvePerm(it) }
+                        val opt = allow
+                        if (opt != null) {
+                            submitting = true
+                            runCatching { s.approvePerm(opt, perm.requestId) }
+                                .onFailure { submitting = false }
+                        }
                     },
                     modifier = Modifier
                         .weight(1f)

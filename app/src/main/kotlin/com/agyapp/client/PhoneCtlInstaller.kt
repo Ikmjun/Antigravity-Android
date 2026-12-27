@@ -21,7 +21,7 @@ object PhoneCtlInstaller {
         val tmpPath = tmpDir(context)
 
         val phoneCtl = File(bin, "phone-ctl")
-        phoneCtl.writeText(buildPhoneCtlScript(bridgeEnv, tmpPath, context.packageName))
+        phoneCtl.writeText(buildPhoneCtlScript(bridgeEnv, tmpPath, context.packageName, RuntimeEnv.homeDir(), RuntimeEnv.nativeBin()))
         phoneCtl.setReadable(true, false)
         phoneCtl.setExecutable(true, false)
 
@@ -46,15 +46,15 @@ done
 exec /system/bin/sh "${'$'}@"
 """.trimIndent() + "\n"
 
-    private fun buildPhoneCtlScript(defaultBridgeEnv: String, defaultTmp: String, packageName: String): String = """
+    private fun buildPhoneCtlScript(defaultBridgeEnv: String, defaultTmp: String, packageName: String, defaultAgyHome: String, defaultNative: String): String = """
 #!/system/bin/sh
 # agyapp phone-ctl - 通用极速无障碍/SoM 控屏引擎
 
 # 包名用运行时真实包名（selfdev 自改版是 com.agyapp.client.selfdev），Activity 类名不随包名后缀变
 SELF_PKG="$packageName"
 SELF_ACT="$packageName/com.agyapp.client.MainActivity"
-NATIVE_AGY="/data/local/tmp/agy/bin/antigravity"
-AGY_HOME="/data/local/tmp/agy/home"
+NATIVE_AGY="${'$'}{AGY_NATIVE_BIN:-$defaultNative}"
+AGY_HOME="${'$'}{AGY_HOME:-$defaultAgyHome}"
 ENV_FILE="${'$'}{AGY_BRIDGE_ENV:-$defaultBridgeEnv}"
 TMP="${'$'}{AGY_TMP_DIR:-$defaultTmp}"
 LAUNCH_MODE="${'$'}{AGY_LAUNCH_MODE:-SPLIT}"
@@ -63,12 +63,6 @@ mkdir -p "${'$'}TMP"
 if [ -f "${'$'}ENV_FILE" ]; then
     . "${'$'}ENV_FILE"
 fi
-
-# ======================== 最底层金融/支付物理硬隔离 ========================
-is_blocked_financial_name() {
-    # 金融拦截已移除：始终视为未命中
-    return 1
-}
 
 get_top_activity() {
     dumpsys activity activities 2>/dev/null | grep -E "topResumedActivity|mResumedActivity" | grep -v "${'$'}SELF_PKG" | head -n 1
@@ -80,12 +74,6 @@ get_top_pkg() {
     printf '%s' "${'$'}act" | sed -n 's/.* u0 \([a-zA-Z0-9._]*\)\/.*/\1/p' | head -n 1
 }
 
-enforce_financial_guard() {
-    # 金融拦截已移除
-    return 0
-}
-# =========================================================================
-
 bridge_call() {
     local method="${'$'}1"
     local path="${'$'}2"
@@ -94,12 +82,17 @@ bridge_call() {
         return 1
     fi
     if command -v curl >/dev/null 2>&1; then
+        local cfg rc
+        cfg="${'$'}TMP/curlcfg.${'$'}${'$'}"
+        ( umask 077; printf 'header = "X-FoldAgy-Token: %s"\n' "${'$'}BRIDGE_TOKEN" > "${'$'}cfg" ) 2>/dev/null
         if [ "${'$'}method" = "POST" ]; then
-            printf '%s' "${'$'}data" | curl -sS --max-time 65 -X POST -H "X-FoldAgy-Token: ${'$'}BRIDGE_TOKEN" --data-binary @- "http://127.0.0.1:${'$'}BRIDGE_PORT${'$'}path"
+            printf '%s' "${'$'}data" | curl -sS --max-time 65 -K "${'$'}cfg" -X POST --data-binary @- "http://127.0.0.1:${'$'}BRIDGE_PORT${'$'}path"
         else
-            curl -sS --max-time 15 -H "X-FoldAgy-Token: ${'$'}BRIDGE_TOKEN" "http://127.0.0.1:${'$'}BRIDGE_PORT${'$'}path"
+            curl -sS --max-time 15 -K "${'$'}cfg" "http://127.0.0.1:${'$'}BRIDGE_PORT${'$'}path"
         fi
-        return ${'$'}?
+        rc=${'$'}?
+        rm -f "${'$'}cfg" 2>/dev/null
+        return ${'$'}rc
     fi
     if command -v toybox >/dev/null 2>&1 && toybox nc --help >/dev/null 2>&1; then
         local len
@@ -115,7 +108,7 @@ bridge_call() {
 
 vdisp_id() {
     local st
-    st=${'$'}(bridge_call GET "/vdisplay/status" "" 2>/dev/null)
+    st=${'$'}(bridge_call POST "/vdisplay/status" "" 2>/dev/null)
     case "${'$'}st" in
         "ON "*) printf '%s' "${'$'}{st#ON }" ;;
     esac
@@ -124,15 +117,15 @@ vdisp_id() {
 cmd_vdisplay() {
     case "${'$'}1" in
         on|start)
-            bridge_call GET "/vdisplay/start" "" 2>/dev/null
+            bridge_call POST "/vdisplay/start" "" 2>/dev/null
             echo ""
             ;;
         off|stop)
-            bridge_call GET "/vdisplay/stop" "" 2>/dev/null
+            bridge_call POST "/vdisplay/stop" "" 2>/dev/null
             echo ""
             ;;
         status|"")
-            bridge_call GET "/vdisplay/status" "" 2>/dev/null
+            bridge_call POST "/vdisplay/status" "" 2>/dev/null
             echo ""
             ;;
         *)
@@ -150,16 +143,25 @@ cmd_info() {
     get_top_activity
 }
 
+urlencode() {
+    printf '%s' "${'$'}1" | sed -e 's/%/%25/g' -e 's/ /%20/g' -e 's/#/%23/g' -e 's/&/%26/g' -e 's/+/%2B/g' -e 's/?/%3F/g' -e 's/\//%2F/g' -e 's/:/%3A/g' -e 's/=/%3D/g' -e 's/"/%22/g' -e "s/'/%27/g"
+}
+
 dump_hybrid_ui() {
     local raw_img="${'$'}1"
     local top_pkg
     top_pkg=${'$'}(get_top_pkg)
+    case "${'$'}top_pkg" in *[!A-Za-z0-9._]*|"") top_pkg="" ;; esac
     rm -f "${'$'}TMP/vh.txt"
     if [ -n "${'$'}top_pkg" ] && [ "${'$'}top_pkg" != "${'$'}SELF_PKG" ]; then
         dumpsys activity "${'$'}top_pkg" > "${'$'}TMP/vh.txt" 2>/dev/null
         chmod 644 "${'$'}TMP/vh.txt" 2>/dev/null
     fi
-    bridge_call GET "/parse_ui?src=${'$'}raw_img&vh=${'$'}TMP/vh.txt&pkg=${'$'}top_pkg" "" 2>/dev/null
+    local e_src e_vh e_pkg
+    e_src=${'$'}(urlencode "${'$'}raw_img")
+    e_vh=${'$'}(urlencode "${'$'}TMP/vh.txt")
+    e_pkg=${'$'}(urlencode "${'$'}top_pkg")
+    bridge_call GET "/parse_ui?src=${'$'}e_src&vh=${'$'}e_vh&pkg=${'$'}e_pkg" "" 2>/dev/null
 }
 
 quick_ui_summary() {
@@ -185,7 +187,6 @@ quick_ui_summary() {
 }
 
 cmd_screen() {
-    enforce_financial_guard
     local a11y
     a11y=${'$'}(bridge_call GET "/a11y_ready" "" 2>/dev/null)
 
@@ -199,7 +200,7 @@ cmd_screen() {
     rm -f "${'$'}img"
     vd=${'$'}(vdisp_id)
     if [ -n "${'$'}vd" ]; then
-        vcap=${'$'}(bridge_call GET "/vdisplay/capture?out=${'$'}img" "" 2>/dev/null)
+        vcap=${'$'}(bridge_call POST "/vdisplay/capture?out=${'$'}img" "" 2>/dev/null)
     fi
     if [ "${'$'}vcap" != "OK" ] || [ ! -s "${'$'}img" ]; then
         bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
@@ -248,12 +249,11 @@ wait_ui_change() {
 }
 
 cmd_tap() {
-    enforce_financial_guard
     local prev vd res rc
     prev=${'$'}(bridge_call GET "/ui_sig" "" 2>/dev/null)
     vd=${'$'}(vdisp_id)
     if [ -n "${'$'}vd" ]; then
-        res=${'$'}(bridge_call GET "/vdisplay/tap?x=${'$'}1&y=${'$'}2&long=0" "" 2>/dev/null)
+        res=${'$'}(bridge_call POST "/vdisplay/tap?x=${'$'}1&y=${'$'}2&long=0" "" 2>/dev/null)
         if [ "${'$'}res" != "OK" ]; then
             echo "TAP_UNSUPPORTED"
             return 1
@@ -268,7 +268,7 @@ cmd_tap() {
             echo "TAP_UNSUPPORTED"
             return "${'$'}rc"
         fi
-        bridge_call GET "/fx/tap?x=${'$'}1&y=${'$'}2" "" >/dev/null 2>&1 &
+        bridge_call POST "/fx/tap?x=${'$'}1&y=${'$'}2" "" >/dev/null 2>&1 &
     fi
     echo "TAPPED (${'$'}1, ${'$'}2)"
     wait_ui_change "${'$'}prev" 850
@@ -276,10 +276,9 @@ cmd_tap() {
 }
 
 cmd_click() {
-    enforce_financial_guard
     local prev res
     prev=${'$'}(bridge_call GET "/ui_sig" "" 2>/dev/null)
-    res=${'$'}(bridge_call GET "/node_click?id=${'$'}1" "" 2>/dev/null)
+    res=${'$'}(bridge_call POST "/node_click?id=${'$'}1" "" 2>/dev/null)
     case "${'$'}res" in
         CLICKED_A11Y*)
             echo "CLICKED_NODE [${'$'}1] (${'$'}res)"
@@ -302,7 +301,6 @@ cmd_click() {
 }
 
 cmd_type() {
-    enforce_financial_guard
     local id="${'$'}1"
     shift
     local txt="${'$'}*"
@@ -322,7 +320,6 @@ cmd_type() {
 }
 
 cmd_send() {
-    enforce_financial_guard
     local id="${'$'}1"
     shift
     local txt="${'$'}*"
@@ -332,7 +329,7 @@ cmd_send() {
         echo "SET_TEXT_A11Y [${'$'}id]: ${'$'}txt"
     else
         local res
-        res=${'$'}(bridge_call GET "/node_click?id=${'$'}id" "" 2>/dev/null)
+        res=${'$'}(bridge_call POST "/node_click?id=${'$'}id" "" 2>/dev/null)
         case "${'$'}res" in
             FALLBACK_TAP*)
                 local x y
@@ -356,7 +353,7 @@ cmd_send() {
             sx=${'$'}(printf '%s' "${'$'}send_res" | awk '{print ${'$'}2}')
             sy=${'$'}(printf '%s' "${'$'}send_res" | awk '{print ${'$'}3}')
             input tap "${'$'}sx" "${'$'}sy"
-            bridge_call GET "/fx/tap?x=${'$'}sx&y=${'$'}sy" "" >/dev/null 2>&1 &
+            bridge_call POST "/fx/tap?x=${'$'}sx&y=${'$'}sy" "" >/dev/null 2>&1 &
             echo "SENT_TAPPED (${'$'}sx, ${'$'}sy)"
             ;;
         *)
@@ -369,12 +366,11 @@ cmd_send() {
 }
 
 cmd_longpress() {
-    enforce_financial_guard
     local dur="${'$'}{3:-700}"
     local vd res rc
     vd=${'$'}(vdisp_id)
     if [ -n "${'$'}vd" ]; then
-        res=${'$'}(bridge_call GET "/vdisplay/tap?x=${'$'}1&y=${'$'}2&long=1" "" 2>/dev/null)
+        res=${'$'}(bridge_call POST "/vdisplay/tap?x=${'$'}1&y=${'$'}2&long=1" "" 2>/dev/null)
         if [ "${'$'}res" != "OK" ]; then
             echo "TAP_UNSUPPORTED"
             return 1
@@ -382,7 +378,7 @@ cmd_longpress() {
     else
         bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
         sleep 0.05
-        bridge_call GET "/fx/longpress?x=${'$'}1&y=${'$'}2&dur=${'$'}dur" "" >/dev/null 2>&1 &
+        bridge_call POST "/fx/longpress?x=${'$'}1&y=${'$'}2&dur=${'$'}dur" "" >/dev/null 2>&1 &
         input swipe "${'$'}1" "${'$'}2" "${'$'}1" "${'$'}2" "${'$'}dur"
         rc=${'$'}?
         bridge_call GET "/overlay/show" "" >/dev/null 2>&1
@@ -395,12 +391,11 @@ cmd_longpress() {
 }
 
 cmd_swipe() {
-    enforce_financial_guard
     local dur="${'$'}{5:-320}"
     local vd res rc
     vd=${'$'}(vdisp_id)
     if [ -n "${'$'}vd" ]; then
-        res=${'$'}(bridge_call GET "/vdisplay/swipe?x1=${'$'}1&y1=${'$'}2&x2=${'$'}3&y2=${'$'}4&dur=${'$'}dur" "" 2>/dev/null)
+        res=${'$'}(bridge_call POST "/vdisplay/swipe?x1=${'$'}1&y1=${'$'}2&x2=${'$'}3&y2=${'$'}4&dur=${'$'}dur" "" 2>/dev/null)
         if [ "${'$'}res" != "OK" ]; then
             echo "TAP_UNSUPPORTED"
             return 1
@@ -408,7 +403,7 @@ cmd_swipe() {
     else
         bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
         sleep 0.05
-        bridge_call GET "/fx/swipe?x1=${'$'}1&y1=${'$'}2&x2=${'$'}3&y2=${'$'}4&dur=${'$'}dur" "" >/dev/null 2>&1 &
+        bridge_call POST "/fx/swipe?x1=${'$'}1&y1=${'$'}2&x2=${'$'}3&y2=${'$'}4&dur=${'$'}dur" "" >/dev/null 2>&1 &
         input swipe "${'$'}1" "${'$'}2" "${'$'}3" "${'$'}4" "${'$'}dur"
         rc=${'$'}?
         bridge_call GET "/overlay/show" "" >/dev/null 2>&1
@@ -421,7 +416,6 @@ cmd_swipe() {
 }
 
 cmd_text() {
-    enforce_financial_guard
     local txt="${'$'}*"
     RES=${'$'}(bridge_call POST "/clipboard" "${'$'}txt" 2>/dev/null)
     if [ "${'$'}RES" = "ok" ]; then
@@ -469,10 +463,6 @@ resolve_pkg() {
     local resolved
     resolved=${'$'}(bridge_call POST "/resolve_app" "${'$'}q" 2>/dev/null)
     case "${'$'}resolved" in
-        "[SECURITY_BLOCKED]"*)
-            echo "[SECURITY_BLOCKED] 最底层安全红线：禁止打开任何银行或支付软件 (${'$'}q)！" >&2
-            exit 99
-            ;;
         ""|"NOT_FOUND"*)
             local hit
             hit=${'$'}(pm list packages 2>/dev/null | sed 's/package://g' | grep -i "${'$'}q" | head -n 1)
@@ -512,16 +502,8 @@ move_pkg_to_split_if_needed() {
 }
 
 cmd_app() {
-    if is_blocked_financial_name "${'$'}1"; then
-        echo "[SECURITY_BLOCKED] 最底层安全红线：禁止打开任何银行或支付软件 (${'$'}1)！" >&2
-        exit 99
-    fi
     local pkg
     pkg=${'$'}(resolve_pkg "${'$'}1")
-    if is_blocked_financial_name "${'$'}pkg"; then
-        echo "[SECURITY_BLOCKED] 最底层安全红线：禁止打开任何银行或支付软件 (${'$'}pkg)！" >&2
-        exit 99
-    fi
     local vd
     vd=${'$'}(vdisp_id)
     if [ -n "${'$'}vd" ]; then
@@ -555,7 +537,6 @@ cmd_app() {
 }
 
 refresh_local_ui() {
-    enforce_financial_guard
     local a11y nodes
     a11y=${'$'}(bridge_call GET "/a11y_ready" "" 2>/dev/null)
     if [ "${'$'}a11y" = "1" ]; then
@@ -574,7 +555,7 @@ refresh_local_ui() {
 click_node_quiet() {
     local id="${'$'}1"
     local res
-    res=${'$'}(bridge_call GET "/node_click?id=${'$'}id" "" 2>/dev/null)
+    res=${'$'}(bridge_call POST "/node_click?id=${'$'}id" "" 2>/dev/null)
     case "${'$'}res" in
         CLICKED_A11Y*) return 0 ;;
         FALLBACK_TAP*)
@@ -582,7 +563,7 @@ click_node_quiet() {
             x=${'$'}(printf '%s' "${'$'}res" | awk '{print ${'$'}2}')
             y=${'$'}(printf '%s' "${'$'}res" | awk '{print ${'$'}3}')
             input tap "${'$'}x" "${'$'}y"
-            bridge_call GET "/fx/tap?x=${'$'}x&y=${'$'}y" "" >/dev/null 2>&1 &
+            bridge_call POST "/fx/tap?x=${'$'}x&y=${'$'}y" "" >/dev/null 2>&1 &
             return 0
             ;;
         *) return 1 ;;
@@ -604,7 +585,7 @@ swipe_target_down_once() {
         cx=620; sy=1400; ey=550
     fi
     input swipe "${'$'}cx" "${'$'}sy" "${'$'}cx" "${'$'}ey" 300
-    bridge_call GET "/fx/swipe?x1=${'$'}cx&y1=${'$'}sy&x2=${'$'}cx&y2=${'$'}ey&dur=300" "" >/dev/null 2>&1 &
+    bridge_call POST "/fx/swipe?x1=${'$'}cx&y1=${'$'}sy&x2=${'$'}cx&y2=${'$'}ey&dur=300" "" >/dev/null 2>&1 &
 }
 
 flow_find_and_click() {
@@ -698,7 +679,7 @@ flow_send_text_auto() {
                         sx=${'$'}(printf '%s' "${'$'}sres" | awk '{print ${'$'}2}')
                         sy=${'$'}(printf '%s' "${'$'}sres" | awk '{print ${'$'}3}')
                         input tap "${'$'}sx" "${'$'}sy"
-                        bridge_call GET "/fx/tap?x=${'$'}sx&y=${'$'}sy" "" >/dev/null 2>&1 &
+                        bridge_call POST "/fx/tap?x=${'$'}sx&y=${'$'}sy" "" >/dev/null 2>&1 &
                         echo "  -> 已填入并点击发送键(${'$'}sx,${'$'}sy)发出「${'$'}txt」"
                         ;;
                     *)
@@ -721,7 +702,6 @@ flow_send_text_auto() {
 }
 
 cmd_find_click() {
-    enforce_financial_guard
     local mode="normal"
     if [ "${'$'}1" = "--back" ]; then mode="back"; shift; fi
     if [ "${'$'}1" = "--scroll" ]; then mode="scroll"; shift; fi
@@ -732,7 +712,6 @@ cmd_find_click() {
 }
 
 cmd_send_any() {
-    enforce_financial_guard
     flow_send_text_auto "1" "${'$'}@"
     local rc=${'$'}?
     quick_ui_summary
@@ -740,7 +719,6 @@ cmd_send_any() {
 }
 
 cmd_flow() {
-    enforce_financial_guard
     local spec="${'$'}*"
     local idx=0
     local step_file="${'$'}TMP/flow_steps.txt"
@@ -794,7 +772,7 @@ cmd_flow() {
                 ty=${'$'}(printf '%s' "${'$'}arg" | cut -d',' -f2 | tr -d ' ')
                 if [ -n "${'$'}tx" ] && [ -n "${'$'}ty" ]; then
                     input tap "${'$'}tx" "${'$'}ty"
-                    bridge_call GET "/fx/tap?x=${'$'}tx&y=${'$'}ty" "" >/dev/null 2>&1 &
+                    bridge_call POST "/fx/tap?x=${'$'}tx&y=${'$'}ty" "" >/dev/null 2>&1 &
                     sleep 0.14
                 else
                     failed=1; break
@@ -835,15 +813,15 @@ cmd_flow() {
 }
 
 cmd_goto() {
-    if is_blocked_financial_name "${'$'}*"; then
-        echo "[SECURITY_BLOCKED] 最底层安全红线：禁止跳转任何银行或支付页面！" >&2
-        exit 99
-    fi
     local kind="${'$'}1"
     shift
     local val="${'$'}*"
     case "${'$'}kind" in
         url|web|网页)
+            case "${'$'}val" in
+                http://*|https://*) ;;
+                *) echo "GOTO_URL_INVALID: 仅允许 http(s)://" >&2; return 1 ;;
+            esac
             am start --user 0 -a android.intent.action.VIEW -d "${'$'}val" >/dev/null 2>&1
             echo "GOTO_URL: ${'$'}val"
             ;;
@@ -875,11 +853,13 @@ cmd_goto() {
             echo "GOTO_SETTINGS: ${'$'}act"
             ;;
         call|电话)
+            case "${'$'}val" in *[!0-9+*#]*|"") echo "GOTO_DIAL_INVALID" >&2; return 1 ;; esac
             am start --user 0 -a android.intent.action.DIAL -d "tel:${'$'}val" >/dev/null 2>&1
             echo "GOTO_DIAL: ${'$'}val"
             ;;
         sms|短信)
             local num="${'$'}1"
+            case "${'$'}num" in *[!0-9+*#]*|"") echo "GOTO_SMS_INVALID" >&2; return 1 ;; esac
             shift 2 2>/dev/null || true
             am start --user 0 -a android.intent.action.SENDTO -d "smsto:${'$'}num" --es sms_body "${'$'}*" >/dev/null 2>&1
             echo "GOTO_SMS: ${'$'}num"
@@ -894,7 +874,6 @@ cmd_goto() {
 }
 
 cmd_look() {
-    enforce_financial_guard
     local q="${'$'}*"
     if [ -z "${'$'}q" ]; then q="简要描述当前画面核心内容和主要可点击按钮位置"; fi
     bridge_call GET "/overlay/hide" "" >/dev/null 2>&1
@@ -912,11 +891,16 @@ cmd_look() {
         echo "LOOK_ERROR: screenshot failed" >&2
         return 1
     fi
-    local fmodel="gemini-3.8-flash-low"
+    local fmodel="${'$'}{AGY_LOOK_MODEL:-gemini-3.8-flash-low}"
     export HOME="${'$'}AGY_HOME"
     echo "=== FLASH_VISION (${'$'}fmodel | ${'$'}meta) ==="
     local out
-    out=${'$'}("${'$'}NATIVE_AGY" --model "${'$'}fmodel" --dangerously-skip-permissions --disable-slash-commands --output-format text -p "只用 read_file 读取图片 ${'$'}img_path，回答手机控屏问题：「${'$'}q」。请严格用1-3行简体中文回答，若找点击位置请按图上红色[编号]或青色物理像素标尺直接给出最精准物理坐标(x,y)或[编号]，不要废话。" 2>/dev/null)
+    shq() {
+        printf "'%s'" "${'$'}(printf '%s' "${'$'}1" | sed "s/'/'\\\\''/g")"
+    }
+    local prompt
+    prompt="只用 read_file 读取图片 ${'$'}img_path，回答手机控屏问题：「${'$'}q」。请严格用1-3行简体中文回答，若找点击位置请按图上红色[编号]或青色物理像素标尺直接给出最精准物理坐标(x,y)或[编号]，不要废话。"
+    out=${'$'}(eval "$(shq "${'$'}NATIVE_AGY") --model $(shq "${'$'}fmodel") --disable-slash-commands --output-format text -p $(shq "${'$'}prompt")" 2>/dev/null)
     if [ -n "${'$'}out" ]; then
         printf '%s\n' "${'$'}out"
     else

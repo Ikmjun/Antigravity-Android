@@ -525,6 +525,13 @@ internal fun isValidSha512Hex(v: String?): Boolean {
     return s.length == 128 && s.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 }
 
+/** 清单校验：sha512 必填且格式合法；binarySha512 可选，出现则必须格式合法。 */
+internal fun manifestShaValid(sha512: String?, binarySha512: String?): Boolean {
+    if (!isValidSha512Hex(sha512)) return false
+    val bin = binarySha512?.trim().orEmpty()
+    return bin.isEmpty() || isValidSha512Hex(bin)
+}
+
 /** 运行包允许的顶层条目（官方包只有 antigravity 单个二进制）。 */
 private val TAR_ALLOWED_TOP_LEVEL = setOf("antigravity")
 
@@ -588,11 +595,11 @@ fun AgySession.downloadRuntime() {        if (initializing) return
                     failDownload("清单失败：清单里没有下载地址")
                     return@Thread
                 }
-                // 清单必须同时给出合法的压缩包与二进制 sha512，否则不下载/不安装
+                // 压缩包 sha512 必填；binarySha512 可选（官方清单只有 sha512），出现则必须合法
                 val expect = obj.optString("sha512").trim()
                 val expectBinSha = obj.optString("binarySha512").trim()
-                if (!isValidSha512Hex(expect) || !isValidSha512Hex(expectBinSha)) {
-                    failDownload("清单校验失败：缺少有效的 sha512 / binarySha512")
+                if (!manifestShaValid(expect, expectBinSha)) {
+                    failDownload("清单校验失败：缺少有效的 sha512，或 binarySha512 格式非法")
                     return@Thread
                 }
 
@@ -745,12 +752,14 @@ fun AgySession.downloadRuntime() {        if (initializing) return
                     failDownload("校验失败：解包产物不存在或大小异常（${binSize} 字节）")
                     return@Thread
                 }
-                main.post { initLog = "校验二进制 sha512…" }
-                val actualBinSha = sha512OfPath(extracted)
-                if (!actualBinSha.equals(expectBinSha, ignoreCase = true)) {
-                    cleanupTmpDir()
-                    failDownload("校验失败：二进制 sha512 不匹配（期望 ${expectBinSha.take(12)}… 实际 ${actualBinSha.take(12)}…）")
-                    return@Thread
+                if (expectBinSha.isNotEmpty()) {
+                    main.post { initLog = "校验二进制 sha512…" }
+                    val actualBinSha = sha512OfPath(extracted)
+                    if (!actualBinSha.equals(expectBinSha, ignoreCase = true)) {
+                        cleanupTmpDir()
+                        failDownload("校验失败：二进制 sha512 不匹配（期望 ${expectBinSha.take(12)}… 实际 ${actualBinSha.take(12)}…）")
+                        return@Thread
+                    }
                 }
 
                 // 6. 备份旧版本并安装（失败回滚）

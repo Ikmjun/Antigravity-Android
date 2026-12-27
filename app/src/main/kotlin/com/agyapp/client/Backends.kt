@@ -230,6 +230,14 @@ object Backends {
 
     fun builtinSpecs(): List<BackendSpec> = listOf(agySpec(), openAiSpec()) + ACP_PRESETS
 
+    internal fun isValidBackendId(id: String): Boolean =
+        id.isNotBlank() && !id.contains("..") && Regex("^[A-Za-z0-9._-]+$").matches(id)
+
+    internal fun isValidBackendCommand(cmd: String): Boolean =
+        cmd.isNotBlank() && cmd.all { it.isLetterOrDigit() || it == '/' || it == '.' || it == '_' || it == '-' }
+
+    private val ENV_VALUE_RE = Regex("^[A-Za-z0-9_\\-.:/=]*$")
+
     fun customSpecs(ctx: Context): List<BackendSpec> {
         val raw = ctx.getSharedPreferences(PREFS, 0).getString(KEY_CUSTOM, null) ?: return emptyList()
         return runCatching {
@@ -240,7 +248,7 @@ object Backends {
                     val id = o.optString("id")
                     val label = o.optString("label")
                     val cmd = o.optString("command")
-                    if (id.isBlank() || label.isBlank() || cmd.isBlank()) continue
+                    if (!isValidBackendId(id) || label.isBlank() || !isValidBackendCommand(cmd)) continue
                     val args = o.optJSONArray("args")?.let { a -> (0 until a.length()).map { a.optString(it) } }
                         ?: emptyList()
                     add(
@@ -312,8 +320,21 @@ object Backends {
      */
     fun homeDir(spec: BackendSpec): String {
         if (spec.id == DEFAULT_ID) return RuntimeEnv.homeDir()
+        if (!isValidBackendId(spec.id)) {
+            return File(RuntimeEnv.agyRoot(), "backends/invalid/home").absolutePath
+        }
         if (spec.viaLinux) return "/root/.agyapp-backends/${spec.id}"
-        return File(RuntimeEnv.agyRoot(), "backends/${spec.id}/home").absolutePath
+        val root = runCatching { File(RuntimeEnv.agyRoot(), "backends").canonicalFile }.getOrNull()
+            ?: File(RuntimeEnv.agyRoot(), "backends")
+        val dir = File(root, "${spec.id}/home")
+        val canonical = runCatching { dir.canonicalFile }.getOrNull()
+            ?: return File(root, "invalid").absolutePath
+        val rootPath = root.path
+        return if (canonical.path == rootPath || canonical.path.startsWith(rootPath + File.separator)) {
+            canonical.path
+        } else {
+            File(root, "invalid").absolutePath
+        }
     }
 
     // ---------- Linux 环境执行器 ----------
@@ -429,14 +450,15 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
     /** 命令是否真的能跑：绝对路径看可执行位；裸命令名用 sh -c command -v 查 PATH（linux 后端在 chroot 里查）。 */
     fun probe(ctx: Context, spec: BackendSpec): Boolean {
         if (spec.id == OPENAI_ID) return openAiConfig(ctx).configured
+        if (!spec.builtin && !isValidBackendCommand(spec.command)) return false
         if (spec.viaLinux) {
             val runner = ensureLinuxRunner(ctx)
-            val shCmd = "command -v " + spec.command + " 2>/dev/null"
+            val shCmd = "command -v " + shq(spec.command) + " 2>/dev/null"
             val p = runCatching {
                 RuntimeEnv.exec("/system/bin/sh ${shq(runner)} ${shq(spec.id)} sh -c ${shq(shCmd)}")
             }.getOrNull() ?: return false
-            val out = runCatching { p.inputStream.bufferedReader().readText().trim() }.getOrDefault("")
-            runCatching { p.waitFor() }
+            val (_, rawOut) = drainProcess(p, 8000L)
+            val out = rawOut.trim()
             return out.lineSequence().any { it.trim().startsWith("/") }
         }
         if (spec.command.startsWith("/")) return runCatching { File(spec.command).canExecute() }.getOrDefault(false)
@@ -444,9 +466,8 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
         val path = pathFor(home)
         val p = runCatching { RuntimeEnv.exec("PATH=${shq(path)} command -v ${shq(spec.command)} 2>/dev/null") }
             .getOrNull() ?: return false
-        val out = runCatching { p.inputStream.bufferedReader().readText().trim() }.getOrDefault("")
-        runCatching { p.waitFor() }
-        return out.startsWith("/")
+        val (_, rawOut) = drainProcess(p, 5000L)
+        return rawOut.trim().startsWith("/")
     }
 
     /** host 后端的 PATH：先各后端 HOME 下的本地 bin（npm -g 常见落点），再内置运行时目录，最后系统目录。 */
@@ -498,20 +519,30 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
                 val p = RuntimeEnv.exec(cmd)
                 val tail = ArrayDeque<String>()
                 var lastEmit = 0L
-                p.inputStream.bufferedReader().forEachLine { raw ->
-                    val t = raw.trim().replace(Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]"), "")
-                    if (t.isNotEmpty()) {
-                        tail.addLast(t)
-                        if (tail.size > 40) tail.removeFirst()
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmit > 300L) {
-                            lastEmit = now
-                            runCatching { onProgress(t.takeLast(80)) }
+                val reader = Thread {
+                    runCatching {
+                        p.inputStream.bufferedReader().forEachLine { raw ->
+                            val t = raw.trim().replace(Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]"), "")
+                            if (t.isNotEmpty()) {
+                                tail.addLast(t)
+                                if (tail.size > 40) tail.removeFirst()
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmit > 300L) {
+                                    lastEmit = now
+                                    runCatching { onProgress(t.takeLast(80)) }
+                                }
+                            }
                         }
                     }
+                }.apply { isDaemon = true; start() }
+                val finished = runCatching { p.waitFor(600, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+                if (!finished) {
+                    runCatching { p.destroyForcibly() }
+                    reader.interrupt()
                 }
-                p.waitFor()
-                (p.exitValue() == 0) to tail.joinToString("\n").takeLast(600)
+                runCatching { reader.join(1500) }
+                val exit = if (finished) runCatching { p.exitValue() }.getOrDefault(-1) else -9
+                (exit == 0) to tail.joinToString("\n").takeLast(600)
             }.getOrElse { false to (it.message ?: "安装失败") }
             onDone(r.first, r.second)
         }.start()
@@ -600,13 +631,13 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
         }
         return runCatching {
             val p = RuntimeEnv.exec("/system/bin/sh ${shq(ensureLinuxRunner(ctx))} ${shq(spec.id)} $check >/dev/null 2>&1")
-            p.waitFor() == 0
+            drainProcess(p, 8000L).first == 0
         }.getOrDefault(false)
     }
 
     private fun cleanValue(v: String): String {
         val t = v.trim()
-        return if (t.any { it == '\n' || it == '\r' }) "" else t
+        return if (ENV_VALUE_RE.matches(t)) t else ""
     }
 
     /**
@@ -670,7 +701,9 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
         val fields = keyFields(spec) ?: return false
         val lines = fields.mapNotNull { f ->
             val v = values[f.env].orEmpty().trim()
-            if (v.isEmpty()) null else f.env + "='" + v.replace("'", "'\\''") + "'"
+            if (v.isEmpty()) null
+            else if (!ENV_VALUE_RE.matches(v)) return false
+            else f.env + "='" + v.replace("'", "'\\''") + "'"
         }
         val script = if (lines.isEmpty()) {
             "rm -f \"${'$'}HOME/.agyapp-env\""
@@ -694,34 +727,34 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
         if (spec.id == "codex") return emptyMap()
         if (spec.id == "claude") {
             val p = runCatching {
-                RuntimeEnv.exec("/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " sh -c " + shq("cat \"${'$'}HOME/.agyapp-api-key\" 2>/dev/null"))
+                RuntimeEnv.exec("/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " sh -c " + shq("cat \"\$HOME/.agyapp-api-key\" 2>/dev/null"))
             }.getOrNull() ?: return emptyMap()
-            val key = runCatching { p.inputStream.bufferedReader().readText().trim() }.getOrDefault("")
-            runCatching { p.waitFor() }
+            val (_, raw) = drainProcess(p, 5000L)
+            val key = raw.trim()
             return if (key.isEmpty()) emptyMap() else mapOf("ANTHROPIC_API_KEY" to key)
         }
-        val probe = buildString {
-            append(". \"${'$'}HOME/.agyapp-env\" 2>/dev/null; ")
-            fields.forEach { f ->
-                append("v=\"\${").append(f.env).append("}\"; ")
-                append("[ -n \"\$v\" ] && printf '%s=%s\\n' ").append(shq(f.env)).append(" \"\$v\"; ")
-            }
-            append("true")
-        }
         val p = runCatching {
-            RuntimeEnv.exec("/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " sh -c " + shq(probe))
+            RuntimeEnv.exec("/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " sh -c " + shq("cat \"\$HOME/.agyapp-env\" 2>/dev/null"))
         }.getOrNull() ?: return emptyMap()
-        val out = runCatching { p.inputStream.bufferedReader().readText() }.getOrDefault("")
-        runCatching { p.waitFor() }
+        val (_, out) = drainProcess(p, 5000L)
+        val allowed = fields.map { it.env }.toSet()
         val map = linkedMapOf<String, String>()
         out.lines().forEach { line ->
             val i = line.indexOf('=')
-            if (i > 0) map[line.substring(0, i).trim()] = line.substring(i + 1)
+            if (i <= 0) return@forEach
+            val k = line.substring(0, i).trim()
+            if (k !in allowed) return@forEach
+            var v = line.substring(i + 1).trim()
+            if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) {
+                v = v.substring(1, v.length - 1).replace("'\\''", "'")
+            } else if (v.length >= 2 && v.startsWith("\"") && v.endsWith("\"")) {
+                v = v.substring(1, v.length - 1)
+            }
+            if (v.isNotEmpty()) map[k] = v
         }
         return map
     }
 
-    /** Claude 是否已有 setup-token 长效 OAuth token 落盘。 */
     fun claudeOAuthReady(ctx: Context, spec: BackendSpec): Boolean {
         val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return false
         return runCatching {
@@ -739,15 +772,22 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
     }
 
     @Volatile private var loginProc: Process? = null
+    @Volatile private var loginPidFile: String = ""
 
-    /** 结束当前登录进程（关闭弹窗时调用）。 */
+    /** 结束当前登录进程（关闭弹窗时调用）：只杀本次记录的登录进程及进程组，不再全机 pkill -f。 */
     fun stopLogin() {
-        runCatching { loginProc?.destroy() }
+        val p = loginProc
         loginProc = null
-        // 用 [c]odex 写法避免 pkill 自身的 sh 命令行被同一模式匹配到
-        runCatching {
-            RuntimeEnv.exec("pkill -9 -f '[c]odex login' 2>/dev/null; pkill -9 -f '[s]etup-token' 2>/dev/null").waitFor()
+        runCatching { p?.destroyForcibly() }
+        val pidFile = loginPidFile
+        loginPidFile = ""
+        val pid = runCatching { File(pidFile).readText().trim().toIntOrNull() }.getOrNull()
+        if (pid != null && pid > 1) {
+            runCatching {
+                RuntimeEnv.exec("kill -9 -$pid 2>/dev/null; kill -9 $pid 2>/dev/null").waitFor()
+            }
         }
+        if (pidFile.isNotEmpty()) runCatching { File(pidFile).delete() }
     }
 
     /** 把弹窗里粘贴的授权码写回登录进程（Claude setup-token 用）；成功返回 true。 */
@@ -766,6 +806,10 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
     private val CLAUDE_OAUTH_TOKEN = Regex("""sk-ant-oat[A-Za-z0-9_\-]+""")
     private val CLAUDE_OAUTH_URL = Regex("""https://claude\.ai/oauth/authorize\?[A-Za-z0-9%&_=.\-]+""")
     private val LOGIN_URL = Regex("""https://[^\s"'<>]+""")
+    private val LOGIN_SECRET_RE = Regex("sk-ant-[A-Za-z0-9_\\-]+|sk-[A-Za-z0-9_\\-]+")
+
+    /** 登录输出回调前遮蔽 API Key / OAuth token 片段。 */
+    internal fun maskLoginSecrets(s: String): String = LOGIN_SECRET_RE.replace(s, "***")
 
     /**
      * 启动后端登录进程（在 agy 独立 Linux 环境里跑浏览器/OAuth 登录），输出行回调给 UI。
@@ -782,24 +826,30 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
     ): Process? {
         val runner = runCatching { ensureLinuxRunner(ctx) }.getOrNull() ?: return null
         if (spec.id == "codex") {
-            val cmd = "/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " codex login"
+            val pidFile = File(ctx.cacheDir, "login_codex.pid").absolutePath
+            runCatching { File(pidFile).delete() }
+            val inner = "/system/bin/sh " + shq(runner) + " " + shq(spec.id) + " codex login"
+            val cmd = "echo \$\$ > " + shq(pidFile) + "; exec " + inner
             return runCatching {
                 val p = RuntimeEnv.exec(cmd)
                 loginProc = p
+                loginPidFile = pidFile
                 Thread {
                     var urlSent = false
                     runCatching {
                         p.inputStream.bufferedReader().forEachLine { line ->
-                            onLine(line)
+                            onLine(maskLoginSecrets(line))
                             if (!urlSent) {
                                 LOGIN_URL.find(line)?.value?.let { u ->
                                     urlSent = true
-                                    onUrl(u.trimEnd('.', ',', ')', ']', '\''))
+                                    onUrl(maskLoginSecrets(u.trimEnd('.', ',', ')', ']', '\'')))
                                 }
                             }
                         }
                     }
-                    val code = runCatching { p.waitFor() }.getOrDefault(-1)
+                    val finished = runCatching { p.waitFor(15, java.util.concurrent.TimeUnit.MINUTES) }.getOrDefault(false)
+                    if (!finished) runCatching { p.destroyForcibly() }
+                    val code = if (finished) runCatching { p.exitValue() }.getOrDefault(-1) else -9
                     if (loginProc === p) loginProc = null
                     onExit(code)
                 }.start()
@@ -813,11 +863,15 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
             "cli=\"\$pkg/node_modules/@anthropic-ai/claude-agent-sdk/cli.js\"; " +
             "[ -f \"\$cli\" ] || { echo \"找不到 Claude setup-token 组件：\$cli\"; exit 127; }; " +
             "exec node \"\$cli\" setup-token"
-        val cmd = "exec " + listOf(pty.absolutePath, "/system/bin/sh", runner, spec.id, "sh", "-c", script)
+        val pidFile = File(ctx.cacheDir, "login_claude.pid").absolutePath
+        runCatching { File(pidFile).delete() }
+        val inner = listOf(pty.absolutePath, "/system/bin/sh", runner, spec.id, "sh", "-c", script)
             .joinToString(" ") { shq(it) }
+        val cmd = "echo \$\$ > " + shq(pidFile) + "; exec " + inner
         return runCatching {
             val p = RuntimeEnv.exec(cmd)
             loginProc = p
+            loginPidFile = pidFile
             Thread {
                 val compact = StringBuilder()
                 var saved = false
@@ -829,7 +883,7 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
                         val n = inp.read(buf)
                         if (n <= 0) break
                         val chunk = ANSI_CSI.replace(String(buf, 0, n), "")
-                        chunk.split('\n').forEach { ln -> if (ln.isNotBlank()) onLine(ln.trimEnd('\r')) }
+                        chunk.split('\n').forEach { ln -> if (ln.isNotBlank()) onLine(maskLoginSecrets(ln.trimEnd('\r'))) }
                         compact.append(chunk)
                         if (compact.length > 24000) compact.delete(0, compact.length - 12000)
                         // 终端会在 80 列处折行：去掉换行再匹配 URL / token
@@ -847,7 +901,9 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
                         }
                     }
                 }
-                val code = runCatching { p.waitFor() }.getOrDefault(-1)
+                val finished = runCatching { p.waitFor(15, java.util.concurrent.TimeUnit.MINUTES) }.getOrDefault(false)
+                if (!finished) runCatching { p.destroyForcibly() }
+                val code = if (finished) runCatching { p.exitValue() }.getOrDefault(-1) else -9
                 if (!saved) {
                     val flat = compact.toString().replace("\r", "").replace("\n", "")
                     CLAUDE_OAUTH_TOKEN.find(flat)?.let { m ->

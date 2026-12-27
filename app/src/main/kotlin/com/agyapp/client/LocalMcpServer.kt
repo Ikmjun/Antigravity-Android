@@ -14,8 +14,11 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -28,13 +31,15 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 /** 纯函数：校验本机 MCP 请求携带的 token（空 expected 一律拒绝）。 */
 internal fun mcpTokenOk(headerValue: String?, expected: String): Boolean =
-    headerValue != null && expected.isNotEmpty() && headerValue == expected
+    headerValue != null && expected.isNotEmpty() &&
+        MessageDigest.isEqual(headerValue.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))
 
 internal object LocalMcpServer {
     private const val TAG = "agy-mcp"
     private const val SERVER_NAME = "agyapp-cards"
     private const val TOOL_NAME = "render_cards"
     const val TOKEN_HEADER = "X-Agy-Token"
+    private const val MAX_BODY_BYTES = 2 * 1024 * 1024
 
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile var port: Int = 0
@@ -62,16 +67,17 @@ internal object LocalMcpServer {
         "phone_clipboard_get", "phone_clipboard_set",
     )
 
-    /** 需要用户确认的写类工具。 */
-    fun requiresApproval(toolName: String): Boolean =
-        toolName == "run_command" || toolName == "write_file" ||
-            toolName == "phone_tap" || toolName == "phone_swipe" ||
-            toolName == "phone_input_text" || toolName == "phone_clipboard_set"
+    /** 需要用户确认的写类工具（单一来源）。 */
+    val WRITE_TOOLS: Set<String> = setOf(
+        "run_command", "write_file", "edit_file", "terminal_job",
+        "phone_tap", "phone_swipe", "phone_input_text", "phone_clipboard_set",
+    )
+
+    fun requiresApproval(toolName: String): Boolean = toolName in WRITE_TOOLS
 
     /** 测试用审批钩子；非空时绕过 Compose/Handler，直接返回是否允许。 */
-    @Volatile var approvalHook: ((String, String) -> Boolean)? = null
+    @Volatile internal var approvalHook: ((String, String) -> Boolean)? = null
 
-    private val approvalLock = Any()
     private val approvalSeq = AtomicInteger(1000)
 
     /** ACP session/new 里注册本机 MCP 服务器的参数结构（带上 token 请求头）。 */
@@ -93,12 +99,12 @@ internal object LocalMcpServer {
         "write_file" -> {
             val path = args.optString("path").ifBlank { "(未指定路径)" }
             val content = args.optString("content")
-            "$path（${content.length} 字）\n" + content.take(300)
+            "$path（${content.length} 字）\n$content"
         }
         "edit_file" -> {
             val path = args.optString("path").ifBlank { "(未指定路径)" }
             val old = args.optString("old_text")
-            "$path（替换 ${old.length} 字）\n" + old.take(200)
+            "$path（替换 ${old.length} 字）\n$old"
         }
         "terminal_job" -> {
             val action = args.optString("action").ifBlank { "(空操作)" }
@@ -123,7 +129,7 @@ internal object LocalMcpServer {
         args: JSONObject,
         agy: AgySession?,
         target: Session?,
-    ): Boolean = synchronized(approvalLock) {
+    ): Boolean {
         val detail = approvalDetail(toolName, args)
         approvalHook?.let { return it(toolName, detail) }
         val app = AppCtx.get() as? AgyApp ?: return false
@@ -135,6 +141,7 @@ internal object LocalMcpServer {
         if (effPerm == "always-proceed" || policy.isAutoAllowed(toolName)) return true
         val latch = CountDownLatch(1)
         val verdict = AtomicBoolean(false)
+        val finished = AtomicBoolean(false)
         val req = PermRequest(
             requestId = -approvalSeq.incrementAndGet(),
             tool = toolName,
@@ -146,8 +153,19 @@ internal object LocalMcpServer {
             },
         )
         val main = Handler(Looper.getMainLooper())
-        main.post { session.updatePendingPerm(req) }
-        val decided = latch.await(120, TimeUnit.SECONDS)
+        val show = object : Runnable {
+            override fun run() {
+                if (finished.get()) return
+                if (session.pendingPerm == null) {
+                    session.updatePendingPerm(req)
+                } else {
+                    main.postDelayed(this, 150L)
+                }
+            }
+        }
+        main.post(show)
+        val decided = runCatching { latch.await(120, TimeUnit.SECONDS) }.getOrDefault(false)
+        finished.set(true)
         if (!decided) {
             main.post { if (session.pendingPerm?.requestId == req.requestId) session.updatePendingPerm(null) }
             return false
@@ -155,9 +173,8 @@ internal object LocalMcpServer {
         return verdict.get()
     }
 
-    /** 纯函数：主循环里需要审批的危险工具。 */
-    internal fun toolNeedsApproval(name: String): Boolean =
-        name == "run_command" || name == "write_file" || name == "edit_file" || name == "terminal_job"
+    /** 纯函数：主循环里需要审批的危险工具（与 WRITE_TOOLS 同一张表）。 */
+    internal fun toolNeedsApproval(name: String): Boolean = name in WRITE_TOOLS
 
     /** 纯函数：当前会话权限不是「完全权限」时，危险工具才需要走审批。 */
     internal fun shouldApproveTool(sessionPermission: String?, toolName: String): Boolean =
@@ -292,23 +309,33 @@ internal object LocalMcpServer {
             val blocked = a11y == "[SECURITY_BLOCKED]"
             return toolResult(if (blocked) a11y else a11y.take(8000), blocked)
         }
+        val dir = File("/data/local/tmp/eta").apply { mkdirs() }
+        val tmp = runCatching { File.createTempFile("agy_mcp_ui_", ".xml", dir) }.getOrNull()
+            ?: return toolResult("无法创建临时文件", true)
+        runCatching { tmp.delete() }
+        val tmpPath = tmp.absolutePath
         val out = runSuDirect(
-            "uiautomator dump /data/local/tmp/agy_mcp_ui.xml >/dev/null 2>&1; cat /data/local/tmp/agy_mcp_ui.xml 2>/dev/null",
+            "uiautomator dump ${shq(tmpPath)} >/dev/null 2>&1; cat ${shq(tmpPath)} 2>/dev/null; rm -f ${shq(tmpPath)}",
             20L,
         )
+        runCatching { tmp.delete() }
         if (out.isBlank()) return toolResult("无法获取 UI 树：无障碍服务未开启且 uiautomator dump 失败", true)
         return toolResult(summarizeUiXml(out).take(8000), false)
     }
 
     private fun phoneScreenshot(): JSONObject {
-        val path = "/data/local/tmp/agy_mcp_shot.png"
-        val out = runSuDirect("screencap -p $path 2>&1", 15L)
+        val dir = File("/data/local/tmp/eta").apply { mkdirs() }
+        val tmp = runCatching { File.createTempFile("agy_mcp_shot_", ".png", dir) }.getOrNull()
+            ?: return toolResult("无法创建临时文件", true)
+        runCatching { tmp.delete() }
+        val path = tmp.absolutePath
+        val out = runSuDirect("screencap -p ${shq(path)} 2>&1", 15L)
         val f = File(path)
         val bytes = if (f.isFile) runCatching { f.readBytes() }.getOrNull() else null
+        runCatching { f.delete() }
         if (bytes == null || bytes.isEmpty()) {
             return toolResult("截图失败：${out.trim().take(200).ifBlank { "未生成文件" }}", true)
         }
-        runCatching { f.delete() }
         val content = JSONArray()
         content.put(
             JSONObject().put("type", "image")
@@ -319,6 +346,7 @@ internal object LocalMcpServer {
     }
 
     private fun phoneInputText(text: String): JSONObject {
+        if (text.any { it.isISOControl() }) return toolResult("文本包含控制字符，拒绝输入", true)
         val svc = AgyAccessibilityService.instance
         if (svc != null) {
             val found = runCatching { svc.findNode("", "edit", false) }.getOrDefault("NOT_FOUND")
@@ -331,7 +359,7 @@ internal object LocalMcpServer {
                 }
             }
         }
-        val escaped = text.replace(" ", "%s")
+        val escaped = text.replace("%", "%s").replace(" ", "%s")
         val out = runSuDirect("input text ${shq(escaped)} 2>&1", 10L)
         val failed = out.contains("Exception") || out.contains("Error") || out.contains("error")
         return toolResult(if (out.isBlank()) "已输入文本" else out.trim().take(200), failed)
@@ -374,13 +402,14 @@ internal object LocalMcpServer {
         "phone_tap" -> {
             val x = args.opt("x")?.toString()?.toFloatOrNull()
             val y = args.opt("y")?.toString()?.toFloatOrNull()
-            if (x == null || y == null) {
-                toolResult("缺少 x 或 y 参数", true)
+            if (x == null || y == null || !x.isFinite() || !y.isFinite() || x !in 0f..4096f || y !in 0f..4096f) {
+                toolResult("坐标参数缺失或超出范围（0..4096）", true)
             } else {
                 val xi = x.toInt()
                 val yi = y.toInt()
                 val out = runSuDirect("input tap $xi $yi 2>&1", 10L)
-                toolResult(if (out.isBlank()) "已点击 ($xi, $yi)" else out.trim().take(200), false)
+                val failed = out.contains("Error") || out.contains("Exception") || out.contains("error")
+                toolResult(if (out.isBlank()) "已点击 ($xi, $yi)" else out.trim().take(200), failed)
             }
         }
         "phone_swipe" -> {
@@ -388,12 +417,14 @@ internal object LocalMcpServer {
             val y1 = args.opt("y1")?.toString()?.toFloatOrNull()
             val x2 = args.opt("x2")?.toString()?.toFloatOrNull()
             val y2 = args.opt("y2")?.toString()?.toFloatOrNull()
-            if (x1 == null || y1 == null || x2 == null || y2 == null) {
-                toolResult("缺少 x1 / y1 / x2 / y2 参数", true)
+            val arr = listOf(x1, y1, x2, y2)
+            if (arr.any { it == null || !it.isFinite() || it !in 0f..4096f }) {
+                toolResult("坐标参数缺失或超出范围（0..4096）", true)
             } else {
                 val dur = args.optInt("durationMs", 300).coerceIn(50, 3000)
-                val out = runSuDirect("input swipe ${x1.toInt()} ${y1.toInt()} ${x2.toInt()} ${y2.toInt()} $dur 2>&1", 10L)
-                toolResult(if (out.isBlank()) "已滑动" else out.trim().take(200), false)
+                val out = runSuDirect("input swipe ${x1!!.toInt()} ${y1!!.toInt()} ${x2!!.toInt()} ${y2!!.toInt()} $dur 2>&1", 10L)
+                val failed = out.contains("Error") || out.contains("Exception") || out.contains("error")
+                toolResult(if (out.isBlank()) "已滑动" else out.trim().take(200), failed)
             }
         }
         "phone_input_text" -> {
@@ -405,56 +436,93 @@ internal object LocalMcpServer {
         else -> toolResult("未知手机工具：$name", true)
     }
 
+    @Volatile private var connPool: ExecutorService? = null
+
     @Synchronized
     fun ensureStarted(): Int {
         if (port > 0) return port
         runCatching {
-            if (token.isEmpty()) token = newToken()
             val ss = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
             serverSocket = ss
+            token = newToken()
             port = ss.localPort
+            val pool = Executors.newFixedThreadPool(4) { r ->
+                Thread(r, "agy-mcp-conn").apply { isDaemon = true }
+            }
+            connPool = pool
             Thread({
                 while (!ss.isClosed) {
                     val sock = runCatching { ss.accept() }.getOrNull() ?: break
-                    Thread({
-                        runCatching { sock.use { handle(it) } }
-                    }, "agy-mcp-conn").apply { isDaemon = true }.start()
+                    runCatching { pool.execute { runCatching { sock.use { handle(it) } } } }
+                        .onFailure { runCatching { sock.close() } }
                 }
             }, "agy-mcp").apply { isDaemon = true }.start()
+        }.onFailure {
+            port = 0
+            token = ""
+            runCatching { connPool?.shutdownNow() }
+            connPool = null
+            runCatching { serverSocket?.close() }
+            serverSocket = null
         }
         return port
     }
+
+    private class HeaderTooLarge : Exception()
 
     private fun handle(sock: Socket) {
         sock.soTimeout = 15000
         val ins = sock.getInputStream()
         val out = sock.getOutputStream()
-        val headerText = readHeaders(ins) ?: return
+        val headerText = try {
+            readHeaders(ins)
+        } catch (e: HeaderTooLarge) {
+            respond(out, 431, "{\"error\":\"header too large\"}")
+            return
+        } ?: return
         val headerLines = headerText.split("\r\n")
+        val reqLine = headerLines.firstOrNull().orEmpty()
+        val reqParts = reqLine.split(" ")
+        if (reqParts.size < 2) {
+            respond(out, 400, "{\"error\":\"bad request\"}")
+            return
+        }
+        val method = reqParts[0].uppercase()
+        val target = reqParts[1]
+        val path = target.substringBefore('?')
+        if (path != "/mcp") {
+            respond(out, 404, "{\"error\":\"not found\"}")
+            return
+        }
+        if (method != "POST") {
+            respond(out, 405, "{\"error\":\"method not allowed\"}")
+            return
+        }
         var contentLen = 0
         var tokenHeader: String? = null
+        var duplicateToken = false
         for (line in headerLines.drop(1)) {
             val c = line.indexOf(':')
             if (c > 0) {
                 val key = line.substring(0, c).trim()
                 val value = line.substring(c + 1).trim()
                 if (key.equals("content-length", true)) {
-                    contentLen = value.toIntOrNull()?.coerceIn(0, 2 * 1024 * 1024) ?: 0
+                    val cl = value.toIntOrNull()
+                    if (cl == null || cl < 0) {
+                        respond(out, 400, "{\"error\":\"bad content-length\"}")
+                        return
+                    }
+                    if (cl > MAX_BODY_BYTES) {
+                        respond(out, 413, "{\"error\":\"payload too large\"}")
+                        return
+                    }
+                    contentLen = cl
                 } else if (key.equals(TOKEN_HEADER, true)) {
-                    tokenHeader = value
+                    if (tokenHeader != null) duplicateToken = true else tokenHeader = value
                 }
             }
         }
-        if (tokenHeader == null) {
-            // 兼容 query 参数：POST /mcp?token=xxx
-            val reqLine = headerLines.firstOrNull().orEmpty()
-            val query = reqLine.substringAfter('?', "").substringBefore(' ')
-            query.split('&').forEach { kv ->
-                val k = kv.substringBefore('=', "")
-                if (k == "token") tokenHeader = kv.substringAfter('=', "")
-            }
-        }
-        if (!mcpTokenOk(tokenHeader, token)) {
+        if (duplicateToken || !mcpTokenOk(tokenHeader, token)) {
             respond(out, 403, "{\"error\":\"forbidden\"}")
             return
         }
@@ -468,7 +536,9 @@ internal object LocalMcpServer {
     }
 
     private fun handleRpc(body: String): String? {
-        val req = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val req = runCatching { JSONObject(body) }.getOrNull()
+            ?: return JSONObject().put("jsonrpc", "2.0").put("id", JSONObject.NULL)
+                .put("error", JSONObject().put("code", -32700).put("message", "parse error")).toString()
         val id = req.opt("id")
         val method = req.optString("method")
         // 通知（无 id）：不回 body
@@ -580,11 +650,18 @@ internal object LocalMcpServer {
         val reason = when (code) {
             200 -> "OK"
             202 -> "Accepted"
+            400 -> "Bad Request"
             403 -> "Forbidden"
+            404 -> "Not Found"
+            405 -> "Method Not Allowed"
+            413 -> "Payload Too Large"
+            431 -> "Request Header Fields Too Large"
+            500 -> "Internal Server Error"
             else -> "Error"
         }
         val head = "HTTP/1.1 $code $reason\r\n" +
             "Content-Type: application/json; charset=utf-8\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
             "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
         runCatching {
             out.write(head.toByteArray(Charsets.UTF_8))
@@ -595,17 +672,24 @@ internal object LocalMcpServer {
 
     private fun readHeaders(ins: InputStream): String? {
         val buf = ByteArrayOutputStream()
-        while (true) {
+        var state = 0
+        while (buf.size() <= 32768) {
             val b = ins.read()
             if (b < 0) return null
             buf.write(b)
-            val a = buf.toByteArray()
-            val n = a.size
-            if (n >= 4 && a[n - 4] == 13.toByte() && a[n - 3] == 10.toByte() && a[n - 2] == 13.toByte() && a[n - 1] == 10.toByte()) {
-                return String(a, 0, n - 4, Charsets.UTF_8)
+            state = when (state) {
+                0 -> if (b == 13) 1 else 0
+                1 -> if (b == 10) 2 else if (b == 13) 1 else 0
+                2 -> if (b == 13) 3 else 0
+                3 -> if (b == 10) 4 else if (b == 13) 1 else 0
+                else -> 0
             }
-            if (n > 32768) return null
+            if (state == 4) {
+                val a = buf.toByteArray()
+                return String(a, 0, a.size - 4, Charsets.UTF_8)
+            }
         }
+        throw HeaderTooLarge()
     }
 
     private fun readExact(ins: InputStream, n: Int): ByteArray {

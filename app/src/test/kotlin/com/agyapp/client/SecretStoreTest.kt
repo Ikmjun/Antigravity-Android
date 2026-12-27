@@ -19,10 +19,11 @@ class SecretStoreTest {
     }
 
     @Test
-    fun encrypt_fallsBackToPlainWhenKeystoreUnavailable() {
-        // JVM 单测无 Android Keystore，加密失败按约定回落明文
+    fun encrypt_returnsNullWhenKeystoreUnavailable() {
+        // JVM 单测无 Android Keystore：加密失败返回 null，不再回落明文
         val plain = "sk-test-123"
-        assertEquals(plain, SecretStore.encrypt(null as android.content.Context?, plain))
+        assertNull(SecretStore.encrypt(null as android.content.Context?, plain))
+        assertEquals("", SecretStore.encrypt(null as android.content.Context?, ""))
     }
 
     @Test
@@ -32,8 +33,9 @@ class SecretStoreTest {
     }
 
     @Test
-    fun decrypt_corruptEncryptedReturnsEmpty() {
-        assertEquals("", SecretStore.decrypt(null as android.content.Context?, "enc1:abc"))
-        assertEquals("", SecretStore.decrypt(null as android.content.Context?, "enc1:"))
+    fun decrypt_malformedPrefixFallsBackToOriginal() {
+        // 短/非 base64 的 enc1: 前缀更像用户明文，原样返回而不是当密文失败清空
+        assertEquals("enc1:abc", SecretStore.decrypt(null as android.content.Context?, "enc1:abc"))
+        assertEquals("enc1:", SecretStore.decrypt(null as android.content.Context?, "enc1:"))
     }
 }

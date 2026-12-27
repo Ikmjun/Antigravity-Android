@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -22,6 +23,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -43,7 +45,9 @@ class PhoneBridgeServer(
     private val token: String = ByteArray(16).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
     private val main = Handler(Looper.getMainLooper())
-    private val pool: ExecutorService = Executors.newCachedThreadPool()
+    private val pool: ExecutorService = Executors.newFixedThreadPool(8) { r ->
+        Thread(r, "agy-bridge-conn").apply { isDaemon = true }
+    }
     private val overlay = OverlayController(context)
 
     @Volatile
@@ -65,7 +69,12 @@ class PhoneBridgeServer(
                 main.post { onPortReady(ss.localPort) }
                 while (running && !ss.isClosed) {
                     val sock = runCatching { ss.accept() }.getOrNull() ?: break
-                    pool.execute { handle(sock) }
+                    pool.execute {
+                        runCatching { handle(sock) }.onFailure { e ->
+                            Log.w("agy-bridge", "handle failed", e)
+                            runCatching { writeHttp(sock, 500, "INTERNAL_ERROR") }
+                        }
+                    }
                 }
             }
             running = false
@@ -81,6 +90,8 @@ class PhoneBridgeServer(
         activePort = 0
     }
 
+    // 注意：bridge.env 会被 Linux 后端 chroot 通过 /usr/local/lib/agyapp/host 挂载读取，
+    // 不修改它的权限与 bind 结构（见 Backends.runnerScript）。
     private fun writeEnvFile(port: Int, tok: String) {
         val env = File(context.filesDir, "bridge.env")
         env.writeText("BRIDGE_PORT=$port\nBRIDGE_TOKEN=$tok\n")
@@ -115,8 +126,19 @@ class PhoneBridgeServer(
                 if (k == "content-length") contentLen = v.toIntOrNull()?.coerceIn(0, 2 * 1024 * 1024) ?: 0
             }
 
-            if (reqToken != token) {
+            if (token.isEmpty() || !MessageDigest.isEqual(
+                    reqToken.toByteArray(Charsets.UTF_8), token.toByteArray(Charsets.UTF_8),
+                )
+            ) {
                 writeHttp(s, 403, "Forbidden")
+                return
+            }
+            if (path !in ALLOWED_PATHS) {
+                writeHttp(s, 404, "NOT_FOUND")
+                return
+            }
+            if (requiresPost(path) && method != "POST") {
+                writeHttp(s, 405, "METHOD_NOT_ALLOWED")
                 return
             }
 
@@ -139,7 +161,7 @@ class PhoneBridgeServer(
 
             "/wait_change" -> {
                 val prev = query["sig"].orEmpty()
-                val maxMs = query["max"]?.toLongOrNull() ?: 850L
+                val maxMs = (query["max"]?.toLongOrNull() ?: 850L).coerceIn(50L, 5000L)
                 val changed = AgyAccessibilityService.waitChange(prev, maxMs)
                 200 to if (changed) "CHANGED" else "TIMEOUT"
             }
@@ -159,11 +181,13 @@ class PhoneBridgeServer(
                 if (a11yText.isNotEmpty()) return 200 to a11yText
                 val vhPath = query["vh"].orEmpty()
                 if (vhPath.isNotEmpty()) {
+                    if (!isAllowedReadPath(vhPath)) return 403 to "FORBIDDEN_PATH"
                     val vhOut = parseViewHierarchyFile(File(vhPath), pkg)
                     if (vhOut.isNotEmpty()) return 200 to vhOut
                 }
                 val srcPath = query["src"].orEmpty()
                 if (srcPath.isNotEmpty()) {
+                    if (!isAllowedReadPath(srcPath)) return 403 to "FORBIDDEN_PATH"
                     val ocrNodes = OcrFallback.recognizeNodes(srcPath, pkg, context)
                     if (ocrNodes.isNotEmpty()) {
                         val combinedText = ocrNodes.joinToString(" ") { it.text }
@@ -239,6 +263,7 @@ class PhoneBridgeServer(
                 val src = query["src"].orEmpty().ifEmpty {
                     File(context.cacheDir, "screen_raw.png").absolutePath
                 }
+                if (!isAllowedReadPath(src)) return 403 to "FORBIDDEN_PATH"
                 200 to compressScreen(src, som)
             }
 
@@ -255,15 +280,15 @@ class PhoneBridgeServer(
             "/fx/tap" -> {
                 val x = query["x"]?.toFloatOrNull()
                 val y = query["y"]?.toFloatOrNull()
-                if (x != null && y != null) overlay.showTap(x, y)
+                if (validCoord(x) && validCoord(y)) overlay.showTap(x!!, y!!)
                 200 to "ok"
             }
 
             "/fx/longpress" -> {
                 val x = query["x"]?.toFloatOrNull()
                 val y = query["y"]?.toFloatOrNull()
-                val dur = query["dur"]?.toLongOrNull() ?: 700L
-                if (x != null && y != null) overlay.showLongPress(x, y, dur)
+                val dur = (query["dur"]?.toLongOrNull() ?: 700L).coerceIn(50L, 2000L)
+                if (validCoord(x) && validCoord(y)) overlay.showLongPress(x!!, y!!, dur)
                 200 to "ok"
             }
 
@@ -272,16 +297,16 @@ class PhoneBridgeServer(
                 val y1 = query["y1"]?.toFloatOrNull()
                 val x2 = query["x2"]?.toFloatOrNull()
                 val y2 = query["y2"]?.toFloatOrNull()
-                val dur = query["dur"]?.toLongOrNull() ?: 320L
-                if (x1 != null && y1 != null && x2 != null && y2 != null) {
-                    overlay.showSwipe(x1, y1, x2, y2, dur)
+                val dur = (query["dur"]?.toLongOrNull() ?: 320L).coerceIn(50L, 2000L)
+                if (validCoord(x1) && validCoord(y1) && validCoord(x2) && validCoord(y2)) {
+                    overlay.showSwipe(x1!!, y1!!, x2!!, y2!!, dur)
                 }
                 200 to "ok"
             }
 
             "/confirm" -> {
                 val msg = body.trim().ifEmpty { "确认执行此敏感操作？" }
-                val ok = overlay.confirm(msg)
+                val ok = overlay.confirm(msg, 30L)
                 200 to if (ok) "APPROVED" else "DENIED"
             }
 
@@ -313,7 +338,9 @@ class PhoneBridgeServer(
 
             "/vdisplay/capture" -> {
                 val out = query["out"].orEmpty()
-                val ok = out.isNotEmpty() && VirtualDisplayManager.captureToFile(out)
+                if (out.isEmpty()) return 200 to "ERR"
+                if (!isAllowedCapturePath(out)) return 403 to "FORBIDDEN_PATH"
+                val ok = VirtualDisplayManager.captureToFile(out)
                 200 to if (ok) "OK" else "ERR"
             }
 
@@ -339,9 +366,9 @@ class PhoneBridgeServer(
                 val y = query["y"]?.toFloatOrNull()
                 val longPress = query["long"] == "1"
                 val displayId = VirtualDisplayManager.currentDisplayId()
-                val ok = if (x != null && y != null && displayId > 0) {
+                val ok = if (validCoord(x) && validCoord(y) && displayId > 0) {
                     val dur = if (longPress) 650L else 55L
-                    AgyAccessibilityService.current()?.gestureTap(x, y, durationMs = dur, displayId = displayId)?.ok == true
+                    AgyAccessibilityService.current()?.gestureTap(x!!, y!!, durationMs = dur, displayId = displayId)?.ok == true
                 } else false
                 200 to if (ok) "OK" else "TAP_UNSUPPORTED"
             }
@@ -351,15 +378,42 @@ class PhoneBridgeServer(
                 val y1 = query["y1"]?.toFloatOrNull()
                 val x2 = query["x2"]?.toFloatOrNull()
                 val y2 = query["y2"]?.toFloatOrNull()
-                val dur = query["dur"]?.toLongOrNull() ?: 320L
+                val dur = (query["dur"]?.toLongOrNull() ?: 320L).coerceIn(50L, 2000L)
                 val displayId = VirtualDisplayManager.currentDisplayId()
-                val ok = if (x1 != null && y1 != null && x2 != null && y2 != null && displayId > 0) {
-                    AgyAccessibilityService.current()?.gestureSwipe(x1, y1, x2, y2, durationMs = dur, displayId = displayId)?.ok == true
+                val ok = if (validCoord(x1) && validCoord(y1) && validCoord(x2) && validCoord(y2) && displayId > 0) {
+                    AgyAccessibilityService.current()?.gestureSwipe(x1!!, y1!!, x2!!, y2!!, durationMs = dur, displayId = displayId)?.ok == true
                 } else false
                 200 to if (ok) "OK" else "TAP_UNSUPPORTED"
             }
 
             else -> 404 to "NOT_FOUND"
+        }
+    }
+
+    private fun validCoord(v: Float?): Boolean =
+        v != null && v.isFinite() && v >= 0f && v <= 4096f
+
+    private fun isAllowedReadPath(raw: String): Boolean {
+        if (raw.isBlank()) return false
+        val canonical = runCatching { File(raw).canonicalPath }.getOrNull() ?: return false
+        val roots = listOf(
+            "/data/local/tmp",
+            "/sdcard/Android/data/${context.packageName}",
+            context.cacheDir.absolutePath,
+        )
+        return roots.any { root ->
+            val r = runCatching { File(root).canonicalPath }.getOrDefault(root)
+            canonical == r || canonical.startsWith(r.trimEnd('/') + "/")
+        }
+    }
+
+    private fun isAllowedCapturePath(raw: String): Boolean {
+        if (raw.isBlank()) return false
+        val canonical = runCatching { File(raw).canonicalPath }.getOrNull() ?: return false
+        val roots = listOf("/data/local/tmp", context.cacheDir.absolutePath)
+        return roots.any { root ->
+            val r = runCatching { File(root).canonicalPath }.getOrDefault(root)
+            canonical == r || canonical.startsWith(r.trimEnd('/') + "/")
         }
     }
 
@@ -386,38 +440,28 @@ class PhoneBridgeServer(
         val apps = runCatching {
             pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
         }.getOrDefault(emptyList())
-
-        var bestPkg: String? = null
-        var bestLabel = ""
-        var bestScore = 0
-        for (ri in apps) {
-            val pkg = ri.activityInfo?.packageName ?: continue
+        val entries = apps.mapNotNull { ri ->
+            val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+            if (pkg == "android" || pkg == "com.android.systemui") return@mapNotNull null
             val label = ri.loadLabel(pm)?.toString()?.trim().orEmpty()
-            val score = when {
-                label.equals(query, true) -> 100
-                label.startsWith(query, true) -> 80
-                label.contains(query, true) -> 60
-                pkg.equals(query, true) -> 90
-                pkg.contains(query, true) -> 40
-                else -> 0
-            }
-            if (score > bestScore) {
-                bestScore = score
-                bestPkg = pkg
-                bestLabel = label
-            }
+            pkg to label
         }
-        val pkg = bestPkg ?: return "NOT_FOUND"
-        if (SecurityGuard.isBlockedTarget(pkg) || SecurityGuard.isBlockedTarget(bestLabel)) {
-            return "[SECURITY_BLOCKED]"
-        }
-        return pkg
+        entries.firstOrNull { it.first.equals(query, true) }?.let { return it.first }
+        val exact = entries.filter { it.second.equals(query, true) }.map { it.first }.distinct()
+        if (exact.size == 1) return exact.first()
+        if (exact.size > 1) return "NOT_FOUND"
+        val fuzzy = entries.filter {
+            it.second.contains(query, true) || it.first.contains(query, true)
+        }.map { it.first }.distinct()
+        return if (fuzzy.size == 1) fuzzy.first() else "NOT_FOUND"
     }
 
     /**
      * 解析 dumpsys activity <pkg> 的 View Hierarchy（用于无障碍受限界面如微信/Canvas 兜底）。
      */
     private fun parseViewHierarchyFile(file: File, pkg: String): String {
+        if (!isAllowedReadPath(file.path)) return ""
+        if (pkg.isNotEmpty() && !PKG_RE.matches(pkg)) return ""
         if (!file.exists() || !file.canRead()) return ""
         val lines = runCatching { file.readLines() }.getOrNull() ?: return ""
         val block = extractActiveHierarchyLines(lines)
@@ -529,9 +573,15 @@ class PhoneBridgeServer(
     private fun compressScreen(srcPath: String, som: Boolean): String {
         val src = File(srcPath)
         if (!src.exists() || !src.canRead()) return "ERR_NO_SRC"
-        val decoded = BitmapFactory.decodeFile(src.absolutePath) ?: return "ERR_DECODE"
-        val origW = decoded.width
-        val origH = decoded.height
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(src.absolutePath, bounds)
+        val origW = bounds.outWidth
+        val origH = bounds.outHeight
+        if (origW <= 0 || origH <= 0) return "ERR_DECODE"
+        var sample = 1
+        while (max(origW, origH) / (sample * 2) >= 1440) sample *= 2
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = BitmapFactory.decodeFile(src.absolutePath, decodeOpts) ?: return "ERR_DECODE"
         val scale = min(1f, 1440f / max(origW, origH).toFloat())
         val dstW = max(1, (origW * scale).toInt())
         val dstH = max(1, (origH * scale).toInt())
@@ -565,7 +615,7 @@ class PhoneBridgeServer(
         val outFile = File(context.cacheDir, "som_${System.currentTimeMillis()}.jpg")
         outFile.outputStream().use { outBmp.compress(Bitmap.CompressFormat.JPEG, 78, it) }
         outBmp.recycle()
-        outFile.setReadable(true, false)
+        if (src.name == "screen_raw.png") runCatching { src.delete() }
         return "PATH=${outFile.absolutePath} SIZE=${origW}x${origH}"
     }
 
@@ -634,8 +684,10 @@ class PhoneBridgeServer(
 
     private fun cleanupOldSomImages() {
         val cutoff = System.currentTimeMillis() - 5 * 60_000L
-        context.cacheDir.listFiles { f -> f.name.startsWith("som_") && f.name.endsWith(".jpg") }
-            ?.forEach { f -> if (f.lastModified() < cutoff) f.delete() }
+        context.cacheDir.listFiles { f ->
+            (f.name.startsWith("som_") && f.name.endsWith(".jpg")) ||
+                f.name == "screen_raw.png" || f.name.startsWith("screen_raw")
+        }?.forEach { f -> if (f.lastModified() < cutoff) f.delete() }
     }
 
     private fun readUntilHeaderEnd(ins: InputStream): ByteArray? {
@@ -673,6 +725,8 @@ class PhoneBridgeServer(
         val status = when (code) {
             200 -> "200 OK"
             403 -> "403 Forbidden"
+            405 -> "405 Method Not Allowed"
+            500 -> "500 Internal Server Error"
             else -> "404 Not Found"
         }
         val header = ("HTTP/1.1 $status\r\n" +
@@ -694,6 +748,7 @@ class PhoneBridgeServer(
             if (part.isEmpty()) continue
             val eq = part.indexOf('=')
             val k = decode(if (eq >= 0) part.substring(0, eq) else part)
+            if (map.containsKey(k)) continue
             val v = decode(if (eq >= 0) part.substring(eq + 1) else "")
             map[k] = v
         }
@@ -701,9 +756,23 @@ class PhoneBridgeServer(
     }
 
     private fun decode(s: String): String =
-        runCatching { URLDecoder.decode(s, "UTF-8") }.getOrDefault(s)
+        runCatching { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
 
     companion object {
+        private val ALLOWED_PATHS = setOf(
+            "/a11y_ready", "/ui_sig", "/wait_change", "/target_bounds", "/parse_ui",
+            "/node_click", "/node_set_text", "/click_send", "/find_node", "/clipboard",
+            "/resolve_app", "/compress_screen", "/overlay/hide", "/overlay/show",
+            "/fx/tap", "/fx/longpress", "/fx/swipe", "/confirm",
+            "/vdisplay/status", "/vdisplay/start", "/vdisplay/stop", "/vdisplay/capture",
+            "/vdisplay/show", "/vdisplay/tap", "/vdisplay/swipe",
+        )
+        private val PKG_RE = Regex("^[A-Za-z0-9._]+$")
+
+        private fun requiresPost(path: String): Boolean =
+            path == "/node_click" || path == "/node_set_text" || path == "/clipboard" ||
+                path == "/confirm" || path.startsWith("/vdisplay/") || path.startsWith("/fx/")
+
         @Volatile
         var activePort: Int = 0
             private set

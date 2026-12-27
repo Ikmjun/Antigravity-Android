@@ -24,7 +24,9 @@ object SecretStore {
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
 
-    fun encrypt(ctx: Context?, plain: String): String {
+    /** 加密返回 `enc1:` 密文；失败返回 null（绝不回落明文）。 */
+    @Suppress("UNUSED_PARAMETER")
+    fun encrypt(ctx: Context?, plain: String): String? {
         if (plain.isEmpty()) return plain
         return runCatching {
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -35,14 +37,22 @@ object SecretStore {
             System.arraycopy(iv, 0, out, 0, iv.size)
             System.arraycopy(ct, 0, out, iv.size, ct.size)
             PREFIX + Base64.encodeToString(out, Base64.NO_WRAP)
-        }.getOrDefault(plain)
+        }.getOrNull()
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun decrypt(ctx: Context?, stored: String): String {
         if (stored.isEmpty()) return stored
         if (!stored.startsWith(PREFIX)) return stored
+        val payload = parseEncryptedPayload(stored)
+        if (payload == null) {
+            // 格式不像密文：可能是恰好以 enc1: 开头的用户明文，原样返回
+            val decodedSize = runCatching {
+                Base64.decode(stored.removePrefix(PREFIX), Base64.NO_WRAP).size
+            }.getOrDefault(-1)
+            return if (decodedSize >= IV_BYTES + 16) "" else stored
+        }
         return runCatching {
-            val payload = parseEncryptedPayload(stored) ?: return@runCatching ""
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, payload.first))
             String(cipher.doFinal(payload.second), Charsets.UTF_8)
@@ -55,7 +65,7 @@ object SecretStore {
         val decoded = runCatching {
             Base64.decode(stored.removePrefix(PREFIX), Base64.NO_WRAP)
         }.getOrNull() ?: return null
-        if (decoded.size <= IV_BYTES) return null
+        if (decoded.size < IV_BYTES + 16) return null
         return decoded.copyOfRange(0, IV_BYTES) to decoded.copyOfRange(IV_BYTES, decoded.size)
     }
 

@@ -1008,6 +1008,12 @@ private fun findInlineMathEnd(text: String, openIdx: Int): Int {
     return -1
 }
 
+internal fun safeMarkdownUrl(raw: String): String? {
+    val u = raw.trim()
+    val lower = u.lowercase()
+    return if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("mailto:")) u else null
+}
+
 fun inlineMarkdown(text: String, codeBg: Color, link: Color): AnnotatedString {
     val key = "${codeBg.value}_${link.value}_$text"
     inlineMdCache.get(key)?.let { return it }
@@ -1118,12 +1124,17 @@ private fun inlineMarkdownUncached(text: String, codeBg: Color, link: Color): An
                 val end = if (open > 0) text.indexOf(')', open) else -1
                 if (close > 0 && open == close + 1 && end > 0) {
                     val url = text.substring(open + 1, end).trim()
-                    withLink(
-                        LinkAnnotation.Url(
-                            url,
-                            TextLinkStyles(SpanStyle(color = link, textDecoration = TextDecoration.Underline)),
-                        ),
-                    ) {
+                    val safe = safeMarkdownUrl(url)
+                    if (safe != null) {
+                        withLink(
+                            LinkAnnotation.Url(
+                                safe,
+                                TextLinkStyles(SpanStyle(color = link, textDecoration = TextDecoration.Underline)),
+                            ),
+                        ) {
+                            append(text.substring(i + 1, close))
+                        }
+                    } else {
                         append(text.substring(i + 1, close))
                     }
                     i = end + 1

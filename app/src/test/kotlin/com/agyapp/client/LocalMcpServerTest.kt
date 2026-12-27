@@ -197,4 +197,48 @@ class LocalMcpServerTest {
         val (_, body) = post("""{"jsonrpc":"2.0","id":9,"method":"nope"}""")
         assertEquals(-32601, JSONObject(body).getJSONObject("error").getInt("code"))
     }
+
+    private fun rawRequest(method: String, path: String, body: String, token: String? = LocalMcpServer.token): Pair<Int, String> {
+        val c = URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection
+        c.requestMethod = method
+        if (method == "POST") {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+        }
+        if (token != null) c.setRequestProperty(LocalMcpServer.TOKEN_HEADER, token)
+        c.connectTimeout = 3000
+        c.readTimeout = 3000
+        if (method == "POST") c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = c.responseCode
+        val text = (if (code in 200..299) c.inputStream else c.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        c.disconnect()
+        return code to text
+    }
+
+    @Test fun queryTokenWithoutHeader_isRejected() {
+        val (code, _) = rawRequest(
+            "POST",
+            "/mcp?token=${LocalMcpServer.token}",
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}""",
+            token = null,
+        )
+        assertEquals(403, code)
+    }
+
+    @Test fun nonPostMethod_returns405() {
+        val (code, _) = rawRequest("GET", "/mcp", "")
+        assertEquals(405, code)
+    }
+
+    @Test fun unknownPath_returns404() {
+        val (code, _) = rawRequest("POST", "/other", "{}")
+        assertEquals(404, code)
+    }
+
+    @Test fun invalidJsonBody_returnsParseError() {
+        val (code, body) = rawRequest("POST", "/mcp", "{not-json")
+        assertEquals(200, code)
+        assertEquals(-32700, JSONObject(body).getJSONObject("error").getInt("code"))
+    }
 }

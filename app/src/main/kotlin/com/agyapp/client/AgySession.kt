@@ -100,6 +100,12 @@ data class PermRequest(
     val onDecision: ((Boolean) -> Unit)? = null,
 )
 
+internal val ALLOW_OPTION_IDS = setOf("allow", "allow_once", "allow_always")
+internal val DENY_OPTION_IDS = setOf("deny", "reject", "reject_once", "cancel")
+
+internal fun isAllowOption(optionId: String): Boolean = optionId in ALLOW_OPTION_IDS
+internal fun isDenyOption(optionId: String): Boolean = optionId in DENY_OPTION_IDS
+
 /** 一次进行中的 run：会话 + 回合下标 + 累计正文 + 工具 id 映射 + 快照与重试上下文。 */
 internal class RunCtx(
     val sessionId: String,
@@ -945,15 +951,25 @@ class AgySession(internal val context: Context) {
         RunService.updatePendingPerm(perm)
     }
 
-    fun approvePerm(optionId: String) {
+    fun approvePerm(optionId: String, expectedRequestId: Int? = null) {
         val p = pendingPerm ?: return
+        if (expectedRequestId != null && p.requestId != expectedRequestId) {
+            runCatching {
+                android.widget.Toast.makeText(context, "审批请求已过时，已忽略", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         val cb = p.onDecision
         if (cb != null) {
             updatePendingPerm(null)
-            cb(optionId.contains("allow", ignoreCase = true))
+            cb(isAllowOption(optionId))
         } else {
-            approveAs(p.requestId, optionId)
+            val reply = when {
+                isAllowOption(optionId) || isDenyOption(optionId) -> optionId
+                else -> p.options.firstOrNull { isDenyOption(it.first) }?.first ?: "cancel"
+            }
             updatePendingPerm(null)
+            approveAs(p.requestId, reply)
         }
     }
 
@@ -1223,8 +1239,8 @@ class AgySession(internal val context: Context) {
             val r = runCatching {
                 PhoneCtlInstaller.ensureInstalled(context)
                 val bin = java.io.File(PhoneCtlInstaller.binDir(context), "phone-ctl").absolutePath
-                val args = cmd.trim().removePrefix("phone-ctl ").trim()
-                val p = RuntimeEnv.exec("sh " + shq(bin) + " " + args)
+                val args = shellSplit(cmd.trim().removePrefix("phone-ctl ").trim())
+                val p = RuntimeEnv.exec("sh " + shq(bin) + " " + args.joinToString(" ") { shq(it) })
                 val out = StringBuilder()
                 val reader = Thread {
                     runCatching {

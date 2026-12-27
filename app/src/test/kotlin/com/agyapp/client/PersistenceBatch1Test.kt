@@ -197,4 +197,24 @@ class PersistenceBatch1Test {
         assertNotNull(validateTarEntries(listOf("antigravity", "../x")))
         assertNotNull(validateTarEntries(emptyList()))
     }
+
+    @Test
+    fun runtimeManifestShaCompatibility() {
+        val good = "a".repeat(128)
+        assertTrue(manifestShaValid(good, null))
+        assertTrue(manifestShaValid(good, ""))
+        assertTrue(manifestShaValid(good, good))
+        assertFalse(manifestShaValid(good, "bad"))
+        assertFalse(manifestShaValid(null, good))
+        assertFalse(manifestShaValid("short", null))
+    }
+
+    @Test
+    fun shellSplitForRecordedFlow() {
+        assertEquals(
+            listOf("flow", "open:微信 -> click:确定"),
+            shellSplit("flow \"open:微信 -> click:确定\""),
+        )
+        assertEquals(listOf("a", "b c", "d'e"), shellSplit("a 'b c' 'd'\\''e'"))
+    }
 }

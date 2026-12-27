@@ -117,8 +117,11 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
                         copiedImages.add(compressed to "image/jpeg")
                     }
                 } else {
-                    val safeExt = name.substringAfterLast('.', "").takeIf { it.isNotBlank() && it.length <= 10 }
+                    val rawExt = name.substringAfterLast('.', "")
+                    val safeExt = rawExt.takeIf { it.length in 1..10 && it.all { c -> c.isLetterOrDigit() } }
                         ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).orEmpty()
+                            .takeIf { it.isNotEmpty() && it.all { c -> c.isLetterOrDigit() } }
+                            .orEmpty()
                     val base = name.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_").take(40).ifBlank { "file" }
                     val outName = if (safeExt.isNotBlank()) "${base}_${System.currentTimeMillis()}_$idxImg.$safeExt" else "${base}_${System.currentTimeMillis()}_$idxImg"
                     val outFile = File(attachDir, outName)
@@ -138,7 +141,9 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
                             }
                             val textContent = rawBytes.toString(Charsets.UTF_8)
                             val truncHint = if (size > maxBytes) "\n...（已截断，仅展示前 20 KB，完整文件位于 ${outFile.absolutePath}）" else ""
-                            filePromptBlocks.add("[附件] $name\n```\n$textContent$truncHint\n```")
+                            val longestRun = Regex("`+").findAll(textContent).maxOfOrNull { it.value.length } ?: 0
+                            val fence = "`".repeat(maxOf(3, longestRun + 1))
+                            filePromptBlocks.add("[附件] $name\n$fence\n$textContent$truncHint\n$fence")
                         } else {
                             filePromptBlocks.add("[附件] $name（路径：${outFile.absolutePath}），需要时用 read_file 读取")
                         }

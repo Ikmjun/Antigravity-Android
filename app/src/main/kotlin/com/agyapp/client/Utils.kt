@@ -106,3 +106,60 @@ internal object StreamDrain {
         }
     }
 }
+
+
+/** 带超时读取进程输出；超时强制销毁进程。返回 (退出码, 输出)。 */
+internal fun drainProcess(p: Process, timeoutMs: Long): Pair<Int, String> {
+    val out = StringBuilder()
+    val reader = Thread {
+        runCatching {
+            p.inputStream.bufferedReader().use { r ->
+                val buf = CharArray(4096)
+                while (true) {
+                    val n = r.read(buf)
+                    if (n < 0) break
+                    synchronized(out) { if (out.length < 1_000_000) out.append(buf, 0, n) }
+                }
+            }
+        }
+    }.apply { isDaemon = true; start() }
+    val finished = runCatching { p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        .getOrDefault(false)
+    if (!finished) {
+        runCatching { p.destroyForcibly() }
+        runCatching { p.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS) }
+    }
+    runCatching { reader.join(800) }
+    val code = if (finished) runCatching { p.exitValue() }.getOrDefault(-1) else -9
+    val text = synchronized(out) { out.toString() }
+    return code to text
+}
+
+/** 简单 shell 参数切分（支持单/双引号与反斜杠转义）。 */
+internal fun shellSplit(s: String): List<String> {
+    val out = ArrayList<String>()
+    val cur = StringBuilder()
+    var quote = '\u0000'
+    var hasToken = false
+    var i = 0
+    while (i < s.length) {
+        val c = s[i]
+        when {
+            quote != '\u0000' -> {
+                if (c == quote) quote = '\u0000'
+                else if (c == '\\' && quote == '"' && i + 1 < s.length) { i++; cur.append(s[i]) }
+                else cur.append(c)
+                hasToken = true
+            }
+            c == '\'' || c == '"' -> { quote = c; hasToken = true }
+            c == '\\' && i + 1 < s.length -> { i++; cur.append(s[i]); hasToken = true }
+            c.isWhitespace() -> {
+                if (hasToken) { out.add(cur.toString()); cur.clear(); hasToken = false }
+            }
+            else -> { cur.append(c); hasToken = true }
+        }
+        i++
+    }
+    if (hasToken) out.add(cur.toString())
+    return out
+}

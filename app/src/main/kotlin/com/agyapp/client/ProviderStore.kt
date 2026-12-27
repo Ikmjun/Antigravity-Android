@@ -1,8 +1,10 @@
 package com.agyapp.client
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 
 /** 模型提供商协议类型。 */
 enum class ProviderProtocol(val label: String) {
@@ -212,8 +214,13 @@ object ProviderStore {
         var dirty = false
         val legacyKey = prefs.getString(LEGACY_API_KEY, null).orEmpty()
         if (legacyKey.isNotBlank() && !legacyKey.startsWith(SecretStore.PREFIX)) {
-            e.putString(LEGACY_API_KEY, SecretStore.encrypt(ctx, legacyKey))
-            dirty = true
+            val enc = SecretStore.encrypt(ctx, legacyKey)
+            if (enc != null) {
+                e.putString(LEGACY_API_KEY, enc)
+                dirty = true
+            } else {
+                Log.w("ProviderStore", "legacy api key encrypt failed; keep plaintext untouched")
+            }
         }
         if (prefs.contains(LEGACY_PROFILES)) { e.remove(LEGACY_PROFILES); dirty = true }
         if (prefs.contains(LEGACY_ACTIVE_PROFILE)) { e.remove(LEGACY_ACTIVE_PROFILE); dirty = true }
@@ -231,7 +238,7 @@ object ProviderStore {
         val e = prefs.edit()
         if (prefs.getString(KEY_KEY_PREFIX + match.id, null).orEmpty().isBlank()) {
             val legacyKey = SecretStore.decrypt(ctx, prefs.getString(LEGACY_API_KEY, null).orEmpty()).trim()
-            if (legacyKey.isNotBlank()) e.putString(KEY_KEY_PREFIX + match.id, SecretStore.encrypt(ctx, legacyKey))
+            if (legacyKey.isNotBlank()) SecretStore.encrypt(ctx, legacyKey)?.let { e.putString(KEY_KEY_PREFIX + match.id, it) }
         }
         if (prefs.getString(KEY_MODEL_PREFIX + match.id, null).orEmpty().isBlank()) {
             val legacyModel = prefs.getString(LEGACY_MODEL, null).orEmpty().trim()
@@ -273,18 +280,48 @@ object ProviderStore {
         sp(ctx).edit().putString(KEY_SORT, if (mode == "name") "name" else "default").apply()
     }
 
-    fun apiKey(ctx: Context, id: String): String =
-        SecretStore.decrypt(ctx, sp(ctx).getString(KEY_KEY_PREFIX + id, null).orEmpty())
+    private val apiKeyCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    @Volatile private var modelCacheKey: String? = null
+    @Volatile private var modelCacheValue: String = ""
 
-    fun setApiKey(ctx: Context, id: String, key: String) {
+    fun apiKey(ctx: Context, id: String): String {
+        val raw = sp(ctx).getString(KEY_KEY_PREFIX + id, null).orEmpty()
+        if (raw.isEmpty()) return ""
+        if (!raw.startsWith(SecretStore.PREFIX)) return raw
+        val cacheKey = id + "\u0000" + raw
+        apiKeyCache[cacheKey]?.let { return it }
+        val value = SecretStore.decrypt(ctx, raw)
+        apiKeyCache[cacheKey] = value
+        return value
+    }
+
+    /** 加密失败返回 false 且不写入明文（调用方按需提示保存失败）。 */
+    fun setApiKey(ctx: Context, id: String, key: String): Boolean {
         val trimmed = key.trim()
-        val stored = if (trimmed.isEmpty()) "" else SecretStore.encrypt(ctx, trimmed)
+        if (trimmed.isEmpty()) {
+            apiKeyCache.keys.removeAll { it.startsWith("$id\u0000") }
+            sp(ctx).edit().putString(KEY_KEY_PREFIX + id, "").apply()
+            return true
+        }
+        val stored = SecretStore.encrypt(ctx, trimmed)
+        if (stored == null) {
+            Log.w("ProviderStore", "setApiKey encrypt failed for $id; refusing plaintext")
+            return false
+        }
+        apiKeyCache.keys.removeAll { it.startsWith("$id\u0000") }
         sp(ctx).edit().putString(KEY_KEY_PREFIX + id, stored).apply()
+        return true
     }
 
     fun chosenModel(ctx: Context, id: String): String {
         val stored = sp(ctx).getString(KEY_MODEL_PREFIX + id, null).orEmpty()
-        if (stored.isNotBlank()) return stored
+        if (stored.isNotBlank()) {
+            val ck = id + "\u0000" + stored
+            if (modelCacheKey == ck) return modelCacheValue
+            modelCacheKey = ck
+            modelCacheValue = stored
+            return stored
+        }
         return allProviders(ctx).firstOrNull { it.id == id }?.models?.firstOrNull().orEmpty()
     }
 
@@ -363,6 +400,21 @@ object ProviderStore {
      * 从 JSON 导入提供商配置：自定义项按 id 新增或更新，内置项按 id 写入 Key / 模型选择。
      * 返回给人看的摘要；JSON 非法时抛 [IllegalArgumentException]。
      */
+    private val PROVIDER_ID_RE = Regex("^[A-Za-z0-9_-]+$")
+
+    internal fun isValidProviderId(id: String): Boolean = PROVIDER_ID_RE.matches(id.trim())
+
+    /** 导入校验：只允许 https，或本机回环 http（127.0.0.1 / localhost / ::1）。 */
+    internal fun isAllowedProviderBaseUrl(raw: String): Boolean {
+        val u = runCatching { URI(raw.trim()) }.getOrNull() ?: return false
+        val scheme = u.scheme?.lowercase() ?: return false
+        val host = u.host?.lowercase() ?: return false
+        if (host.isEmpty()) return false
+        if (scheme == "https") return true
+        if (scheme != "http") return false
+        return host == "127.0.0.1" || host == "localhost" || host == "::1"
+    }
+
     fun importProvidersJson(ctx: Context, json: String): String {
         val root = runCatching { JSONObject(json) }.getOrElse { throw IllegalArgumentException("不是有效的 JSON 文件") }
         val arr = root.optJSONArray("providers") ?: throw IllegalArgumentException("缺少 providers 列表")
@@ -373,10 +425,16 @@ object ProviderStore {
         var updatedKeys = 0
         var updatedModels = 0
         var skipped = 0
+        var invalid = 0
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val id = o.optString("id").trim()
             val baseUrl = o.optString("baseUrl").trim()
+            if (!isValidProviderId(id)) {
+                skipped++
+                invalid++
+                continue
+            }
             val protoRaw = o.optString("protocol").trim()
             val protocol = ProviderProtocol.entries.firstOrNull { it.name == protoRaw } ?: ProviderProtocol.OpenAiChat
             val modelsArr = o.optJSONArray("models")
@@ -406,8 +464,9 @@ object ProviderStore {
                 if (models.isNotEmpty()) setCachedModels(ctx, target.id, models)
                 continue
             }
-            if (id.isEmpty() || baseUrl.isEmpty()) {
+            if (baseUrl.isEmpty() || !isAllowedProviderBaseUrl(baseUrl)) {
                 skipped++
+                invalid++
                 continue
             }
             val cleanName = o.optString("name").trim().ifBlank { "自定义提供商" }
@@ -443,6 +502,7 @@ object ProviderStore {
         parts.add("更新 $updatedCustom 个")
         parts.add("更新 $updatedKeys 个 API Key")
         if (skipped > 0) parts.add("跳过 $skipped 项")
+        if (invalid > 0) parts.add("拒绝非法配置 $invalid 项")
         return "已导入：" + parts.joinToString("，")
     }
 
