@@ -50,6 +50,16 @@ class ProtocolCompatTest {
     }
 
     @Test
+    fun responses_completedUsage() {
+        val d = parseResponsesSseLine(
+            """data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":10,"output_tokens":20,"total_tokens":30}}}""",
+        )
+        assertEquals(10, d?.promptTokens)
+        assertEquals(20, d?.completionTokens)
+        assertEquals(30, d?.totalTokens)
+    }
+
+    @Test
     fun responses_endpoint() {
         assertEquals(
             "https://api.openai.com/v1/responses",
@@ -108,6 +118,29 @@ class ProtocolCompatTest {
     }
 
     @Test
+    fun anthropic_signatureDelta() {
+        val d = parseAnthropicSseLine(
+            """data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig_abc"}}""",
+        )
+        assertEquals("sig_abc", d?.thinkingSignature)
+        assertEquals("", d?.reasoning)
+    }
+
+    @Test
+    fun anthropic_usage_messageStartAndDelta() {
+        val start = parseAnthropicSseLine(
+            """data: {"type":"message_start","message":{"usage":{"input_tokens":123,"output_tokens":1}}}""",
+        )
+        assertEquals(123, start?.promptTokens)
+        assertEquals(1, start?.completionTokens)
+        val delta = parseAnthropicSseLine(
+            """data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":45}}""",
+        )
+        assertEquals(45, delta?.completionTokens)
+        assertEquals("end_turn", delta?.finishReason)
+    }
+
+    @Test
     fun anthropic_endpoint() {
         assertEquals(
             "https://api.anthropic.com/v1/messages",
@@ -150,6 +183,30 @@ class ProtocolCompatTest {
         )
         assertEquals("STOP", d?.finishReason)
         assertEquals("完", d?.content)
+    }
+
+    @Test
+    fun gemini_thoughtSignatureOnFunctionCall() {
+        val d = parseGeminiSseLine(
+            """data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"run_command","args":{"cmd":"ls"}},"thoughtSignature":"gem_sig_1"}]}}]}""",
+        )
+        val tc = d?.toolCalls?.firstOrNull()
+        assertEquals("run_command", tc?.name)
+        assertEquals("gem_sig_1", tc?.thoughtSignature)
+    }
+
+    @Test
+    fun gemini_usageMetadata() {
+        val d = parseGeminiSseLine(
+            """data: {"candidates":[{"content":{"parts":[{"text":"答"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":22,"totalTokenCount":33}}""",
+        )
+        assertEquals(11, d?.promptTokens)
+        assertEquals(22, d?.completionTokens)
+        assertEquals(33, d?.totalTokens)
+        val only = parseGeminiSseLine(
+            """data: {"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":6,"totalTokenCount":11}}""",
+        )
+        assertEquals(11, only?.totalTokens)
     }
 
     @Test

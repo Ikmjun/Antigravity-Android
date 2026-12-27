@@ -13,6 +13,9 @@ data class UsageRecord(
     val elapsedMs: Long,
     val promptChars: Int,
     val replyChars: Int,
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val totalTokens: Int = 0,
 )
 
 /** 按「后端 · 模型」聚合后的用量摘要。 */
@@ -25,6 +28,9 @@ data class UsageSummary(
     val avgElapsedMs: Long,
     val totalReplyChars: Int,
     val lastTs: Long,
+    val totalPromptTokens: Int = 0,
+    val totalCompletionTokens: Int = 0,
+    val totalTokens: Int = 0,
 )
 
 /**
@@ -48,7 +54,10 @@ object UsageStats {
                     .put("model", r.model)
                     .put("elapsedMs", r.elapsedMs)
                     .put("promptChars", r.promptChars)
-                    .put("replyChars", r.replyChars),
+                    .put("replyChars", r.replyChars)
+                    .put("promptTokens", r.promptTokens)
+                    .put("completionTokens", r.completionTokens)
+                    .put("totalTokens", r.totalTokens),
             )
         }
         return arr.toString()
@@ -70,6 +79,9 @@ object UsageStats {
                             elapsedMs = o.optLong("elapsedMs", 0L),
                             promptChars = o.optInt("promptChars", 0),
                             replyChars = o.optInt("replyChars", 0),
+                            promptTokens = o.optInt("promptTokens", 0),
+                            completionTokens = o.optInt("completionTokens", 0),
+                            totalTokens = o.optInt("totalTokens", 0),
                         ),
                     )
                 }
@@ -97,6 +109,9 @@ object UsageStats {
                     avgElapsedMs = if (list.isEmpty()) 0L else total / list.size,
                     totalReplyChars = list.sumOf { it.replyChars },
                     lastTs = list.maxOf { it.ts },
+                    totalPromptTokens = list.sumOf { it.promptTokens },
+                    totalCompletionTokens = list.sumOf { it.completionTokens },
+                    totalTokens = list.sumOf { if (it.totalTokens > 0) it.totalTokens else it.promptTokens + it.completionTokens },
                 )
             }
             .sortedByDescending { it.lastTs }

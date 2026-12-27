@@ -58,6 +58,7 @@ internal fun UsageStatsPanel(pad: PaddingValues) {
     val recent = remember(refresh) { records.filter { it.ts >= since } }
     val summaries = remember(refresh) { UsageStats.summarize(records, since) }
     val totalElapsed = recent.sumOf { it.elapsedMs }
+    val totalTokens = recent.sumOf { if (it.totalTokens > 0) it.totalTokens else it.promptTokens + it.completionTokens }
     val byDay = remember(refresh) { UsageStats.byDay(ctx, 7) }
     val todayCount = remember(refresh) { UsageStats.todayCount(ctx) }
     val budget = remember(refresh) { UsageStats.usageBudget(ctx) }
@@ -132,6 +133,12 @@ internal fun UsageStatsPanel(pad: PaddingValues) {
                 )
                 Divider()
                 SettingItem(
+                    title = "Token 用量",
+                    value = if (totalTokens > 0) "$totalTokens tokens" else "0",
+                    valueColor = cs.onSurface,
+                )
+                Divider()
+                SettingItem(
                     title = "用量预算告警",
                     value = if (budget > 0) "$budget 条/天" else "关闭",
                     valueColor = cs.onSurface,
@@ -177,7 +184,9 @@ internal fun UsageStatsPanel(pad: PaddingValues) {
                             summary = {
                                 Text(
                                     text = "${sm.count} 次 · 平均 ${formatUsageDuration(sm.avgElapsedMs)} · " +
-                                        "回复 ${sm.totalReplyChars} 字 · 最近 ${fmt.format(Date(sm.lastTs))}",
+                                        "回复 ${sm.totalReplyChars} 字" +
+                                        (if (sm.totalTokens > 0) " · ${sm.totalTokens} tokens" else "") +
+                                        " · 最近 ${fmt.format(Date(sm.lastTs))}",
                                     kind = CouiTextKind.ItemSummary,
                                     color = cs.onSurfaceVariant,
                                 )

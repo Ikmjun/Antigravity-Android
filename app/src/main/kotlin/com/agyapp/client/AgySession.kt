@@ -122,6 +122,8 @@ internal class RunCtx(
     @Volatile var snapshotHost: String = ""
     @Volatile var untrackedBefore: Set<String> = emptySet()
     @Volatile var cancelRequested: Boolean = false
+    /** 当前进行中的 HTTP 连接：取消时立即断开。 */
+    @Volatile var activeConn: HttpURLConnection? = null
 }
 
 /**
@@ -763,6 +765,7 @@ class AgySession(internal val context: Context) {
         if (sid != null) client?.notify("session/cancel", JSONObject().put("sessionId", sid))
         val ctx = runs[id]
         ctx?.cancelRequested = true
+        runCatching { ctx?.activeConn?.disconnect() }
         if (sid == null && ctx == null) return
         if (ctx != null) {
             getTurn(id, ctx.index)?.let {

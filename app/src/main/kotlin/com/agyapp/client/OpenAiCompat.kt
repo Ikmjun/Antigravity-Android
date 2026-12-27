@@ -38,6 +38,9 @@ internal data class OpenAiDelta(
     val toolCalls: List<OpenAiToolCallDelta> = emptyList(),
     val finishReason: String = "",
     val done: Boolean = false,
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val totalTokens: Int = 0,
 )
 
 /** JSON null / 缺失 / 空串都返回空串（Android org.json 的 optString 对 JSON null 会返回字面量 "null"）。 */
@@ -51,8 +54,20 @@ internal fun parseOpenAiSseLine(raw: String): OpenAiDelta? {
     if (payload.isEmpty()) return null
     if (payload == "[DONE]") return OpenAiDelta(done = true)
     val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return null
-    val choice = obj.optJSONArray("choices")?.optJSONObject(0) ?: return null
-    val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: return null
+    val usage = obj.optJSONObject("usage")
+    val promptTok = usage?.optInt("prompt_tokens", 0) ?: 0
+    val compTok = usage?.optInt("completion_tokens", 0) ?: 0
+    val totalTok = usage?.optInt("total_tokens", 0) ?: 0
+    val choice = obj.optJSONArray("choices")?.optJSONObject(0)
+    val delta = choice?.optJSONObject("delta") ?: choice?.optJSONObject("message")
+    if (delta == null) {
+        // stream_options.include_usage 的最后一个 chunk：choices 为空、只有 usage
+        return if (promptTok > 0 || compTok > 0 || totalTok > 0) {
+            OpenAiDelta(promptTokens = promptTok, completionTokens = compTok, totalTokens = totalTok)
+        } else {
+            null
+        }
+    }
     val content = delta.optStringOrEmpty("content")
     val reasoning = delta.optStringOrEmpty("reasoning_content").ifEmpty { delta.optStringOrEmpty("reasoning") }
     val calls = ArrayList<OpenAiToolCallDelta>()
@@ -70,8 +85,16 @@ internal fun parseOpenAiSseLine(raw: String): OpenAiDelta? {
             )
         }
     }
-    val finish = choice.optStringOrEmpty("finish_reason")
-    return OpenAiDelta(content = content, reasoning = reasoning, toolCalls = calls, finishReason = finish)
+    val finish = choice?.optStringOrEmpty("finish_reason").orEmpty()
+    return OpenAiDelta(
+        content = content,
+        reasoning = reasoning,
+        toolCalls = calls,
+        finishReason = finish,
+        promptTokens = promptTok,
+        completionTokens = compTok,
+        totalTokens = totalTok,
+    )
 }
 
 internal val OPENAI_TOOLS_JSON: JSONArray = JSONArray(
@@ -498,7 +521,17 @@ private fun AgySession.executeToolBatch(
     for (i in prepared.indices) {
         val (_, name, args) = prepared[i]
         if (name != SubagentRunner.TOOL_NAME) {
-            val out = executeOpenAiTool(name, args)
+            val perm = runCatching { effectivePermission(sessionOf(sessionId)) }.getOrNull()
+            val out = if (LocalMcpServer.shouldApproveTool(perm, name)) {
+                val argsObj = runCatching { JSONObject(args.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                if (LocalMcpServer.requestToolApproval(name, argsObj, this, sessionOf(sessionId))) {
+                    executeOpenAiTool(name, args)
+                } else {
+                    "[PERM] 用户拒绝了该操作，或等待确认超时。"
+                }
+            } else {
+                executeOpenAiTool(name, args)
+            }
             results[i] = out
             updateCompatToolCard(sessionId, ctx, tcIds[i], name, details[i], out)
         }
@@ -547,10 +580,73 @@ internal fun fetchOpenAiModels(s: AgySession, cfg: OpenAiConfig): List<String> {
     }
 }
 
+internal fun openAiChatHeaders(c: HttpURLConnection, apiKey: String) {
+    c.setRequestProperty("Content-Type", "application/json")
+    c.setRequestProperty("Authorization", "Bearer $apiKey")
+    c.setRequestProperty("Accept", "text/event-stream")
+    c.setRequestProperty("Accept-Encoding", "identity")
+    c.setRequestProperty("Cache-Control", "no-cache")
+    c.setRequestProperty("User-Agent", "agyapp")
+}
+
+/**
+ * 发一次流式 POST：可重试的传输异常 / HTTP 429·5xx 最多重试 [PROTO_MAX_RETRIES] 次，
+ * 退避可被 ctx.cancelRequested 打断；连接登记到 ctx.activeConn 以便取消时立即断开。
+ * 返回已读到 responseCode 的连接（非 2xx 也原样返回，由调用方读错误体并处理）。
+ */
+private fun AgySession.postProtoWithRetry(
+    ctx: RunCtx,
+    url: String,
+    body: String,
+    applyHeaders: (HttpURLConnection) -> Unit,
+    onConn: (HttpURLConnection?) -> Unit,
+): HttpURLConnection {
+    var attempt = 0
+    while (true) {
+        if (ctx.cancelRequested) throw java.io.InterruptedIOException("cancelled")
+        val c = openHttpConnection(url) as HttpURLConnection
+        onConn(c)
+        ctx.activeConn = c
+        try {
+            c.connectTimeout = 15_000
+            c.readTimeout = 120_000
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.useCaches = false
+            applyHeaders(c)
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            if (code !in 200..299 && protoRetryableHttp(code) && attempt < PROTO_MAX_RETRIES) {
+                attempt++
+                runCatching { c.disconnect() }
+                onConn(null)
+                ctx.activeConn = null
+                if (sleepCancelable(ctx, protoBackoffMs(attempt))) {
+                    throw java.io.InterruptedIOException("cancelled")
+                }
+                continue
+            }
+            return c
+        } catch (t: Throwable) {
+            runCatching { c.disconnect() }
+            onConn(null)
+            ctx.activeConn = null
+            if (ctx.cancelRequested) throw t
+            if (protoRetryableError(t) && attempt < PROTO_MAX_RETRIES) {
+                attempt++
+                if (sleepCancelable(ctx, protoBackoffMs(attempt))) throw t
+                continue
+            }
+            throw t
+        }
+    }
+}
+
 private class OpenAiToolAcc {
     var id: String = ""
     val name = StringBuilder()
     val args = StringBuilder()
+    var sig: String = ""
 }
 
 /** 纯函数：按开关过滤工具表里的 subagent 工具（enabled=true 返回原表）。 */
@@ -670,6 +766,9 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
     var lastChunkAt = t0
     var thoughtChunks = 0
     var contentChunks = 0
+    var promptTokens = 0
+    var completionTokens = 0
+    var totalTokens = 0
     try {
         var plan = ""
         if (orchOn) {
@@ -693,21 +792,15 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     .put("messages", planMsgs)
                     .put("tools", plannerToolList)
                     .put("tool_choice", "auto")
+                    .put("stream_options", JSONObject().put("include_usage", true))
                 applyBackendParams(planBody, ProviderProtocol.OpenAiChat, cfg)
-                val pc = openHttpConnection(openAiEndpoint(cfg.baseUrl)) as HttpURLConnection
-                conn = pc
-                pc.connectTimeout = 15_000
-                pc.readTimeout = 120_000
-                pc.requestMethod = "POST"
-                pc.doOutput = true
-                pc.useCaches = false
-                pc.setRequestProperty("Content-Type", "application/json")
-                pc.setRequestProperty("Authorization", "Bearer ${cfg.apiKey}")
-                pc.setRequestProperty("Accept", "text/event-stream")
-                pc.setRequestProperty("Accept-Encoding", "identity")
-                pc.setRequestProperty("Cache-Control", "no-cache")
-                pc.setRequestProperty("User-Agent", "agyapp")
-                pc.outputStream.use { it.write(planBody.toString().toByteArray(Charsets.UTF_8)) }
+                val pc = postProtoWithRetry(
+                    ctx,
+                    openAiEndpoint(cfg.baseUrl),
+                    planBody.toString(),
+                    { openAiChatHeaders(it, cfg.apiKey) },
+                    { conn = it },
+                )
                 val pcode = pc.responseCode
                 if (pcode !in 200..299) {
                     val err = runCatching {
@@ -724,6 +817,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 }
                 val pToolAcc = sortedMapOf<Int, OpenAiToolAcc>()
                 val roundText = StringBuilder()
+                val pRoundReasoning = StringBuilder()
                 val reader = pc.inputStream.bufferedReader()
                 try {
                     while (true) {
@@ -733,6 +827,11 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                         }
                         val line = reader.readLine() ?: break
                         val d = parseOpenAiSseLine(line) ?: continue
+                        if (d.promptTokens > 0 || d.completionTokens > 0 || d.totalTokens > 0) {
+                            promptTokens += d.promptTokens
+                            completionTokens += d.completionTokens
+                            totalTokens += d.totalTokens
+                        }
                         if (d.done) break
                         val now = System.currentTimeMillis()
                         if (d.reasoning.isNotEmpty()) {
@@ -752,6 +851,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                             appended = true
                         }
                         if (d.reasoning.isNotEmpty()) {
+                            pRoundReasoning.append(d.reasoning)
                             synchronized(ctx) { ctx.thoughtAcc.append(d.reasoning) }
                             appended = true
                         }
@@ -795,9 +895,11 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     )
                     Triple(id, name, args)
                 }
-                planMsgs.put(
-                    JSONObject().put("role", "assistant").put("content", "").put("tool_calls", toolCallsArr),
-                )
+                val planAssistant = JSONObject().put("role", "assistant").put("content", "").put("tool_calls", toolCallsArr)
+                if (shouldReplayReasoning(cfg.model, pRoundReasoning.toString())) {
+                    planAssistant.put("reasoning_content", pRoundReasoning.toString())
+                }
+                planMsgs.put(planAssistant)
                 val planOutputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
                 for ((id, _, out) in planOutputs) {
                     planMsgs.put(JSONObject().put("role", "tool").put("tool_call_id", id).put("content", out))
@@ -834,27 +936,20 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 .put("model", cfg.model)
                 .put("stream", true)
                 .put("messages", messages)
+                .put("stream_options", JSONObject().put("include_usage", true))
             if (chatTools.length() > 0) {
                 bodyObj.put("tools", chatTools).put("tool_choice", "auto")
             }
             applyBackendParams(bodyObj, ProviderProtocol.OpenAiChat, cfg)
             val body = bodyObj.toString()
 
-            val c = openHttpConnection(openAiEndpoint(cfg.baseUrl)) as HttpURLConnection
-            conn = c
-            c.connectTimeout = 15_000
-            c.readTimeout = 120_000
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.useCaches = false
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("Authorization", "Bearer ${cfg.apiKey}")
-            c.setRequestProperty("Accept", "text/event-stream")
-            c.setRequestProperty("Accept-Encoding", "identity")
-            c.setRequestProperty("Cache-Control", "no-cache")
-            c.setRequestProperty("User-Agent", "agyapp")
-            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-
+            val c = postProtoWithRetry(
+                ctx,
+                openAiEndpoint(cfg.baseUrl),
+                body,
+                { openAiChatHeaders(it, cfg.apiKey) },
+                { conn = it },
+            )
             val code = c.responseCode
             if (code !in 200..299) {
                 val err = runCatching {
@@ -871,6 +966,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             }
             val toolAcc = sortedMapOf<Int, OpenAiToolAcc>()
             var finishReason = ""
+            val roundReasoning = StringBuilder()
             val reader = c.inputStream.bufferedReader()
             try {
                 while (true) {
@@ -880,6 +976,11 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     }
                     val line = reader.readLine() ?: break
                     val d = parseOpenAiSseLine(line) ?: continue
+                    if (d.promptTokens > 0 || d.completionTokens > 0 || d.totalTokens > 0) {
+                        promptTokens += d.promptTokens
+                        completionTokens += d.completionTokens
+                        totalTokens += d.totalTokens
+                    }
                     if (d.done) break
                     val now = System.currentTimeMillis()
                     if (d.finishReason.isNotEmpty()) finishReason = d.finishReason
@@ -899,6 +1000,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                         appended = true
                     }
                     if (d.reasoning.isNotEmpty()) {
+                        roundReasoning.append(d.reasoning)
                         synchronized(ctx) { ctx.thoughtAcc.append(d.reasoning) }
                         appended = true
                     }
@@ -934,9 +1036,11 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 )
                 Triple(id, name, args)
             }
-            messages.put(
-                JSONObject().put("role", "assistant").put("content", "").put("tool_calls", toolCallsArr),
-            )
+            val roundAssistant = JSONObject().put("role", "assistant").put("content", "").put("tool_calls", toolCallsArr)
+            if (shouldReplayReasoning(cfg.model, roundReasoning.toString())) {
+                roundAssistant.put("reasoning_content", roundReasoning.toString())
+            }
+            messages.put(roundAssistant)
             val chatOutputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
             for ((id, _, out) in chatOutputs) {
                 messages.put(
@@ -969,6 +1073,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
         }
     } finally {
         runCatching { conn?.disconnect() }
+        ctx.activeConn = null
         runCatching {
             val logLine = "t=" + t0 +
                 " firstThoughtΔ=" + (if (firstThoughtAt > 0) firstThoughtAt - t0 else -1L) + "ms" +
@@ -1006,6 +1111,9 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     elapsedMs = System.currentTimeMillis() - t0,
                     promptChars = effPrompt.length,
                     replyChars = text.length,
+                    promptTokens = promptTokens,
+                    completionTokens = completionTokens,
+                    totalTokens = if (totalTokens > 0) totalTokens else promptTokens + completionTokens,
                 ),
             )
         }
@@ -1028,6 +1136,14 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
         }
     }
 }
+
+private data class ProtoRoundResult(
+    val prepared: List<Triple<String, String, String>>,
+    val finishReason: String,
+    val thinkingText: String = "",
+    val thinkingSignature: String = "",
+    val callSignatures: List<String> = emptyList(),
+)
 
 private fun appendProtoImages(target: JSONArray, imageFiles: List<Pair<String, String>>, style: String) {
     for ((path, mime) in imageFiles) {
@@ -1163,6 +1279,9 @@ internal fun AgySession.runProtocolCompat(
     var lastChunkAt = t0
     var thoughtChunks = 0
     var contentChunks = 0
+    var promptTokens = 0
+    var completionTokens = 0
+    var totalTokens = 0
 
     // 发一次请求 + 读 SSE 并收集 toolCalls；返回 null 表示已取消 / 出错（fail 已处理）
     fun protoRound(
@@ -1171,13 +1290,19 @@ internal fun AgySession.runProtocolCompat(
         roundNo: Int,
         onContent: (String) -> Unit,
         onReasoning: (String) -> Unit,
-    ): Pair<List<Triple<String, String, String>>, String>? {
+    ): ProtoRoundResult? {
         val body = JSONObject()
         when (protocol) {
-            ProviderProtocol.OpenAiResponses -> body
-                .put("model", cfg.model)
-                .put("stream", true)
-                .put("input", pl)
+            ProviderProtocol.OpenAiResponses -> {
+                body
+                    .put("model", cfg.model)
+                    .put("stream", true)
+                    .put("input", pl)
+                    .put("store", false)
+                if (responsesIncludeReasoning(cfg.model)) {
+                    body.put("include", JSONArray().put("reasoning.encrypted_content"))
+                }
+            }
             ProviderProtocol.AnthropicMessages -> body
                 .put("model", cfg.model)
                 .put("max_tokens", 8192)
@@ -1193,15 +1318,13 @@ internal fun AgySession.runProtocolCompat(
             if (protocol == ProviderProtocol.OpenAiResponses) body.put("tool_choice", "auto")
         }
         applyBackendParams(body, protocol, cfg)
-        val c = openHttpConnection(protoEndpoint(cfg.baseUrl, protocol, cfg.model)) as HttpURLConnection
-        conn = c
-        c.connectTimeout = 15_000
-        c.readTimeout = 120_000
-        c.requestMethod = "POST"
-        c.doOutput = true
-        c.useCaches = false
-        applyProtoHeaders(c, cfg.apiKey, protocol)
-        c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val c = postProtoWithRetry(
+            ctx,
+            protoEndpoint(cfg.baseUrl, protocol, cfg.model),
+            body.toString(),
+            { applyProtoHeaders(it, cfg.apiKey, protocol) },
+            { conn = it },
+        )
 
         val code = c.responseCode
         if (code !in 200..299) {
@@ -1219,6 +1342,8 @@ internal fun AgySession.runProtocolCompat(
         }
         val toolAcc = sortedMapOf<Int, OpenAiToolAcc>()
         var finishReason = ""
+        val roundThinking = StringBuilder()
+        val roundThinkingSig = StringBuilder()
         val reader = c.inputStream.bufferedReader()
         try {
             while (true) {
@@ -1233,6 +1358,11 @@ internal fun AgySession.runProtocolCompat(
                     ProviderProtocol.Gemini -> parseGeminiSseLine(line)
                     else -> null
                 } ?: continue
+                if (d.promptTokens > 0 || d.completionTokens > 0 || d.totalTokens > 0) {
+                    promptTokens += d.promptTokens
+                    completionTokens += d.completionTokens
+                    totalTokens += d.totalTokens
+                }
                 if (d.done) break
                 val now = System.currentTimeMillis()
                 if (d.finishReason.isNotEmpty()) finishReason = d.finishReason
@@ -1252,14 +1382,19 @@ internal fun AgySession.runProtocolCompat(
                     appended = true
                 }
                 if (d.reasoning.isNotEmpty()) {
+                    roundThinking.append(d.reasoning)
                     onReasoning(d.reasoning)
                     appended = true
+                }
+                if (d.thinkingSignature.isNotEmpty()) {
+                    roundThinkingSig.append(d.thinkingSignature)
                 }
                 for (tc in d.toolCalls) {
                     val acc = toolAcc.getOrPut(tc.index) { OpenAiToolAcc() }
                     if (tc.id.isNotEmpty()) acc.id = tc.id
                     if (tc.name.isNotEmpty()) acc.name.append(tc.name)
                     if (tc.argsChunk.isNotEmpty()) acc.args.append(tc.argsChunk)
+                    if (tc.thoughtSignature.isNotEmpty()) acc.sig = tc.thoughtSignature
                     appended = true
                 }
                 if (appended) scheduleStreamFlush(session.id, ctx)
@@ -1280,11 +1415,24 @@ internal fun AgySession.runProtocolCompat(
             val args = acc.args.toString().ifBlank { "{}" }
             Triple(id, name, args)
         }
-        return prepared to finishReason
+        return ProtoRoundResult(
+            prepared = prepared,
+            finishReason = finishReason,
+            thinkingText = roundThinking.toString(),
+            thinkingSignature = roundThinkingSig.toString(),
+            callSignatures = calls.map { it.sig },
+        )
     }
 
     // 把本轮的 assistant 工具调用追加到协议负载里
-    fun appendAssistantCalls(pl: JSONArray, prepared: List<Triple<String, String, String>>, roundText: String) {
+    fun appendAssistantCalls(
+        pl: JSONArray,
+        prepared: List<Triple<String, String, String>>,
+        roundText: String,
+        thinkingText: String = "",
+        thinkingSig: String = "",
+        signatures: List<String> = emptyList(),
+    ) {
         when (protocol) {
             ProviderProtocol.OpenAiResponses -> {
                 for ((id, name, args) in prepared) {
@@ -1298,6 +1446,13 @@ internal fun AgySession.runProtocolCompat(
             }
             ProviderProtocol.AnthropicMessages -> {
                 val content = JSONArray()
+                if (thinkingSig.isNotBlank()) {
+                    content.put(
+                        JSONObject().put("type", "thinking")
+                            .put("thinking", thinkingText)
+                            .put("signature", thinkingSig),
+                    )
+                }
                 if (roundText.isNotBlank()) {
                     content.put(JSONObject().put("type", "text").put("text", roundText))
                 }
@@ -1315,14 +1470,15 @@ internal fun AgySession.runProtocolCompat(
             ProviderProtocol.Gemini -> {
                 val parts = JSONArray()
                 if (roundText.isNotBlank()) parts.put(JSONObject().put("text", roundText))
-                for ((_, name, args) in prepared) {
+                prepared.forEachIndexed { idx, (_, name, args) ->
                     val argsObj = runCatching { JSONObject(args) }.getOrElse { JSONObject() }
-                    parts.put(
-                        JSONObject().put(
-                            "functionCall",
-                            JSONObject().put("name", name).put("args", argsObj),
-                        ),
+                    val part = JSONObject().put(
+                        "functionCall",
+                        JSONObject().put("name", name).put("args", argsObj),
                     )
+                    val sig = signatures.getOrNull(idx).orEmpty()
+                    if (sig.isNotBlank()) part.put("thoughtSignature", sig)
+                    parts.put(part)
                 }
                 pl.put(JSONObject().put("role", "model").put("parts", parts))
             }
@@ -1433,7 +1589,7 @@ internal fun AgySession.runProtocolCompat(
                     },
                     onReasoning = { r -> synchronized(ctx) { ctx.thoughtAcc.append(r) } },
                 ) ?: break
-                val (prepared, _) = res
+                val prepared = res.prepared
                 val handoff = prepared.firstOrNull { it.second == HANDOFF_TOOL_NAME }
                 if (handoff != null) {
                     plan = parseHandoffPlan(handoff.third)
@@ -1444,7 +1600,14 @@ internal fun AgySession.runProtocolCompat(
                     plan = roundText.toString().trim()
                     break
                 }
-                appendAssistantCalls(planPayload, prepared, roundText.toString())
+                appendAssistantCalls(
+                    planPayload,
+                    prepared,
+                    roundText.toString(),
+                    res.thinkingText,
+                    res.thinkingSignature,
+                    res.callSignatures,
+                )
                 val outputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
                 appendToolOutputs(planPayload, outputs)
                 scheduleStreamFlush(session.id, ctx)
@@ -1471,9 +1634,17 @@ internal fun AgySession.runProtocolCompat(
                 },
                 onReasoning = { r -> synchronized(ctx) { ctx.thoughtAcc.append(r) } },
             ) ?: break
-            val (prepared, finishReason) = res
+            val prepared = res.prepared
+            val finishReason = res.finishReason
             if (prepared.isEmpty()) break
-            appendAssistantCalls(payload, prepared, roundText.toString())
+            appendAssistantCalls(
+                payload,
+                prepared,
+                roundText.toString(),
+                res.thinkingText,
+                res.thinkingSignature,
+                res.callSignatures,
+            )
             val outputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
             appendToolOutputs(payload, outputs)
             scheduleStreamFlush(session.id, ctx)
@@ -1489,6 +1660,7 @@ internal fun AgySession.runProtocolCompat(
         }
     } finally {
         runCatching { conn?.disconnect() }
+        ctx.activeConn = null
         runCatching {
             val logLine = "t=" + t0 +
                 " firstThoughtΔ=" + (if (firstThoughtAt > 0) firstThoughtAt - t0 else -1L) + "ms" +
@@ -1526,6 +1698,9 @@ internal fun AgySession.runProtocolCompat(
                     elapsedMs = System.currentTimeMillis() - t0,
                     promptChars = effPrompt.length,
                     replyChars = text.length,
+                    promptTokens = promptTokens,
+                    completionTokens = completionTokens,
+                    totalTokens = if (totalTokens > 0) totalTokens else promptTokens + completionTokens,
                 ),
             )
         }

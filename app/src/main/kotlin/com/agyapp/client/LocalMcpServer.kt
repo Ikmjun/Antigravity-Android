@@ -14,6 +14,7 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -25,14 +26,29 @@ import java.util.concurrent.atomic.AtomicInteger
  *  - run_command / read_file / write_file / fetch_url / read_image：把 agyapp 自带工具暴露给 CLI。
  *    其中写类工具（run_command / write_file）执行前会走应用内 PermissionBottomSheet 审批。
  */
+/** 纯函数：校验本机 MCP 请求携带的 token（空 expected 一律拒绝）。 */
+internal fun mcpTokenOk(headerValue: String?, expected: String): Boolean =
+    headerValue != null && expected.isNotEmpty() && headerValue == expected
+
 internal object LocalMcpServer {
     private const val TAG = "agy-mcp"
     private const val SERVER_NAME = "agyapp-cards"
     private const val TOOL_NAME = "render_cards"
+    const val TOKEN_HEADER = "X-Agy-Token"
 
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile var port: Int = 0
         private set
+
+    /** 进程级随机 token：本机回环 MCP 的所有请求都必须带 X-Agy-Token。 */
+    @Volatile var token: String = ""
+        private set
+
+    private fun newToken(): String {
+        val bytes = ByteArray(16)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
 
     /** 由 PromptDispatcher 设置：参数是校验通过的卡片 JSON 原文。 */
     @Volatile var onCardsAccepted: ((String) -> Unit)? = null
@@ -58,11 +74,19 @@ internal object LocalMcpServer {
     private val approvalLock = Any()
     private val approvalSeq = AtomicInteger(1000)
 
-    /** ACP session/new 里注册本机 MCP 服务器的参数结构。 */
-    fun selfServerConfig(port: Int): JSONObject = JSONObject()
+    /** ACP session/new 里注册本机 MCP 服务器的参数结构（带上 token 请求头）。 */
+    fun selfServerConfig(port: Int, tokenValue: String = token): JSONObject = JSONObject()
         .put("name", "agyapp-cards")
         .put("url", "http://127.0.0.1:$port/mcp")
         .put("type", "http")
+        .apply {
+            if (tokenValue.isNotEmpty()) {
+                put(
+                    "headers",
+                    JSONArray().put(JSONObject().put("name", TOKEN_HEADER).put("value", tokenValue)),
+                )
+            }
+        }
 
     private fun approvalDetail(toolName: String, args: JSONObject): String = when (toolName) {
         "run_command" -> args.optString("cmd").ifBlank { "(空命令)" }
@@ -70,6 +94,17 @@ internal object LocalMcpServer {
             val path = args.optString("path").ifBlank { "(未指定路径)" }
             val content = args.optString("content")
             "$path（${content.length} 字）\n" + content.take(300)
+        }
+        "edit_file" -> {
+            val path = args.optString("path").ifBlank { "(未指定路径)" }
+            val old = args.optString("old_text")
+            "$path（替换 ${old.length} 字）\n" + old.take(200)
+        }
+        "terminal_job" -> {
+            val action = args.optString("action").ifBlank { "(空操作)" }
+            val cmd = args.optString("cmd")
+            val id = args.optString("id")
+            listOf(action, cmd, id).filter { it.isNotBlank() }.joinToString(" ")
         }
         "phone_tap" -> "点击 (${args.optString("x")}, ${args.optString("y")})"
         "phone_swipe" -> "滑动 (${args.optString("x1")}, ${args.optString("y1")}) → (${args.optString("x2")}, ${args.optString("y2")})"
@@ -79,14 +114,23 @@ internal object LocalMcpServer {
     }
 
     /** 弹应用内审批（与 ACP 的 session/request_permission 共用 PermissionBottomSheet 与 ToolPolicyStore）。 */
-    private fun requestToolApproval(toolName: String, args: JSONObject): Boolean = synchronized(approvalLock) {
+    private fun requestToolApproval(toolName: String, args: JSONObject): Boolean =
+        requestToolApproval(toolName, args, null, null)
+
+    /** 可复用的工具审批入口：MCP 回环工具与 OpenAI 兼容主循环共用同一套权限条 / ToolPolicyStore。 */
+    internal fun requestToolApproval(
+        toolName: String,
+        args: JSONObject,
+        agy: AgySession?,
+        target: Session?,
+    ): Boolean = synchronized(approvalLock) {
         val detail = approvalDetail(toolName, args)
         approvalHook?.let { return it(toolName, detail) }
         val app = AppCtx.get() as? AgyApp ?: return false
-        val session = app.session
+        val session = agy ?: app.session
         val policy = runCatching { ToolPolicyStore.get(app) }.getOrNull() ?: return false
         if (policy.isDisabled(toolName)) return false
-        val effPerm = runCatching { session.effectivePermission() }.getOrDefault("request-review")
+        val effPerm = runCatching { session.effectivePermission(target) }.getOrDefault("request-review")
         if (effPerm == "strict") return false
         if (effPerm == "always-proceed" || policy.isAutoAllowed(toolName)) return true
         val latch = CountDownLatch(1)
@@ -110,6 +154,14 @@ internal object LocalMcpServer {
         }
         return verdict.get()
     }
+
+    /** 纯函数：主循环里需要审批的危险工具。 */
+    internal fun toolNeedsApproval(name: String): Boolean =
+        name == "run_command" || name == "write_file" || name == "edit_file" || name == "terminal_job"
+
+    /** 纯函数：当前会话权限不是「完全权限」时，危险工具才需要走审批。 */
+    internal fun shouldApproveTool(sessionPermission: String?, toolName: String): Boolean =
+        toolNeedsApproval(toolName) && sessionPermission != "always-proceed"
 
     private fun mcpToolDef(openAiName: String): JSONObject? {
         for (i in 0 until OPENAI_TOOLS_JSON.length()) {
@@ -357,6 +409,7 @@ internal object LocalMcpServer {
     fun ensureStarted(): Int {
         if (port > 0) return port
         runCatching {
+            if (token.isEmpty()) token = newToken()
             val ss = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
             serverSocket = ss
             port = ss.localPort
@@ -377,12 +430,33 @@ internal object LocalMcpServer {
         val ins = sock.getInputStream()
         val out = sock.getOutputStream()
         val headerText = readHeaders(ins) ?: return
+        val headerLines = headerText.split("\r\n")
         var contentLen = 0
-        for (line in headerText.split("\r\n").drop(1)) {
+        var tokenHeader: String? = null
+        for (line in headerLines.drop(1)) {
             val c = line.indexOf(':')
-            if (c > 0 && line.substring(0, c).trim().equals("content-length", true)) {
-                contentLen = line.substring(c + 1).trim().toIntOrNull()?.coerceIn(0, 2 * 1024 * 1024) ?: 0
+            if (c > 0) {
+                val key = line.substring(0, c).trim()
+                val value = line.substring(c + 1).trim()
+                if (key.equals("content-length", true)) {
+                    contentLen = value.toIntOrNull()?.coerceIn(0, 2 * 1024 * 1024) ?: 0
+                } else if (key.equals(TOKEN_HEADER, true)) {
+                    tokenHeader = value
+                }
             }
+        }
+        if (tokenHeader == null) {
+            // 兼容 query 参数：POST /mcp?token=xxx
+            val reqLine = headerLines.firstOrNull().orEmpty()
+            val query = reqLine.substringAfter('?', "").substringBefore(' ')
+            query.split('&').forEach { kv ->
+                val k = kv.substringBefore('=', "")
+                if (k == "token") tokenHeader = kv.substringAfter('=', "")
+            }
+        }
+        if (!mcpTokenOk(tokenHeader, token)) {
+            respond(out, 403, "{\"error\":\"forbidden\"}")
+            return
         }
         val body = if (contentLen > 0) String(readExact(ins, contentLen), Charsets.UTF_8) else ""
         val resp = runCatching { handleRpc(body) }.getOrNull()
@@ -503,7 +577,13 @@ internal object LocalMcpServer {
 
     private fun respond(out: java.io.OutputStream, code: Int, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)
-        val head = "HTTP/1.1 $code ${if (code == 200) "OK" else "Accepted"}\r\n" +
+        val reason = when (code) {
+            200 -> "OK"
+            202 -> "Accepted"
+            403 -> "Forbidden"
+            else -> "Error"
+        }
+        val head = "HTTP/1.1 $code $reason\r\n" +
             "Content-Type: application/json; charset=utf-8\r\n" +
             "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
         runCatching {

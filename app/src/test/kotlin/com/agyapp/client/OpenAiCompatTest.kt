@@ -45,6 +45,54 @@ class OpenAiCompatTest {
     }
 
     @Test
+    fun sse_usageOnlyChunk() {
+        val d = parseOpenAiSseLine(
+            """data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":34,"total_tokens":46}}""",
+        )
+        assertEquals(12, d?.promptTokens)
+        assertEquals(34, d?.completionTokens)
+        assertEquals(46, d?.totalTokens)
+        assertFalse(d?.done == true)
+    }
+
+    @Test
+    fun reasoningReplay_policy() {
+        assertTrue(shouldReplayReasoning("deepseek-reasoner", ""))
+        assertTrue(shouldReplayReasoning("deepseek-chat", "想了想"))
+        assertFalse(shouldReplayReasoning("deepseek-chat", ""))
+        assertFalse(shouldReplayReasoning("gpt-5", "想了想"))
+        assertTrue(shouldReplayReasoning("my-Reasoner-v1", ""))
+    }
+
+    @Test
+    fun responsesInclude_reasoningModels() {
+        assertTrue(responsesIncludeReasoning("o1"))
+        assertTrue(responsesIncludeReasoning("o3-mini"))
+        assertTrue(responsesIncludeReasoning("o4-mini"))
+        assertTrue(responsesIncludeReasoning("gpt-5.1"))
+        assertFalse(responsesIncludeReasoning("gpt-4o"))
+        assertFalse(responsesIncludeReasoning("deepseek-chat"))
+    }
+
+    @Test
+    fun retryPolicies_andBackoff() {
+        assertTrue(protoRetryableError(java.io.IOException("boom")))
+        assertTrue(protoRetryableError(java.net.SocketTimeoutException("timeout")))
+        assertFalse(protoRetryableError(IllegalStateException("nope")))
+        assertFalse(protoRetryableError(java.net.MalformedURLException("bad")))
+        assertTrue(protoRetryableHttp(429))
+        assertTrue(protoRetryableHttp(500))
+        assertTrue(protoRetryableHttp(502))
+        assertTrue(protoRetryableHttp(503))
+        assertTrue(protoRetryableHttp(504))
+        assertFalse(protoRetryableHttp(400))
+        assertFalse(protoRetryableHttp(401))
+        assertFalse(protoRetryableHttp(404))
+        assertEquals(1000L, protoBackoffMs(1))
+        assertEquals(2000L, protoBackoffMs(2))
+    }
+
+    @Test
     fun sse_malformedDataDoesNotThrow() {
         val d = parseOpenAiSseLine("data: {not json")
         assertNull(d)

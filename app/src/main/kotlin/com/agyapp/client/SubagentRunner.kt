@@ -455,6 +455,7 @@ internal object SubagentRunner {
             .put("messages", payload)
             .put("tools", tools)
             .put("tool_choice", "auto")
+            .put("stream_options", JSONObject().put("include_usage", true))
         ProviderProtocol.OpenAiResponses -> JSONObject()
             .put("model", cfg.model)
             .put("stream", true)
@@ -462,6 +463,12 @@ internal object SubagentRunner {
             .put("input", payload)
             .put("tools", tools)
             .put("tool_choice", "auto")
+            .put("store", false)
+            .apply {
+                if (responsesIncludeReasoning(cfg.model)) {
+                    put("include", JSONArray().put("reasoning.encrypted_content"))
+                }
+            }
         ProviderProtocol.AnthropicMessages -> JSONObject()
             .put("model", cfg.model)
             .put("max_tokens", 8192)
@@ -488,9 +495,10 @@ internal object SubagentRunner {
         var id: String = ""
         val name = StringBuilder()
         val args = StringBuilder()
+        var sig: String = ""
     }
 
-    private data class PreparedCall(val id: String, val name: String, val args: String)
+    private data class PreparedCall(val id: String, val name: String, val args: String, val sig: String = "")
 
     fun run(
         ctx: Context,
@@ -570,6 +578,7 @@ internal object SubagentRunner {
             val maxRounds = if (st.normalRounds in 1..200) st.normalRounds else MAX_ROUNDS
             while (round < maxRounds) {
                 if (cancelled()) {
+                    runCatching { conn?.disconnect() }
                     persistFinal(finalText)
                     SubagentTracker.finish(parentSessionId, agentId, "cancelled", result = finalText)
                     onNote("[子代理 $agentId 已取消]")
@@ -591,6 +600,9 @@ internal object SubagentRunner {
                 conn = c
                 val toolAcc = sortedMapOf<Int, SubToolAcc>()
                 val roundText = StringBuilder()
+                val roundReasoning = StringBuilder()
+                val roundThinking = StringBuilder()
+                val roundThinkingSig = StringBuilder()
                 try {
                     c.requestMethod = "POST"
                     c.doOutput = true
@@ -616,16 +628,23 @@ internal object SubagentRunner {
                     val reader = c.inputStream.bufferedReader()
                     try {
                         while (true) {
-                            if (cancelled()) break
+                            if (cancelled()) {
+                                runCatching { c.disconnect() }
+                                break
+                            }
                             val line = reader.readLine() ?: break
                             val d = parseSubSseLine(protocol, line) ?: continue
+                            if (d.reasoning.isNotEmpty()) roundReasoning.append(d.reasoning)
+                            if (d.thinkingSignature.isNotEmpty()) roundThinkingSig.append(d.thinkingSignature)
                             if (d.done) break
                             if (d.content.isNotEmpty()) roundText.append(d.content)
+                            if (d.reasoning.isNotEmpty()) roundThinking.append(d.reasoning)
                             for (tc in d.toolCalls) {
                                 val acc = toolAcc.getOrPut(tc.index) { SubToolAcc() }
                                 if (tc.id.isNotEmpty()) acc.id = tc.id
                                 if (tc.name.isNotEmpty()) acc.name.append(tc.name)
                                 if (tc.argsChunk.isNotEmpty()) acc.args.append(tc.argsChunk)
+                                if (tc.thoughtSignature.isNotEmpty()) acc.sig = tc.thoughtSignature
                             }
                         }
                     } finally {
@@ -648,7 +667,7 @@ internal object SubagentRunner {
                     val name = acc.name.toString().trim()
                     if (name.isEmpty()) continue
                     val id = acc.id.ifBlank { "sub_call_${round}_$idx" }
-                    calls.add(PreparedCall(id, name, acc.args.toString().ifBlank { "{}" }))
+                    calls.add(PreparedCall(id, name, acc.args.toString().ifBlank { "{}" }, acc.sig))
                 }
                 if (calls.isEmpty()) {
                     val result = roundText.toString().ifBlank { finalText }.trim().ifEmpty { "(子代理未返回内容)" }
@@ -666,9 +685,11 @@ internal object SubagentRunner {
                                     .put("function", JSONObject().put("name", call.name).put("arguments", call.args)),
                             )
                         }
-                        payload.put(
-                            JSONObject().put("role", "assistant").put("content", roundText.toString()).put("tool_calls", tcs),
-                        )
+                        val msg = JSONObject().put("role", "assistant").put("content", roundText.toString()).put("tool_calls", tcs)
+                        if (shouldReplayReasoning(subCfg.model, roundReasoning.toString())) {
+                            msg.put("reasoning_content", roundReasoning.toString())
+                        }
+                        payload.put(msg)
                     }
                     ProviderProtocol.OpenAiResponses -> {
                         for (call in calls) {
@@ -680,6 +701,13 @@ internal object SubagentRunner {
                     }
                     ProviderProtocol.AnthropicMessages -> {
                         val content = JSONArray()
+                        if (roundThinkingSig.isNotBlank()) {
+                            content.put(
+                                JSONObject().put("type", "thinking")
+                                    .put("thinking", roundThinking.toString())
+                                    .put("signature", roundThinkingSig.toString()),
+                            )
+                        }
                         if (roundText.isNotBlank()) {
                             content.put(JSONObject().put("type", "text").put("text", roundText.toString()))
                         }
@@ -697,12 +725,12 @@ internal object SubagentRunner {
                         if (roundText.isNotBlank()) parts.put(JSONObject().put("text", roundText.toString()))
                         for (call in calls) {
                             val argsObj = runCatching { JSONObject(call.args) }.getOrElse { JSONObject() }
-                            parts.put(
-                                JSONObject().put(
-                                    "functionCall",
-                                    JSONObject().put("name", call.name).put("args", argsObj),
-                                ),
+                            val part = JSONObject().put(
+                                "functionCall",
+                                JSONObject().put("name", call.name).put("args", argsObj),
                             )
+                            if (call.sig.isNotBlank()) part.put("thoughtSignature", call.sig)
+                            parts.put(part)
                         }
                         payload.put(JSONObject().put("role", "model").put("parts", parts))
                     }

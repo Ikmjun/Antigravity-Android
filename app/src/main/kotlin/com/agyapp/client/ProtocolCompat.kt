@@ -11,6 +11,8 @@ internal data class ProtoToolCall(
     val id: String = "",
     val name: String = "",
     val argsChunk: String = "",
+    /** Gemini functionCall 对应的 thoughtSignature（工具回合要原样回传）。 */
+    val thoughtSignature: String = "",
 )
 
 internal data class ProtoDelta(
@@ -19,6 +21,11 @@ internal data class ProtoDelta(
     val toolCalls: List<ProtoToolCall> = emptyList(),
     val finishReason: String = "",
     val done: Boolean = false,
+    /** Anthropic thinking 块签名（signature_delta）。 */
+    val thinkingSignature: String = "",
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val totalTokens: Int = 0,
 )
 
 internal fun protoEndpoint(baseUrl: String, protocol: ProviderProtocol, model: String = ""): String {
@@ -118,8 +125,16 @@ internal fun parseResponsesSseLine(raw: String): ProtoDelta? {
                 ),
             )
         "response.completed", "response.incomplete", "response.failed" -> {
-            val status = obj.optJSONObject("response")?.optStringOrEmpty("status").orEmpty()
-            ProtoDelta(finishReason = status.ifEmpty { "stop" }, done = true)
+            val resp = obj.optJSONObject("response")
+            val status = resp?.optStringOrEmpty("status").orEmpty()
+            val u = resp?.optJSONObject("usage")
+            ProtoDelta(
+                finishReason = status.ifEmpty { "stop" },
+                done = true,
+                promptTokens = u?.optInt("input_tokens", 0) ?: 0,
+                completionTokens = u?.optInt("output_tokens", 0) ?: 0,
+                totalTokens = u?.optInt("total_tokens", 0) ?: 0,
+            )
         }
         else -> null
     }
@@ -153,6 +168,7 @@ internal fun parseAnthropicSseLine(raw: String): ProtoDelta? {
             when (delta.optStringOrEmpty("type")) {
                 "text_delta" -> ProtoDelta(content = delta.optStringOrEmpty("text"))
                 "thinking_delta" -> ProtoDelta(reasoning = delta.optStringOrEmpty("thinking"))
+                "signature_delta" -> ProtoDelta(thinkingSignature = delta.optStringOrEmpty("signature"))
                 "input_json_delta" -> ProtoDelta(
                     toolCalls = listOf(
                         ProtoToolCall(index = idx, argsChunk = delta.optStringOrEmpty("partial_json")),
@@ -161,9 +177,23 @@ internal fun parseAnthropicSseLine(raw: String): ProtoDelta? {
                 else -> null
             }
         }
+        "message_start" -> {
+            val u = obj.optJSONObject("message")?.optJSONObject("usage") ?: return null
+            ProtoDelta(
+                promptTokens = u.optInt("input_tokens", 0),
+                completionTokens = u.optInt("output_tokens", 0),
+            )
+        }
         "message_delta" -> {
-            val delta = obj.optJSONObject("delta") ?: return null
-            ProtoDelta(finishReason = delta.optStringOrEmpty("stop_reason"))
+            val delta = obj.optJSONObject("delta")
+            val u = obj.optJSONObject("usage")
+            if (delta == null && u == null) return null
+            ProtoDelta(
+                finishReason = delta?.optStringOrEmpty("stop_reason").orEmpty(),
+                promptTokens = u?.optInt("input_tokens", 0) ?: 0,
+                completionTokens = u?.optInt("output_tokens", 0) ?: 0,
+                totalTokens = u?.optInt("total_tokens", 0) ?: 0,
+            )
         }
         "message_stop" -> ProtoDelta(done = true)
         else -> null
@@ -174,8 +204,23 @@ internal fun parseGeminiSseLine(raw: String): ProtoDelta? {
     val payload = ssePayload(raw) ?: return null
     if (payload == "[DONE]") return ProtoDelta(done = true)
     val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return null
-    val cand = obj.optJSONArray("candidates")?.optJSONObject(0) ?: return null
-    val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: return null
+    val um = obj.optJSONObject("usageMetadata")
+    val promptTok = um?.optInt("promptTokenCount", 0) ?: 0
+    val compTok = um?.optInt("candidatesTokenCount", 0) ?: 0
+    val totalTok = um?.optInt("totalTokenCount", 0) ?: 0
+    val cand = obj.optJSONArray("candidates")?.optJSONObject(0)
+    val parts = cand?.optJSONObject("content")?.optJSONArray("parts")
+    if (cand == null || parts == null) {
+        return if (promptTok > 0 || compTok > 0 || totalTok > 0) {
+            ProtoDelta(
+                promptTokens = promptTok,
+                completionTokens = compTok,
+                totalTokens = totalTok,
+            )
+        } else {
+            null
+        }
+    }
     val content = StringBuilder()
     val calls = ArrayList<ProtoToolCall>()
     for (i in 0 until parts.length()) {
@@ -185,12 +230,30 @@ internal fun parseGeminiSseLine(raw: String): ProtoDelta? {
         val fc = part.optJSONObject("functionCall")
         if (fc != null) {
             val args = fc.optJSONObject("args")?.toString() ?: "{}"
-            calls.add(ProtoToolCall(index = i, name = fc.optStringOrEmpty("name"), argsChunk = args))
+            val sig = part.optStringOrEmpty("thoughtSignature")
+                .ifEmpty { part.optStringOrEmpty("thought_signature") }
+            calls.add(
+                ProtoToolCall(
+                    index = i,
+                    name = fc.optStringOrEmpty("name"),
+                    argsChunk = args,
+                    thoughtSignature = sig,
+                ),
+            )
         }
     }
     val finish = cand.optStringOrEmpty("finishReason")
-    val delta = ProtoDelta(content = content.toString(), toolCalls = calls, finishReason = finish)
-    return if (delta.content.isEmpty() && delta.toolCalls.isEmpty() && finish.isEmpty()) null else delta
+    val delta = ProtoDelta(
+        content = content.toString(),
+        toolCalls = calls,
+        finishReason = finish,
+        promptTokens = promptTok,
+        completionTokens = compTok,
+        totalTokens = totalTok,
+    )
+    val empty = delta.content.isEmpty() && delta.toolCalls.isEmpty() && finish.isEmpty() &&
+        promptTok == 0 && compTok == 0 && totalTok == 0
+    return if (empty) null else delta
 }
 
 internal fun protoToolsJson(
@@ -297,4 +360,43 @@ internal fun applyBackendParams(body: JSONObject, protocol: ProviderProtocol, cf
             }
         }
     }
+}
+
+// ---- 请求重试 / 取消 / 协议回放纯函数 ----
+
+internal const val PROTO_MAX_RETRIES = 3
+
+/** 可重试的传输层异常（IOException；URL 格式错误不重试）。 */
+internal fun protoRetryableError(t: Throwable): Boolean =
+    t is java.io.IOException && t !is java.net.MalformedURLException
+
+/** 可重试的 HTTP 状态码：429 与 5xx 网关/服务端错误。 */
+internal fun protoRetryableHttp(code: Int): Boolean =
+    code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+
+/** 重试退避（第 1 次 1s，之后 2s）。 */
+internal fun protoBackoffMs(attempt: Int): Long = if (attempt <= 1) 1000L else 2000L
+
+/** 可取消的等待：sleep 期间检查 cancelRequested；返回 true 表示被取消。 */
+internal fun sleepCancelable(ctx: RunCtx, ms: Long): Boolean {
+    var left = ms
+    while (left > 0) {
+        if (ctx.cancelRequested) return true
+        val step = minOf(left, 100L)
+        runCatching { Thread.sleep(step) }
+        left -= step
+    }
+    return ctx.cancelRequested
+}
+
+/** 是否需要回放 reasoning_content（DeepSeek reasoner / deepseek 模型有思考内容时）。 */
+internal fun shouldReplayReasoning(model: String, reasoning: String): Boolean =
+    model.contains("reasoner", ignoreCase = true) ||
+        (model.startsWith("deepseek", ignoreCase = true) && reasoning.isNotEmpty())
+
+/** Responses 请求是否加 include: reasoning.encrypted_content（推理模型）。 */
+internal fun responsesIncludeReasoning(model: String): Boolean {
+    val m = model.lowercase()
+    if (m.contains("gpt-5") || m.contains("gpt-6")) return true
+    return Regex("(^|[^a-z0-9])o[134]([^a-z0-9]|$)").containsMatchIn(m)
 }

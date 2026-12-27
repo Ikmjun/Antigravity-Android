@@ -43,6 +43,20 @@ class UsageStatsTest {
     }
 
     @Test
+    fun encodeDecodeRoundTripWithTokenFields() {
+        val list = listOf(
+            UsageRecord(
+                ts = 1000L, backendId = "openai-compat", backendLabel = "OpenAI 兼容", model = "gpt-5",
+                elapsedMs = 1000L, promptChars = 10, replyChars = 20,
+                promptTokens = 100, completionTokens = 50, totalTokens = 150,
+            ),
+        )
+        val decoded = UsageStats.decode(UsageStats.encode(list))
+        assertEquals(list, decoded)
+        assertEquals(150, decoded.first().totalTokens)
+    }
+
+    @Test
     fun summarizeAggregatesByBackendAndModelWithinWindow() {
         val records = listOf(
             rec(1000L, elapsed = 1000L, reply = 10),

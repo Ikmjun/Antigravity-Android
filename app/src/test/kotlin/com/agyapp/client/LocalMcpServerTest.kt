@@ -16,11 +16,12 @@ class LocalMcpServerTest {
     @Before fun setUp() { port = LocalMcpServer.ensureStarted() }
     @After fun tearDown() { LocalMcpServer.onCardsAccepted = null }
 
-    private fun post(body: String): Pair<Int, String> {
+    private fun postWithToken(body: String, token: String?): Pair<Int, String> {
         val c = URL("http://127.0.0.1:$port/mcp").openConnection() as HttpURLConnection
         c.requestMethod = "POST"
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
+        if (token != null) c.setRequestProperty(LocalMcpServer.TOKEN_HEADER, token)
         c.connectTimeout = 3000
         c.readTimeout = 3000
         c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
@@ -29,6 +30,55 @@ class LocalMcpServerTest {
             ?.bufferedReader()?.use { it.readText() }.orEmpty()
         c.disconnect()
         return code to text
+    }
+
+    private fun post(body: String): Pair<Int, String> = postWithToken(body, LocalMcpServer.token)
+
+    @Test fun requestWithoutToken_returns403() {
+        val (code, body) = postWithToken(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}""",
+            null,
+        )
+        assertEquals(403, code)
+        assertTrue(body.contains("forbidden"))
+    }
+
+    @Test fun requestWithWrongToken_returns403() {
+        val (code, _) = postWithToken(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}""",
+            "wrong-token",
+        )
+        assertEquals(403, code)
+    }
+
+    @Test fun mcpTokenOk_matchesOnlyExactNonEmpty() {
+        assertTrue(mcpTokenOk("abc123", "abc123"))
+        assertFalse(mcpTokenOk("abc124", "abc123"))
+        assertFalse(mcpTokenOk("", "abc123"))
+        assertFalse(mcpTokenOk(null, "abc123"))
+        assertFalse(mcpTokenOk("abc123", ""))
+    }
+
+    @Test fun selfServerConfig_carriesTokenHeader() {
+        val cfg = LocalMcpServer.selfServerConfig(12345)
+        val headers = cfg.getJSONArray("headers")
+        assertEquals(1, headers.length())
+        assertEquals(LocalMcpServer.TOKEN_HEADER, headers.getJSONObject(0).getString("name"))
+        assertEquals(LocalMcpServer.token, headers.getJSONObject(0).getString("value"))
+        assertTrue(LocalMcpServer.token.length >= 16)
+    }
+
+    @Test fun mainLoopDangerousTools_needApprovalUnlessFullPermission() {
+        for (n in listOf("run_command", "write_file", "edit_file", "terminal_job")) {
+            assertTrue(LocalMcpServer.toolNeedsApproval(n))
+            assertTrue(LocalMcpServer.shouldApproveTool("request-review", n))
+            assertTrue(LocalMcpServer.shouldApproveTool("strict", n))
+            assertFalse(LocalMcpServer.shouldApproveTool("always-proceed", n))
+        }
+        for (n in listOf("read_file", "fetch_url", "read_image", "web_search", "grep_files", "glob_files", "list_directory")) {
+            assertFalse(LocalMcpServer.toolNeedsApproval(n))
+            assertFalse(LocalMcpServer.shouldApproveTool("request-review", n))
+        }
     }
 
     @Test fun initialize_returnsServerInfo() {
