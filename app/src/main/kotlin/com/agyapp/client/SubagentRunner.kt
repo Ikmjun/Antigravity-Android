@@ -104,6 +104,7 @@ internal object SubagentTracker {
     private var persistFile: File? = null
 
     /** 首次使用时挂上落盘文件并恢复历史条目（只恢复已结束的）。 */
+    @Synchronized
     fun attach(ctx: Context) {
         if (persistFile != null) return
         val f = File(ctx.filesDir, "subagents_activity.json")
@@ -120,10 +121,19 @@ internal object SubagentTracker {
 
     private fun persist() {
         val f = persistFile ?: return
-        val list = snapshot().filter { it.status != "running" }.takeLast(100)
-        runCatching {
-            f.parentFile?.mkdirs()
-            f.writeText(encodeActivities(list))
+        // #174 在锁内取快照并原子落盘（写临时文件再 rename），避免并发写花文件
+        synchronized(lock) {
+            val list = byParent.values.flatMap { it.values.toList() }
+                .filter { it.status != "running" }.takeLast(100)
+            runCatching {
+                f.parentFile?.mkdirs()
+                val tmp = File(f.parentFile, f.name + ".tmp")
+                tmp.writeText(encodeActivities(list))
+                if (!tmp.renameTo(f)) {
+                    f.writeText(encodeActivities(list))
+                    tmp.delete()
+                }
+            }
         }
     }
 
@@ -175,19 +185,24 @@ internal object SubagentTracker {
         result: String = "",
         error: String = "",
     ) {
+        var changed = false
         synchronized(lock) {
-            val m = byParent[parentSessionId] ?: return
-            val cur = m[id] ?: return
-            m[id] = cur.copy(
-                status = status,
-                finishedAt = System.currentTimeMillis(),
-                resultChars = result.length,
-                resultPreview = result.take(2000),
-                error = error.take(300),
-            )
+            val m = byParent[parentSessionId]
+            val cur = m?.get(id)
+            if (m != null && cur != null) {
+                m[id] = cur.copy(
+                    status = status,
+                    finishedAt = System.currentTimeMillis(),
+                    resultChars = result.length,
+                    resultPreview = result.take(2000),
+                    error = error.take(300),
+                )
+                changed = true
+            }
+            // #174 即使记录已不在，也要清掉取消标记，避免残留
             cancelFlags.remove(key(parentSessionId, id))
         }
-        persist()
+        if (changed) persist()
     }
 
     fun requestCancel(parentSessionId: String, id: String) {
@@ -202,6 +217,7 @@ internal object SubagentTracker {
             byParent.remove(parentSessionId)
             cancelFlags.removeAll { it.startsWith("$parentSessionId:") }
         }
+        persist()
     }
 
     fun clearFinished(parentSessionId: String) {
@@ -210,6 +226,7 @@ internal object SubagentTracker {
             m.entries.removeAll { it.value.status != "running" }
             if (m.isEmpty()) byParent.remove(parentSessionId)
         }
+        persist()
     }
 
     /** 清空所有会话里已结束的子代理记录（运行中的保留）。 */
@@ -229,8 +246,19 @@ internal object SubagentTracker {
 /** 同时运行的子代理上限（父循环一轮可能并发派发多个）。 */
 internal object SubagentGate {
     private val sem = java.util.concurrent.Semaphore(3, true)
-    fun acquire() {
-        runCatching { sem.acquire() }
+    /** #52 返回是否真的拿到许可；被中断时恢复中断标志并返回 false。 */
+    fun acquire(timeoutMs: Long = 0L): Boolean = try {
+        if (timeoutMs <= 0L) {
+            sem.acquire()
+            true
+        } else {
+            sem.tryAcquire(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        false
+    } catch (t: Throwable) {
+        false
     }
     fun release() {
         runCatching { sem.release() }
@@ -240,7 +268,10 @@ internal object SubagentGate {
 internal object SubagentRunner {
     const val TOOL_NAME = "subagent"
     /** 只读沙箱允许的工具集合（纯只读：读文件、抓网页、看图）。 */
-    val READONLY_TOOLS: Set<String> = setOf("read_file", "fetch_url", "read_image")
+    val READONLY_TOOLS: Set<String> = setOf(
+        "read_file", "fetch_url", "read_image",
+        "web_search", "grep_files", "glob_files", "list_directory",
+    )
     private const val MAX_ROUNDS = 8
     private val NAME_RE = Regex("^[a-z][a-z0-9-]{0,31}$")
     private val storeLock = Any()
@@ -334,7 +365,20 @@ internal object SubagentRunner {
     private fun saveFile(f: File, data: SubagentStoreData) {
         runCatching {
             f.parentFile?.mkdirs()
-            f.writeText(encodeTranscripts(data))
+            // #173 每个子代理最多保留 60 条轮次（首条 + 最近 59 条）
+            val capped = SubagentStoreData(
+                next = data.next,
+                agents = data.agents.mapValues { (_, turns) ->
+                    if (turns.size > 60) listOf(turns.first()) + turns.takeLast(59) else turns
+                },
+            )
+            // #172 先写临时文件再 rename，避免并发/中断写花
+            val tmp = File(f.parentFile, f.name + ".tmp")
+            tmp.writeText(encodeTranscripts(capped))
+            if (!tmp.renameTo(f)) {
+                f.writeText(encodeTranscripts(capped))
+                tmp.delete()
+            }
         }
     }
 
@@ -414,32 +458,39 @@ internal object SubagentRunner {
             .put("model", cfg.model)
             .put("stream", true)
             .put("messages", payload)
-            .put("tools", tools)
-            .put("tool_choice", "auto")
+            .apply {
+                // #56 空 tools 不 put，避免部分服务端拒绝空数组
+                if (tools.length() > 0) {
+                    put("tools", tools)
+                    put("tool_choice", "auto")
+                }
+            }
             .put("stream_options", JSONObject().put("include_usage", true))
         ProviderProtocol.OpenAiResponses -> JSONObject()
             .put("model", cfg.model)
             .put("stream", true)
             .put("instructions", sys)
             .put("input", payload)
-            .put("tools", tools)
-            .put("tool_choice", "auto")
-            .put("store", false)
             .apply {
+                if (tools.length() > 0) {
+                    put("tools", tools)
+                    put("tool_choice", "auto")
+                }
+                put("store", false)
                 if (responsesIncludeReasoning(cfg.model)) {
                     put("include", JSONArray().put("reasoning.encrypted_content"))
                 }
             }
         ProviderProtocol.AnthropicMessages -> JSONObject()
             .put("model", cfg.model)
-            .put("max_tokens", 8192)
+            .put("max_tokens", maxOf(cfg.maxTokens, 8192))
             .put("stream", true)
             .put("system", sys)
             .put("messages", payload)
-            .put("tools", tools)
+            .apply { if (tools.length() > 0) put("tools", tools) }
         ProviderProtocol.Gemini -> JSONObject()
             .put("contents", payload)
-            .put("tools", tools)
+            .apply { if (tools.length() > 0) put("tools", tools) }
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
             .put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
     }.also { applyBackendParams(it, protocol, cfg) }
@@ -447,7 +498,7 @@ internal object SubagentRunner {
     private fun openSubHttpConnection(urlStr: String): HttpURLConnection {
         val c = URL(urlStr).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
-        c.readTimeout = 120_000
+        c.readTimeout = 60_000
         c.instanceFollowRedirects = true
         return c
     }
@@ -476,6 +527,11 @@ internal object SubagentRunner {
         if (spec.prompt.isBlank()) return "子代理失败：缺少 prompt"
         SubagentTracker.attach(ctx)
         val prof = if (spec.type.isNotBlank()) SubagentConfig.findProfile(ctx, spec.type) else null
+        // #175 未知子代理类型：提示并按默认配置继续
+        val unknownTypeNote = if (spec.type.isNotBlank() && prof == null) "未知子代理类型 ${spec.type}，已按默认处理" else ""
+        if (unknownTypeNote.isNotEmpty()) onNote("[$unknownTypeNote]")
+        fun withTypeNote(s: String): String = if (unknownTypeNote.isEmpty()) s else "$s\n[$unknownTypeNote]"
+        val bothForkResume = spec.fork && spec.resume.isNotEmpty()
         val effReadonly = spec.readonly || (prof?.readonly == true)
         val modelName = spec.model.ifBlank { prof?.model.orEmpty() }.ifBlank { st.model }.ifBlank { cfg.model }
         // 子代理可单独指定模型；留空则跟随父会话当前模型
@@ -488,8 +544,12 @@ internal object SubagentRunner {
             val data = loadFile(file)
             val existing = data.agents.keys
             if (spec.resume.isNotEmpty() && data.agents.containsKey(spec.resume)) {
+                // #172 resume 优先于 fork
                 agentId = spec.resume
                 baseTurns = data.agents[spec.resume].orEmpty()
+            } else if (spec.resume.isNotEmpty()) {
+                // #172 续接不存在的 id 不再静默新建
+                return "子代理续接失败：未找到 id ${spec.resume}"
             } else {
                 var counter = maxOf(data.next, 1)
                 val id = effectiveName(spec, existing) {
@@ -509,6 +569,7 @@ internal object SubagentRunner {
                 saveFile(file, SubagentStoreData(maxOf(data.next, reservedNext), newAgents))
             }
         }
+        if (bothForkResume) onNote("[fork 与 resume 同时给出，已按 resume 优先]")
         onNote("[子代理 $agentId 启动：${spec.description}]")
         val protocol = cfg.protocol
         val sys = systemPrompt(effReadonly) + if (prof != null && prof.prompt.isNotBlank()) "\n\n[角色]\n" + prof.prompt else ""
@@ -531,7 +592,17 @@ internal object SubagentRunner {
         fun cancelled(): Boolean = isCancelled() || SubagentTracker.isCancelRequested(parentSessionId, agentId)
 
         var finalText = ""
-        SubagentGate.acquire()
+        // #52/#53 等闸门期间每 200ms 检查取消；拿不到许可不进入执行
+        var gateHeld = false
+        while (!gateHeld) {
+            if (cancelled()) {
+                persistFinal(finalText)
+                SubagentTracker.finish(parentSessionId, agentId, "cancelled", result = finalText)
+                onNote("[子代理 $agentId 已取消]")
+                return withTypeNote("子代理已取消")
+            }
+            gateHeld = SubagentGate.acquire(200L)
+        }
         try {
             val payload = initialPayload(protocol, turns, sys)
             var conn: HttpURLConnection? = null
@@ -543,7 +614,7 @@ internal object SubagentRunner {
                     persistFinal(finalText)
                     SubagentTracker.finish(parentSessionId, agentId, "cancelled", result = finalText)
                     onNote("[子代理 $agentId 已取消]")
-                    return finalText.ifBlank { "子代理已取消" }
+                    return withTypeNote(finalText.ifBlank { "子代理已取消" })
                 }
                 round++
                 SubagentTracker.progress(parentSessionId, agentId, round)
@@ -551,7 +622,12 @@ internal object SubagentRunner {
                 if (st.thinking != "auto") {
                     when (protocol) {
                         ProviderProtocol.OpenAiResponses -> body.put("reasoning", JSONObject().put("effort", st.thinking))
-                        ProviderProtocol.AnthropicMessages -> body.put("thinking", JSONObject().put("type", "enabled").put("budget_tokens", when (st.thinking) { "low" -> 1024; "medium" -> 4096; else -> 8192 }))
+                        ProviderProtocol.AnthropicMessages -> {
+                            val budget = when (st.thinking) { "low" -> 1024; "medium" -> 4096; else -> 8192 }
+                            body.put("thinking", JSONObject().put("type", "enabled").put("budget_tokens", budget))
+                            // #56 max_tokens 必须大于 budget_tokens，留出正文空间
+                            body.put("max_tokens", maxOf(subCfg.maxTokens, budget + 4096))
+                        }
                         ProviderProtocol.OpenAiChat -> body.put("reasoning_effort", st.thinking)
                         ProviderProtocol.Gemini -> {
                             val g = body.optJSONObject("generationConfig")
@@ -595,7 +671,7 @@ internal object SubagentRunner {
                         persistFinal(finalText)
                         SubagentTracker.finish(parentSessionId, agentId, "failed", error = errMsg)
                         onNote("[子代理 $agentId 失败]")
-                        return "子代理失败：$errMsg"
+                        return withTypeNote("子代理失败：$errMsg")
                     }
                     val reader = c.inputStream.bufferedReader()
                     try {
@@ -626,12 +702,11 @@ internal object SubagentRunner {
                     runCatching { c.disconnect() }
                     conn = null
                 }
-                runCatching { conn?.disconnect() }
                 if (cancelled()) {
                     persistFinal(finalText)
                     SubagentTracker.finish(parentSessionId, agentId, "cancelled", result = finalText)
                     onNote("[子代理 $agentId 已取消]")
-                    return roundText.toString().ifBlank { "子代理已取消" }
+                    return withTypeNote(roundText.toString().ifBlank { "子代理已取消" })
                 }
                 if (roundText.isNotBlank()) finalText = roundText.toString()
                 val calls = ArrayList<PreparedCall>()
@@ -646,7 +721,7 @@ internal object SubagentRunner {
                     persistFinal(result)
                     SubagentTracker.finish(parentSessionId, agentId, "done", result = result)
                     onNote("[子代理 $agentId 完成（${result.length} 字）]")
-                    return result
+                    return withTypeNote(result)
                 }
                 when (protocol) {
                     ProviderProtocol.OpenAiChat -> {
@@ -709,10 +784,25 @@ internal object SubagentRunner {
                 }
                 val outputs = ArrayList<Pair<String, String>>() // (name, out)
                 for (call in calls) {
+                    val argsObj = runCatching { JSONObject(call.args.ifBlank { "{}" }) }.getOrNull()
                     val out = when {
                         effReadonly && call.name !in READONLY_TOOLS -> "只读模式禁止该工具：${call.name}"
                         call.name == TOOL_NAME -> "子代理不能再调用 subagent"
-                        else -> executeToolDirect(call.name, call.args)
+                        argsObj == null -> "[ARG] 工具参数不是合法 JSON"
+                        else -> {
+                            // #58 子代理执行同样受审批约束（危险工具在非 always-proceed 下需用户确认）
+                            val agy = (AppCtx.get() as? AgyApp)?.session
+                            val target = agy?.sessionOf(parentSessionId)
+                            if (agy != null && LocalMcpServer.shouldApproveTool(target?.permission, call.name)) {
+                                if (LocalMcpServer.requestToolApproval(call.name, argsObj, agy, target)) {
+                                    executeToolDirect(call.name, call.args)
+                                } else {
+                                    "[PERM] 用户拒绝了该操作，或等待确认超时。"
+                                }
+                            } else {
+                                executeToolDirect(call.name, call.args)
+                            }
+                        }
                     }
                     outputs.add(call.name to out)
                     when (protocol) {
@@ -813,15 +903,15 @@ internal object SubagentRunner {
             persistFinal(result)
             SubagentTracker.finish(parentSessionId, agentId, "done", result = result)
             onNote("[子代理 $agentId 完成（${result.length} 字）]")
-            return result
+            return withTypeNote(result)
         } catch (t: Throwable) {
             val msg = t.message ?: t.javaClass.simpleName
             persistFinal(finalText)
             SubagentTracker.finish(parentSessionId, agentId, "failed", error = msg)
             onNote("[子代理 $agentId 失败]")
-            return "子代理失败：$msg"
+            return withTypeNote("子代理失败：$msg")
         } finally {
-            SubagentGate.release()
+            if (gateHeld) SubagentGate.release()
         }
     }
 }

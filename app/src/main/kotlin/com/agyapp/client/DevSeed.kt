@@ -32,42 +32,58 @@ internal object DevSeed {
         if (!pkg.startsWith(MAIN_PKG)) return false
         val filesDir = ctx.filesDir
         if (File(filesDir, MARKER).exists()) return false
-        val ok = runCatching { copyFromMain(pkg) }.getOrDefault(false)
+        // #33 用应用真实的 dataDir，不写死 /data/user/0/<pkg>（多用户/work profile 也可用）
+        val dataDir = ctx.applicationInfo.dataDir
+        val ok = runCatching { copyFromMain(pkg, dataDir) }.getOrDefault(false)
         if (ok) runCatching { File(filesDir, MARKER).createNewFile() }
         return ok
     }
 
-    private fun copyFromMain(pkg: String): Boolean {
-        val dst = "/data/user/0/$pkg"
+    private fun copyFromMain(pkg: String, dataDir: String): Boolean {
+        val dst = dataDir.trimEnd('/').ifEmpty { "/data/user/0/$pkg" }
         val src = "/data/user/0/$MAIN_PKG"
         // 绝不覆盖自己：只有主版有文件时才动
+        // #30/#34 任一 cp/chown/restorecon 失败都记 FAIL=1，失败不输出 SEEDED（不落 marker，下次重试）
         val cmd = """
             SRC=$src
             DST=$dst
+            FAIL=0
             [ -d "${'$'}SRC/files" ] || exit 0
             uid=${'$'}(stat -c %u "${'$'}DST" 2>/dev/null)
             [ -n "${'$'}uid" ] || exit 0
             # su 可用性探测：不可用（未授权）就什么都不做，下次启动/刷新再试
             id -u >/dev/null 2>&1 || exit 0
             [ "${'$'}(id -u)" = "0" ] || exit 0
-            mkdir -p "${'$'}DST/files" "${'$'}DST/shared_prefs" 2>/dev/null
-            cp -f "${'$'}SRC"/shared_prefs/*.xml "${'$'}DST/shared_prefs/" 2>/dev/null
+            mkdir -p "${'$'}DST/files" "${'$'}DST/shared_prefs" 2>/dev/null || FAIL=1
+            for f in "${'$'}SRC"/shared_prefs/*.xml; do
+                [ -e "${'$'}f" ] || continue
+                cp -f "${'$'}f" "${'$'}DST/shared_prefs/" || FAIL=1
+            done
             for f in "${'$'}SRC"/files/* "${'$'}SRC"/files/.[!.]*; do
                 [ -e "${'$'}f" ] || continue
                 b=${'$'}(basename "${'$'}f")
                 case "${'$'}b" in
                     bin|backends|bridge.env|cli.pid|$MARKER) continue ;;
                 esac
-                cp -a "${'$'}f" "${'$'}DST/files/" 2>/dev/null
+                cp -a "${'$'}f" "${'$'}DST/files/" || FAIL=1
             done
-            chown -R "${'$'}uid:${'$'}uid" "${'$'}DST/files" "${'$'}DST/shared_prefs" 2>/dev/null
-            restorecon -R "${'$'}DST/files" "${'$'}DST/shared_prefs" 2>/dev/null || true
-            [ -f "${'$'}DST/shared_prefs/agy.xml" ] && echo SEEDED || echo NOSEED
+            chown -R "${'$'}uid:${'$'}uid" "${'$'}DST/files" "${'$'}DST/shared_prefs" || FAIL=1
+            restorecon -R "${'$'}DST/files" "${'$'}DST/shared_prefs" >/dev/null 2>&1 || FAIL=1
+            [ "${'$'}FAIL" = "0" ] && [ -f "${'$'}DST/shared_prefs/agy.xml" ] && echo SEEDED || echo NOSEED
         """.trimIndent()
-        val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
-        val out = p.inputStream.bufferedReader().readText()
-        p.waitFor()
-        android.util.Log.i("AgyApp", "DevSeed: ${out.trim().takeLast(120)}")
-        return out.contains("SEEDED")
+        // #32 su 拷贝放后台线程执行，主线程只做有上限的等待（最多 12 秒）
+        var ok = false
+        val worker = Thread {
+            runCatching {
+                val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+                val out = p.inputStream.bufferedReader().readText()
+                p.waitFor()
+                android.util.Log.i("AgyApp", "DevSeed: ${out.trim().takeLast(120)}")
+                ok = out.contains("SEEDED")
+            }
+        }
+        worker.start()
+        worker.join(12_000L)
+        return ok
     }
 }

@@ -77,15 +77,21 @@ internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: 
                 }
             }
             val params = JSONObject().put("sessionId", sid).put("prompt", arr)
-            client?.request("session/prompt", params) { resp -> finalizeTurn(session.id, resp) }
+            // #110 单轮 10 分钟上限；超时/连接关闭时回调 null，由 finalizeTurn 按失败收尾
+            client?.request("session/prompt", params, 10 * 60_000L) { resp -> finalizeTurn(session.id, resp) }
         } catch (t: Throwable) {
             fail(session, t.message ?: t.javaClass.simpleName)
         }
     }
 
 internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
-        val result = resp?.optJSONObject("result")
-        val err = resp?.optJSONObject("error")
+        // #110 resp == null 表示超时或连接已断开：合成一条 error 走失败/重试路径，不能误标 FINISHED
+        val respObj = resp ?: JSONObject().put(
+            "error",
+            JSONObject().put("message", "请求超时或连接已断开"),
+        )
+        val result = respObj.optJSONObject("result")
+        val err = respObj.optJSONObject("error")
         val stopped = result?.optString("stopReason")
         val usage = result?.optJSONObject("usage")
         val tokens = usage?.optInt("totalTokens", 0) ?: 0
@@ -95,6 +101,7 @@ internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
             // #12 先把还没落盘的工具事件刷进 Turn，否则终态 copy 会把最后一次工具状态覆盖掉
             flushToolUpdates(sessionId)
             val ctx = runs.remove(sessionId)
+            if (runs.isEmpty()) LocalMcpServer.onCardsAccepted = null
             val errMsg = err?.optString("message").orEmpty()
             if (errMsg.contains("keyringAuth: failed to load stored token")) {
                 Thread { repairTokenIfNeeded() }.start()
@@ -185,6 +192,7 @@ internal fun AgySession.fail(session: Session, msg: String) {
         main.post {
             flushToolUpdates(session.id)
             val ctx = runs.remove(session.id)
+            if (runs.isEmpty()) LocalMcpServer.onCardsAccepted = null
             if (ctx != null && !ctx.retried && shouldAutoRetry(msg)) {
                 retryRun(session.id, ctx, msg)
                 return@post
@@ -196,9 +204,14 @@ internal fun AgySession.fail(session: Session, msg: String) {
             releaseVirtualDisplayIfIdle()
         }
             ctx?.let { c ->
-                getTurn(session.id, c.index)?.let { setTurn(session.id, c.index, it.copy(text = msg, status = RunStatus.FAILED, meta = "agy · 失败")) }
+                // #112 保留已流出的部分内容，没有内容才展示错误信息
+                val partial = synchronized(c) { c.acc.toString() }
+                val text = if (partial.isNotEmpty()) partial else msg
+                getTurn(session.id, c.index)?.let { setTurn(session.id, c.index, it.copy(text = text, status = RunStatus.FAILED, meta = "agy · 失败")) }
             }
             save()
+            // #112 失败结束后继续跑同会话排队的下一条
+            pumpWaiting(session.id)
         }
     }
 
@@ -243,6 +256,8 @@ internal fun AgySession.scheduleStreamFlush(sessionId: String, ctx: RunCtx) {
                 val thoughtSame = old.thoughtText.length == newThought.length && (thoughtSnap == null || old.thoughtText == newThought)
                 if (!textSame || !thoughtSame) {
                     setTurn(sessionId, ctx.index, old.copy(text = newText, thoughtText = newThought))
+                    // #113 流式刷新后顺带调度防抖落盘（800ms 防抖，不会频繁写）
+                    save()
                 }
             }
         }
@@ -251,10 +266,8 @@ internal fun AgySession.scheduleStreamFlush(sessionId: String, ctx: RunCtx) {
 
 /** 只有明确的连接/鉴权类瞬时故障才自动重试；其它错误（参数错、被拒、模型业务错）直接展示，不再白等一轮。 */
 private val RETRYABLE_HINTS = listOf(
-    "keyringauth", "authentication required", "unauthorized", "401",
-    "timeout", "timed out", "deadline", "connection", "connect", "network", "socket",
-    "econn", "reset", "broken pipe", "eof", "unavailable", "overloaded", "rate limit",
-    "429", "500", "502", "503", "504", "temporar", "stream", "internal",
+    "timeout", "timed out", "econnreset", "connection reset", "temporarily",
+    "rate limit", "429", "503", "overloaded",
 )
 
 internal fun AgySession.shouldAutoRetry(errMsg: String, attempt: Int = 0): Boolean {
@@ -271,8 +284,24 @@ internal fun AgySession.retryRun(sessionId: String, prev: RunCtx, errMsg: String
             snapshotRef = prev.snapshotRef
             snapshotHost = prev.snapshotHost
             untrackedBefore = prev.untrackedBefore
+            turnId = prev.turnId
+            // #114 继承已累计的正文/思考内容，重试后不会把前一半输出丢掉
+            synchronized(prev) {
+                if (prev.acc.isNotEmpty()) acc.append(prev.acc)
+                if (prev.thoughtAcc.isNotEmpty()) thoughtAcc.append(prev.thoughtAcc)
+            }
         }
         runs[sessionId] = retryCtx
+        // #114 卡片回调指向新的 run ctx
+        if (LocalMcpServer.onCardsAccepted != null) {
+            LocalMcpServer.onCardsAccepted = { raw ->
+                if (runs[sessionId] === retryCtx) {
+                    val text = "\n\n```ui\n" + raw.trim() + "\n```\n"
+                    synchronized(retryCtx) { retryCtx.acc.append(text) }
+                    scheduleStreamFlush(sessionId, retryCtx)
+                }
+            }
+        }
         // #8 已经有产出（会话已拿到原 prompt，模型执行到一半断了）时只发简短的「继续」提示；
         //    只有连一个字都没回来（多半连 session/prompt 都没送达）才重发原 prompt。
         val hadProgress = synchronized(prev) {
@@ -336,10 +365,18 @@ internal fun AgySession.computeChangedFiles(sessionId: String, ctx: RunCtx) {
             (tracked + added).distinct()
         }.getOrDefault(emptyList())
         if (changed.isEmpty()) return
+        val turnId = ctx.turnId
         main.post {
-            getTurn(sessionId, ctx.index)?.let {
+            // #123 用 Turn.id 定位，不再依赖可能因删除消息而变化的下标
+            val idx = when {
+                turnId.isNotEmpty() && sessionId == currentId -> turns.indexOfFirst { it.id == turnId }
+                turnId.isNotEmpty() -> sessionOf(sessionId)?.turns?.indexOfFirst { it.id == turnId } ?: -1
+                else -> ctx.index
+            }
+            if (idx < 0) return@post
+            getTurn(sessionId, idx)?.let {
                 val fullPaths = changed.map { rel -> "${ctx.snapshotHost.trimEnd('/')}/$rel" }
-                setTurn(sessionId, ctx.index, it.copy(
+                setTurn(sessionId, idx, it.copy(
                     changedFiles = changed,
                     artifacts = (it.artifacts + fullPaths).distinct(),
                 ))
@@ -356,10 +393,11 @@ fun AgySession.revertTurn(turnIndex: Int) {
         Thread {
             val host = t.snapshotHost
             val ref = t.snapshotRef
-            val cmds = t.changedFiles.joinToString("; ") { path ->
-                "if git -C ${shq(host)} cat-file -e ${shq("$ref:$path")} 2>/dev/null; then " +
+            // #124 用 && 串联，任一文件失败即停止且退出码能反映失败
+            val cmds = t.changedFiles.joinToString(" && ") { path ->
+                "(if git -C ${shq(host)} cat-file -e ${shq("$ref:$path")} 2>/dev/null; then " +
                     "git -C ${shq(host)} checkout ${shq(ref)} -- ${shq(path)}; " +
-                    "else rm -f ${shq("$host/$path")}; fi"
+                    "else rm -f ${shq("$host/$path")}; fi)"
             }
             val ok = runCatching { execSu(cmds).waitFor() == 0 }.getOrDefault(false)
             main.post {
@@ -462,7 +500,17 @@ internal fun AgySession.ensureClient(): Boolean {
                 if (msg.contains("keyringAuth: failed to load stored token")) {
                     Thread { repairTokenIfNeeded() }.start()
                 }
-                main.post { acpState = msg }
+                main.post {
+                    // #111 进程退出后清掉会话映射，并把进行中的 run 统一以失败收尾
+                    acpSessions.clear()
+                    acpModelSynced.clear()
+                    acpModelConfig.clear()
+                    val ids = runs.keys.toList()
+                    for (sid in ids) {
+                        sessionOf(sid)?.let { fail(it, "ACP 进程已退出：$msg") }
+                    }
+                    acpState = msg
+                }
             },
         )
         // 通用后端：活动后端决定启动命令/参数/HOME（agy 是其一；其它 ACP CLI 走同一套协议）
@@ -887,7 +935,12 @@ internal fun loadFailurePlan(err: String): LoadFailurePlan {
         e.contains("in use by another") ||
         e.contains("another codex client") ||
         e.contains("session is in use")
-    return if (busy) LoadFailurePlan.RETRY_AFTER_CLEANUP else LoadFailurePlan.REBUILD
+    if (busy) return LoadFailurePlan.RETRY_AFTER_CLEANUP
+    // #116 认证类错误保留原会话指针，别当「会话不存在」重建
+    if (e.contains("auth") || e.contains("unauthorized") || e.contains("401")) return LoadFailurePlan.KEEP
+    // 只有明确的「查无此会话」才重建
+    val notFound = e.contains("not found") || e.contains("no rollout") || e.contains("does not exist")
+    return if (notFound) LoadFailurePlan.REBUILD else LoadFailurePlan.KEEP
 }
 
 /**
@@ -985,7 +1038,7 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                             it.first.contains("cancel", true)
                     }?.first ?: opts.lastOrNull()?.first
                     noteBlockedTool(req.tool.ifBlank { req.title })
-                    if (deny != null) approveAs(req.requestId, deny)
+                    approveAs(req.requestId, deny ?: "deny")
                     return
                 }
             }
@@ -1000,7 +1053,7 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                         it.first.contains("cancel", true)
                 }?.first ?: opts.lastOrNull()?.first
                 noteBlockedTool(toolName)
-                if (deny != null) approveAs(req.requestId, deny)
+                approveAs(req.requestId, deny ?: "deny")
                 return
             }
             val allowByPolicy = toolName.isNotBlank() && policy.isAutoAllowed(toolName)
@@ -1013,12 +1066,23 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                         it.first.contains("cancel", true)
                 }?.first ?: opts.lastOrNull()?.first
                 noteBlockedTool(toolName.ifBlank { req.title })
-                if (deny != null) approveAs(req.requestId, deny)
+                approveAs(req.requestId, deny ?: "deny")
                 return
             }
             if (effPerm == "always-proceed" || allowByPolicy) {
-                val allow = opts.firstOrNull { it.first == "allow" }?.first ?: opts.firstOrNull()?.first
+                // #119 优先 allow* 选项；opts 为空时也显式回一个 deny，不能让服务端干等
+                val allow = opts.firstOrNull { isAllowOption(it.first) }?.first
+                    ?: opts.firstOrNull {
+                        !it.first.contains("reject", true) &&
+                            !it.first.contains("deny", true) &&
+                            !it.first.contains("cancel", true)
+                    }?.first
+                    ?: opts.firstOrNull()?.first
                 if (allow != null) approveAs(req.requestId, allow)
+                else {
+                    noteBlockedTool(toolName)
+                    approveAs(req.requestId, "deny")
+                }
             } else {
                 main.post { updatePendingPerm(req) }
             }
@@ -1107,7 +1171,13 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                     // 图片解码/落盘交给 IO 线程，不再在读线程里同步做大文件写
                     ioPool.execute {
                         val imgPath = runCatching {
-                            val f = File(context.cacheDir, "tool-" + System.currentTimeMillis() + ".png")
+                            // #121 base64 上限 8MB，文件名带 toolCallId + 随机后缀避免冲突
+                            if (b64.length > 8 * 1024 * 1024) error("tool image base64 超过 8MB 上限")
+                            val safeTc = tcId.replace(Regex("[^A-Za-z0-9._-]"), "_").take(24).ifEmpty { "img" }
+                            val f = File(
+                                context.cacheDir,
+                                "tool_${System.currentTimeMillis()}_${safeTc}_${java.util.UUID.randomUUID().toString().take(6)}.png",
+                            )
                             f.writeBytes(Base64.decode(b64, Base64.DEFAULT))
                             f.absolutePath
                         }.getOrNull()
@@ -1158,14 +1228,16 @@ internal fun AgySession.enqueueToolUpdate(
     imgPath: String?,
 ) {
     val key = "$sessionId|$tcId"
+    // #122 单个工具输出上限 200000 字，超出截断
+    val cappedOutput = if (output.length > 200_000) output.take(200_000) + "…[已截断]" else output
     toolUpdatePending.compute(key) { _, prev ->
         if (prev == null) {
-            PendingToolUpdate(sessionId, ctx, tcId, name, detail, output, done, failed, imgPath)
+            PendingToolUpdate(sessionId, ctx, tcId, name, detail, cappedOutput, done, failed, imgPath)
         } else {
             prev.apply {
                 if (name.isNotEmpty() && name != "tool") this.name = name
                 if (detail.isNotEmpty()) this.detail = detail
-                if (output.isNotEmpty()) this.output = output
+                if (cappedOutput.isNotEmpty()) this.output = cappedOutput
                 this.done = done
                 this.failed = failed
                 if (imgPath != null) this.imagePath = imgPath

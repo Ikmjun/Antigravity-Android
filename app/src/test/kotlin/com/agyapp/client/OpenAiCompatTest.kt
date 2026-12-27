@@ -245,11 +245,15 @@ class OpenAiCompatTest {
 
     @Test
     fun subagentReadonlyTools_allowOnlyReadOnlySet() {
-        assertEquals(setOf("read_file", "fetch_url", "read_image"), SubagentRunner.READONLY_TOOLS)
+        val expected = setOf(
+            "read_file", "fetch_url", "read_image",
+            "web_search", "grep_files", "glob_files", "list_directory",
+        )
+        assertEquals(expected, SubagentRunner.READONLY_TOOLS)
         val filtered = SubagentRunner.filterTools(true)
         val names = (0 until filtered.length()).map {
             filtered.getJSONObject(it).getJSONObject("function").getString("name")
         }.toSet()
-        assertEquals(setOf("read_file", "fetch_url", "read_image"), names)
+        assertEquals(expected, names)
     }
 }

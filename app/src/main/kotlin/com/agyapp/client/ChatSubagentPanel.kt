@@ -39,10 +39,14 @@ internal fun SubagentActivityPanel(sessionId: String?) {
     var detail by remember { mutableStateOf<SubagentActivity?>(null) }
     var expandedId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(sessionId) {
+        // #180 切换会话时重置展开/弹窗状态，避免把上一个会话的子代理带过来
+        expandedId = null
+        detail = null
         if (sessionId.isNullOrBlank()) {
             items = emptyList()
             return@LaunchedEffect
         }
+        // #177 无 LocalLifecycleOwner 可用，保留 while(true) 轮询；随 LaunchedEffect 离开组合自动取消
         while (true) {
             items = SubagentTracker.snapshot().filter { it.parentSessionId == sessionId }
             delay(400)
@@ -58,19 +62,19 @@ internal fun SubagentActivityPanel(sessionId: String?) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             items.forEach { act ->
+                // #181 整行不再 clickable，避免拦截「停止」按钮点击；内容列自身点击打开详情
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(CouiShape(14.dp, 3f))
                         .background(cs.card)
-                        .clickable { expandedId = if (expandedId == act.id) null else act.id }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val dot = when (act.status) {
                         "running" -> cs.accent
-                        "done" -> Color(0xFF2E7D32)
+                        "done" -> cs.accent
                         "failed" -> CouiDestructive
                         else -> cs.onSurfaceVariant
                     }
@@ -80,7 +84,7 @@ internal fun SubagentActivityPanel(sessionId: String?) {
                             .clip(CircleShape)
                             .background(dot),
                     )
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).clickable { detail = act }) {
                         val tags = buildString {
                             if (act.readonly) append(" · 只读")
                             if (act.fork) append(" · 继承")
@@ -113,20 +117,27 @@ internal fun SubagentActivityPanel(sessionId: String?) {
                                 text = body,
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.onSurface,
+                                // #179 展开区限制行数，避免长结果把面板撑满
+                                maxLines = 12,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 6.dp),
                             )
                             Text(
                                 text = "收起",
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.accent,
-                                modifier = Modifier.padding(top = 2.dp),
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .clickable { expandedId = null },
                             )
                         } else if (act.status != "running") {
                             Text(
                                 text = "展开结果",
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.accent,
-                                modifier = Modifier.padding(top = 2.dp),
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .clickable { expandedId = if (expandedId == act.id) null else act.id },
                             )
                         }
                     }

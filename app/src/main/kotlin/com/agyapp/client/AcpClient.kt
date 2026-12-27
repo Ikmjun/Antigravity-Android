@@ -24,6 +24,14 @@ class AcpClient(
     private val nextId = AtomicInteger(1)
     private val pending = HashMap<Int, (JSONObject?) -> Unit>()
     private val lock = Any()
+
+    companion object {
+        /** 请求超时调度器（daemon，进程内共享）；到期只移除对应 pending 并回调 null。 */
+        private val TIMEOUTS: java.util.concurrent.ScheduledExecutorService =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "acp-timeout").apply { isDaemon = true }
+            }
+    }
     /** 解析与派发从读线程挪到单线程队列：读循环只负责收行，图片解码/JSON 解析都不再阻塞后续 chunk。 */
     @Volatile
     private var worker: java.util.concurrent.ExecutorService? = null
@@ -72,8 +80,21 @@ class AcpClient(
     }
 
     fun request(method: String, params: JSONObject, cb: (JSONObject?) -> Unit) {
+        request(method, params, 0L, cb)
+    }
+
+    /** 带超时的请求：timeoutMs > 0 时到期仍未收到响应，会移除 pending 并回调 null（#100/#110）。 */
+    fun request(method: String, params: JSONObject, timeoutMs: Long, cb: (JSONObject?) -> Unit) {
         val id = nextId.getAndIncrement()
         synchronized(lock) { pending[id] = cb }
+        if (timeoutMs > 0L) {
+            runCatching {
+                TIMEOUTS.schedule({
+                    val timedOut = synchronized(lock) { pending.remove(id) }
+                    if (timedOut != null) runCatching { timedOut(null) }
+                }, timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+        }
         write(JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params))
     }
 
@@ -123,7 +144,13 @@ class AcpClient(
         out = null
         worker?.let { runCatching { it.shutdownNow() } }
         worker = null
-        synchronized(lock) { pending.clear() }
+        // #110 连接关闭时把在途请求全部以 null 收尾，避免调用方（session/prompt 等）永远挂起
+        val leftovers = synchronized(lock) {
+            val list = pending.values.toList()
+            pending.clear()
+            list
+        }
+        leftovers.forEach { cb -> runCatching { cb(null) } }
     }
 
     private fun write(obj: JSONObject) {

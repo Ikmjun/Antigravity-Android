@@ -111,10 +111,12 @@ internal class RunCtx(
     val sessionId: String,
     var index: Int,
     val prompt: String = "",
-    var imageFiles: List<Pair<String, String>> = emptyList(),
+    @Volatile var imageFiles: List<Pair<String, String>> = emptyList(),
     val retried: Boolean = false,
     val startedAt: Long = System.currentTimeMillis(),
 ) {
+    /** 本轮对应的助手 Turn.id：Turn 列表位置会随删除变化，回填时按 id 定位（#106/#123）。 */
+    @Volatile var turnId: String = ""
     val acc = StringBuilder()
     val thoughtAcc = StringBuilder()
     /** 上次刷新到 UI 时两个缓冲区的长度：没变就不再 toString()，避免大文本重复拷贝。 */
@@ -313,19 +315,23 @@ class AgySession(internal val context: Context) {
     val isPaused: Boolean get() = !running && turns.lastOrNull()?.status == RunStatus.CANCELLED
 
     internal var client: AcpClient? = null
-    internal val acpSessions = HashMap<String, String>()   // 我们的会话 id -> ACP session id
+    // #120 这些 map/set 会被 ACP 读线程与主线程同时访问，改用并发容器
+    internal val acpSessions = java.util.concurrent.ConcurrentHashMap<String, String>()   // 我们的会话 id -> ACP session id
     /** 定时任务运行中的会话 → 该任务的能力边界（审批层据此裁剪），任务结束时移除 */
     internal val sessionCapabilities = java.util.concurrent.ConcurrentHashMap<String, com.agyapp.client.scheduler.ScheduledTaskCapabilities>()
     /** 已下发给 ACP 的模型：同一个 acp session 不重复 notify set_model */
-    internal val acpModelSynced = HashMap<String, String>()
+    internal val acpModelSynced = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** 该 ACP 会话的模型走 configOptions（新版 ACP：opencode / pi）而不是 session/set_model */
-    internal val acpModelConfig = HashSet<String>()
+    internal val acpModelConfig = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** session/new / session/load 拒绝过 mcpServers 的后端（如 codex-acp 的 MCP schema 不兼容）：下次不再注入 */
     internal val mcpUnsupportedBackends = HashSet<String>()
     /** 聊天页错误卡「去登录」请求：要打开的登录弹窗对应的后端 id（null 表示无请求，由 ChatOverlayHost 消费） */
     var requestBackendLogin by mutableStateOf<String?>(null)
-    internal val runs = HashMap<String, RunCtx>()          // 我们的会话 id -> 进行中的 run
+    internal val runs = java.util.concurrent.ConcurrentHashMap<String, RunCtx>()   // 我们的会话 id -> 进行中的 run
     internal val waiting = HashMap<String, MutableList<Pair<String, List<Uri>>>>() // 同会话排队
+    /** #84 正在压缩上下文的会话 id 集合，防止同一会话并发发起多次压缩 */
+    private val compacting = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    private val killLock = Any()
     /** 被「工具软开关」拦下的次数（工具名 → 次数），仅用于展示 */
     internal val blockedToolHits = java.util.concurrent.ConcurrentHashMap<String, Int>()
     internal val main = Handler(Looper.getMainLooper())
@@ -354,7 +360,7 @@ class AgySession(internal val context: Context) {
     internal val cliPidFile = File(context.filesDir, "cli.pid")
 
     @Volatile
-    internal var lastActiveAt: Long = 0L
+    internal var lastActiveAt: Long = System.currentTimeMillis()
 
     @Volatile
     internal var idleCheckScheduled = false
@@ -370,7 +376,7 @@ class AgySession(internal val context: Context) {
             //    冷启动好几秒。现在省电模式 10 分钟、普通 30 分钟才回收。
             val idleLimitMs = if (isPowerSaveMode(context)) 600_000L else 1_800_000L
             val idleMs = System.currentTimeMillis() - lastActiveAt
-            if (runs.isEmpty() && pendingPerm == null && idleMs > idleLimitMs) {
+            if (runs.isEmpty() && waiting.isEmpty() && pendingPerm == null && idleMs > idleLimitMs) {
                 killCliIdle()
                 return
             }
@@ -400,10 +406,11 @@ class AgySession(internal val context: Context) {
             runCatching {
                 if (cliPidFile.exists()) {
                     val pid = cliPidFile.readText().trim()
-                    if (pid.isNotEmpty() && pid.all { it.isDigit() }) {
-                        runSuSafe("kill -9 $pid 2>/dev/null || true", 2L)
-                    }
+                    // #95 读到 pid 后立刻清文件、存局部变量再异步 kill；kill 前用 kill -0 确认该 pid 仍在
                     cliPidFile.delete()
+                    if (pid.isNotEmpty() && pid.all { it.isDigit() }) {
+                        runSuSafe("kill -0 $pid 2>/dev/null && kill -9 $pid 2>/dev/null || true", 2L)
+                    }
                 }
             }
             runCatching { c?.stop() }
@@ -411,8 +418,8 @@ class AgySession(internal val context: Context) {
     }
 
     init {
-        // 启动时先清掉上次残留的后端会话租约（进程已死的直接删）
-        runCatching { SessionLease.purgeStale() }
+        // 启动时先清掉上次残留的后端会话租约（进程已死的直接删）；放后台线程，别占冷启动主线程
+        ioPool.execute { runCatching { SessionLease.purgeStale() } }
         val prefs = context.getSharedPreferences("agy", 0)
         backendId = Backends.activeId(context)
         // 模型按后端分开记：agy 用旧的 "model" 键；其它后端用 "model_<backendId>"，
@@ -554,7 +561,7 @@ class AgySession(internal val context: Context) {
         flushCurrent()
         val s = sessions.firstOrNull { it.id == id } ?: return
         currentId = id
-        workIndex = s.workspace
+        workIndex = s.workspace.coerceIn(0, maxOf(0, workspaces.lastIndex))
         contextUsed = s.contextUsed
         contextLimit = s.contextLimit.coerceAtLeast(1)
         // 恢复该会话在当前后端上的模型：优先按后端的记录（backendModels），
@@ -581,9 +588,22 @@ class AgySession(internal val context: Context) {
     fun deleteSession(id: String) {
         val idx = sessions.indexOfFirst { it.id == id }
         if (idx < 0) return
-        if (runningSessions.contains(id)) cancel(id)
-        sessions.removeAt(idx)
+        val target = sessions[idx]
+        if (runningSessions.contains(id) || runs.containsKey(id)) cancel(id)
+        // #88 清掉所有按会话/ACP id 索引的状态，并释放后端会话租约
+        val sids = (listOfNotNull(acpSessions[id]) + target.backendSessions.values + listOfNotNull(target.agyId))
+            .filter { it.isNotEmpty() }.distinct()
+        for (sid in sids) {
+            acpModelSynced.remove(sid)
+            acpModelConfig.remove(sid)
+        }
+        target.backendSessions.forEach { (backend, sid) -> runCatching { SessionLease.release(backend, sid) } }
         acpSessions.remove(id)
+        sessionCapabilities.remove(id)
+        waiting.remove(id)
+        runs.remove(id)
+        runningSessions.remove(id)
+        sessions.removeAt(idx)
         if (currentId == id) {
             val next = sessions.firstOrNull()
             if (next == null) {
@@ -607,10 +627,12 @@ class AgySession(internal val context: Context) {
 
     /** 设置会话标签（逗号分隔的短词，最多 6 个，去重去空）。 */
     fun setSessionTags(id: String, tags: List<String>) {
-        val target = sessions.firstOrNull { it.id == id } ?: return
+        val idx = sessions.indexOfFirst { it.id == id }
+        if (idx < 0) return
         val clean = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(6)
-        if (target.tags == clean) return
-        target.tags = clean
+        if (sessions[idx].tags == clean) return
+        // #82 copy 整体替换，保证 Compose 能观察到变化
+        sessions[idx] = sessions[idx].copy(tags = clean)
         save()
     }
 
@@ -620,54 +642,87 @@ class AgySession(internal val context: Context) {
      */
     fun compactContext(onDone: (String) -> Unit = {}) {
         val session = current() ?: return
-        if (runs.containsKey(session.id)) {
-            onDone("正在运行，请先停止再压缩")
+        // #84 同一会话同一时刻只允许一次压缩
+        if (!compacting.add(session.id)) {
+            onDone("正在压缩，请稍候")
             return
         }
-        val list = turns.toList()
-        if (list.size <= 12) {
-            onDone("对话较短（${list.size} 条），无需压缩")
-            return
-        }
-        val keep = 10
-        val early = list.dropLast(keep)
-        val rest = list.takeLast(keep)
-        val source = early.joinToString("\n\n") { t ->
-            (if (t.role == Role.User) "用户：" else "助手：") + t.text.take(4000)
-        }
-        onDone("正在压缩 ${early.size} 条消息…")
-        Thread {
-            val cfg = Backends.openAiConfig(context)
-            val summary = if (!cfg.configured || cfg.protocol != ProviderProtocol.OpenAiChat) {
-                ""
-            } else {
-                runCatching { summarizeWithOpenAi(cfg, source) }.getOrDefault("")
+        try {
+            if (runs.containsKey(session.id)) {
+                compacting.remove(session.id)
+                onDone("正在运行，请先停止再压缩")
+                return
             }
-            main.post {
-                if (currentId != session.id) {
-                    onDone("已切换会话，放弃压缩")
-                    return@post
-                }
-                if (runs.containsKey(session.id)) {
-                    onDone("正在运行，放弃压缩")
-                    return@post
-                }
-                if (summary.isBlank()) {
-                    onDone("压缩失败：当前后端不支持或模型未返回内容")
-                    return@post
-                }
-                val newTurns = ArrayList<Turn>()
-                newTurns.add(list.first())
-                newTurns.add(Turn(role = Role.Agent, meta = "", text = "[上下文压缩摘要]\n" + summary.trim()))
-                newTurns.addAll(rest)
-                turns.clear()
-                turns.addAll(newTurns)
-                contextUsed = 0
-                sessionOf(session.id)?.contextUsed = 0
-                flushCurrent(); save()
-                onDone("已把 ${early.size} 条压缩成摘要")
+            val list = turns.toList()
+            if (list.size <= 12) {
+                compacting.remove(session.id)
+                onDone("对话较短（${list.size} 条），无需压缩")
+                return
             }
-        }.start()
+            val keep = 10
+            val early = list.dropLast(keep)
+            val rest = list.takeLast(keep)
+            // #85 摘要输入总预算 60000 字，超出截断；#86 首条消息独立保留，不再重复喂给摘要
+            val sourceSb = StringBuilder()
+            for (t in early.drop(1)) {
+                val piece = (if (t.role == Role.User) "用户：" else "助手：") + t.text.take(4000)
+                if (sourceSb.length + piece.length > 60_000) {
+                    sourceSb.append("\n…（已截断）")
+                    break
+                }
+                if (sourceSb.isNotEmpty()) sourceSb.append("\n\n")
+                sourceSb.append(piece)
+            }
+            val source = sourceSb.toString()
+            onDone("正在压缩 ${early.size} 条消息…")
+            // #87 仅做本地上下文压缩；ACP 服务端会话上下文不会同步缩减，需重开会话才能彻底释放
+            Thread {
+                runCatching {
+                    val cfg = Backends.openAiConfig(context)
+                    val summary = if (!cfg.configured || cfg.protocol != ProviderProtocol.OpenAiChat) {
+                        ""
+                    } else {
+                        runCatching { summarizeWithOpenAi(cfg, source) }.getOrDefault("")
+                    }
+                    main.post {
+                        try {
+                            if (currentId != session.id) {
+                                onDone("已切换会话，放弃压缩")
+                                return@post
+                            }
+                            if (runs.containsKey(session.id)) {
+                                onDone("正在运行，放弃压缩")
+                                return@post
+                            }
+                            if (summary.isBlank()) {
+                                onDone("压缩失败：当前后端不支持或模型未返回内容")
+                                return@post
+                            }
+                            val newTurns = ArrayList<Turn>()
+                            newTurns.add(list.first())
+                            newTurns.add(Turn(role = Role.Agent, meta = "", text = "[上下文压缩摘要]\n" + summary.trim(), id = UUID.randomUUID().toString()))
+                            newTurns.addAll(rest)
+                            turns.clear()
+                            turns.addAll(newTurns)
+                            contextUsed = 0
+                            sessionOf(session.id)?.contextUsed = 0
+                            flushCurrent(); save()
+                            onDone("已把 ${early.size} 条压缩成摘要")
+                        } finally {
+                            compacting.remove(session.id)
+                        }
+                    }
+                }.onFailure {
+                    main.post {
+                        compacting.remove(session.id)
+                        onDone("压缩失败：${it.message ?: it.javaClass.simpleName}")
+                    }
+                }
+            }.start()
+        } catch (t: Throwable) {
+            compacting.remove(session.id)
+            throw t
+        }
     }
 
     private fun pathToUri(path: String): Uri? =
@@ -728,14 +783,25 @@ class AgySession(internal val context: Context) {
     }
 
     fun flushCurrent() {
+        // #81 只在主线程改 Compose state；后台线程调用时转发回主线程
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { flushCurrent() }
+            return
+        }
         current()?.let { it.turns = turns.toList() }
     }
 
+    /** #80 为每个会话生成不可变快照（含 turns/map/list 的浅拷贝），后台写盘线程不再读主线程正在改的对象。 */
+    private fun snapshotForSave(s: Session): Session = s.copy(
+        turns = s.turns.toList(),
+        backendSessions = s.backendSessions.toMap(),
+        backendModels = s.backendModels.toMap(),
+        tags = s.tags.toList(),
+    )
+
     internal val saveRunnable = Runnable {
         flushCurrent()
-        // #16 浅拷贝：逐个会话 toList() 拷 turns 在大会话上要占主线程几十毫秒；
-        //     Session 的 turns 字段本身只整体替换（不原地改），浅拷贝足够安全。
-        val snap = sessions.toList()
+        val snap = sessions.map { snapshotForSave(it) }
         val cid = currentId
         saveExecutor.execute {
             safeRunUnit("AgySession.save") { store.save(snap, cid) }
@@ -743,6 +809,11 @@ class AgySession(internal val context: Context) {
     }
 
     fun save() {
+        // #81 只允许主线程操作状态与调度；后台线程调用时转发回主线程
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { save() }
+            return
+        }
         flushCurrent()
         main.removeCallbacks(saveRunnable)
         main.postDelayed(saveRunnable, 800L)
@@ -790,6 +861,8 @@ class AgySession(internal val context: Context) {
         }
         runs.remove(id)
         runningSessions.remove(id)
+        waiting.remove(id)
+        updatePendingPerm(null)
         if (runs.isEmpty()) {
             RunService.stop(context)
             (context.applicationContext as? AgyApp)?.setTaskRunning(false)
@@ -812,20 +885,32 @@ class AgySession(internal val context: Context) {
     fun regenerate() {
         val session = current() ?: return
         if (runs.containsKey(session.id)) return
-        val lastUser = turns.lastOrNull { it.role == Role.User } ?: return
         val idx = turns.indexOfLast { it.role == Role.User }
-        if (idx >= 0 && idx + 1 < turns.size && turns[idx + 1].role == Role.Agent) {
+        if (idx < 0) return
+        val lastUser = turns[idx]
+        if (idx + 1 < turns.size && turns[idx + 1].role == Role.Agent) {
             turns.removeAt(idx + 1)
         }
+        // #91 删掉原用户消息再交给 start 重新追加一条，避免出现两条重复的 user turn。
+        //     普通文件附件（files）无法从缓存路径重建，不再带回；图片按 imagePaths 传回。
+        turns.removeAt(idx)
         flushCurrent()
         start(session, lastUser.text, lastUser.imagePaths.mapNotNull { pathToUri(it) })
     }
 
     internal fun pumpWaiting(sessionId: String) {
         val list = waiting[sessionId] ?: return
-        if (list.isEmpty()) return
+        if (list.isEmpty()) {
+            waiting.remove(sessionId)
+            return
+        }
+        val session = sessionOf(sessionId) ?: run {
+            waiting.remove(sessionId)
+            return
+        }
         val (prompt, images) = list.removeAt(0)
-        sessionOf(sessionId)?.let { start(it, prompt, images) }
+        if (list.isEmpty()) waiting.remove(sessionId)
+        start(session, prompt, images)
     }
 
     /** 编辑某条用户消息后重发：截断该条之后的历史，再发。 */
@@ -860,25 +945,47 @@ class AgySession(internal val context: Context) {
     fun deleteTurn(index: Int) {
         val session = current() ?: return
         if (index !in turns.indices) return
-        if (index == turns.lastIndex && runs.containsKey(session.id)) {
-            cancel(session.id)
+        if (runs.containsKey(session.id)) {
+            if (index == turns.lastIndex) {
+                cancel(session.id)
+            } else {
+                // #92 运行中禁止删除中间消息，避免上下文/下标错位
+                android.widget.Toast.makeText(context, "运行中不能删除这条消息", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
         }
         turns.removeAt(index)
         session.turns = turns.toList()
         save()
     }
 
-    /** 合并一份导出的 sessions.json。 */
+    /** 合并一份导出的 sessions.json（后台读取解析，按 id 去重，单文件上限 10MB）。 */
     fun importSessions(uri: Uri) {
-        val text = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull() ?: return
-        val parsed = runCatching { SessionStore(File(context.filesDir, "sessions.json")).loadFromText(text) }.getOrNull() ?: return
-        val existing = sessions.map { it.id }.toHashSet()
-        val added = parsed.filterNot { existing.contains(it.id) }
-        sessions.addAll(added)
-        save()
-        main.post { initLog = "已导入 ${added.size} 个会话" }
+        ioPool.execute {
+            val text = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { ins ->
+                    val bytes = ins.readBytes()
+                    if (bytes.size > 10 * 1024 * 1024) error("文件超过 10MB 上限")
+                    bytes.toString(Charsets.UTF_8)
+                }
+            }.getOrNull()
+            if (text == null) {
+                main.post { initLog = "导入失败：无法读取文件或文件超过 10MB" }
+                return@execute
+            }
+            val parsed = runCatching { SessionStore(File(context.filesDir, "sessions.json")).loadFromText(text) }.getOrNull()
+            if (parsed == null) {
+                main.post { initLog = "导入失败：文件格式无法解析" }
+                return@execute
+            }
+            main.post {
+                val existing = sessions.map { it.id }.toHashSet()
+                val added = parsed.filterNot { existing.contains(it.id) }
+                sessions.addAll(added)
+                save()
+                initLog = "已导入 ${added.size} 个会话"
+            }
+        }
     }
 
     /** 把全部会话导出成一份 JSON 写到用户选的位置（SAF 的 URI），供分享或导入到别的设备。 */
@@ -908,31 +1015,42 @@ class AgySession(internal val context: Context) {
      */
     fun killAllAgyProcesses(onDone: (String) -> Unit = {}) {
         Thread {
-            runCatching { client?.stop() }
-            client = null
-            acpSessions.clear()
-            acpModelConfig.clear()
-            acpModelSynced.clear()
-            releaseLeases()
-            main.post { acpState = "未连接" }
-            val msg = runCatching {
-                fun count(): Int = runCatching {
-                    val p = execSu("pidof antigravity 2>/dev/null || true")
-                    val t = p.inputStream.bufferedReader().readText().also { p.waitFor() }.trim()
-                    t.split(' ').count { it.isNotBlank() }
-                }.getOrDefault(0)
-                val before = count()
-                // 先杀共享 CLI/ACP 子进程，再补一次确保干净
-                execSu("pkill -9 -f 'bin/antigravity' 2>/dev/null || true; pkill -9 -x antigravity 2>/dev/null || true").waitFor()
-                Thread.sleep(300)
-                val after = count()
-                when {
-                    before == 0 && after == 0 -> "当前没有运行中的 agy 进程"
-                    after == 0 -> "已结束 $before 个 agy 进程，下次发消息会自动重连"
-                    else -> "已结束 ${before - after} 个，仍有 $after 个未退出"
-                }
-            }.getOrElse { "结束失败：${it.message ?: it.javaClass.simpleName}" }
-            main.post { onDone(msg) }
+            synchronized(killLock) {
+                runCatching { client?.stop() }
+                client = null
+                acpSessions.clear()
+                acpModelConfig.clear()
+                acpModelSynced.clear()
+                releaseLeases()
+                main.post { acpState = "未连接" }
+                val msg = runCatching {
+                    // #94 只杀本进程记录的 cli.pid / acp_client_*.pid 对应进程（含后代），不再 pkill 宽匹配
+                    val root = RuntimeEnv.agyRoot()
+                    val cmd = "D=" + shq(root) + "; CLI=" + shq(cliPidFile.absolutePath) + "; " +
+                        "pids=\"\"; " +
+                        "for f in \"\$CLI\" \"\$D\"/acp_client_*.pid; do [ -f \"\$f\" ] || continue; " +
+                        "p=\$(cat \"\$f\" 2>/dev/null | tr -dc 0-9); rm -f \"\$f\" 2>/dev/null; " +
+                        "[ -n \"\$p\" ] && pids=\"\$pids \$p\"; done; " +
+                        "before=0; for p in \$pids; do kill -0 \"\$p\" 2>/dev/null && before=\$((before+1)); done; " +
+                        "collect_tree() { local r=\$1; local kids=\$(ps -A -o pid,ppid 2>/dev/null | awk -v p=\"\$r\" '\$2==p{print \$1}'); " +
+                        "for k in \$kids; do collect_tree \"\$k\"; done; echo \"\$r\"; }; " +
+                        "for p in \$pids; do tree=\$(collect_tree \"\$p\"); " +
+                        "for x in \$tree; do kill -TERM \"\$x\" 2>/dev/null || true; done; sleep 0.2; " +
+                        "for x in \$tree; do kill -9 \"\$x\" 2>/dev/null || true; done; done; " +
+                        "after=0; for p in \$pids; do kill -0 \"\$p\" 2>/dev/null && after=\$((after+1)); done; " +
+                        "echo \"BEFORE=\$before AFTER=\$after\""
+                    val p = RuntimeEnv.exec(cmd, merge = true)
+                    val out = p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                    val before = Regex("BEFORE=(\\d+)").find(out)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    val after = Regex("AFTER=(\\d+)").find(out)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    when {
+                        before == 0 -> "当前没有运行中的 agy 进程"
+                        after == 0 -> "已结束 $before 个 agy 进程，下次发消息会自动重连"
+                        else -> "已结束 ${before - after} 个，仍有 $after 个未退出"
+                    }
+                }.getOrElse { "结束失败：${it.message ?: it.javaClass.simpleName}" }
+                main.post { onDone(msg) }
+            }
         }.start()
     }
 
@@ -991,19 +1109,25 @@ class AgySession(internal val context: Context) {
     internal fun maybeUpdateAutoTitle(session: Session, prompt: String, reply: String = "") {
         // 用户手动重命名过（customTitle 非空）就不再让自动标题改动它
         if (!session.customTitle.isNullOrBlank()) return
-        if (session.title.isNotBlank() && session.title != "新对话") return
+        // #104 只覆盖默认标题（新对话 / 空 / * 的对话）；用户已有语义标题不动
+        if (!isDefaultSessionTitle(session.title)) return
         val replyLine = reply.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("```") }.orEmpty()
+        val cleanPrompt = prompt.trim().replace(titleWsRe, " ").replace(titleSpaceRe, " ").trim()
         val autoTitle = when {
             replyLine.isNotBlank() -> extractAutoTitle(replyLine, 16)
-            prompt.isNotBlank() -> extractAutoTitle(prompt)
+            cleanPrompt.isNotBlank() -> extractAutoTitle(cleanPrompt)
             else -> "图片对话"
         }
         if (autoTitle.isBlank() || autoTitle == "新对话") return
         val now = System.currentTimeMillis()
-        session.title = autoTitle
-        session.updatedAt = now
         val idx = sessions.indexOfFirst { it.id == session.id }
-        if (idx >= 0) sessions[idx] = sessions[idx].copy(title = autoTitle, updatedAt = now)
+        if (idx >= 0) {
+            // #82 用 copy 整体替换触发 Compose 重组
+            sessions[idx] = sessions[idx].copy(title = autoTitle, updatedAt = now)
+        } else {
+            session.title = autoTitle
+            session.updatedAt = now
+        }
     }
 
     /** 首轮回答完成后，如果标题还是自动生成（默认/提示词前缀），用回答首行启发式改标题。 */
@@ -1028,10 +1152,13 @@ class AgySession(internal val context: Context) {
         val newTitle = extractAutoTitle(cleaned, 16)
         if (newTitle.isBlank() || newTitle == "新对话") return
         val now = System.currentTimeMillis()
-        session.title = newTitle
-        session.updatedAt = now
         val idx = sessions.indexOfFirst { it.id == session.id }
-        if (idx >= 0) sessions[idx] = sessions[idx].copy(title = newTitle, updatedAt = now)
+        if (idx >= 0) {
+            sessions[idx] = sessions[idx].copy(title = newTitle, updatedAt = now)
+        } else {
+            session.title = newTitle
+            session.updatedAt = now
+        }
     }
 
     fun currentPersona(): Persona =
@@ -1079,8 +1206,9 @@ class AgySession(internal val context: Context) {
 
     /** 设置当前会话的权限预设；null 表示跟随全局。 */
     fun setSessionPermission(sessionId: String, permission: String?) {
-        val s = sessionOf(sessionId) ?: return
-        s.permission = permission
+        val idx = sessions.indexOfFirst { it.id == sessionId }
+        if (idx < 0) return
+        sessions[idx] = sessions[idx].copy(permission = permission)
         save()
         // 顺手把 CLI settings.json 对齐成「每次询问」，保证会话级覆盖能被审批层拦住
         syncCliSettingsToDisk()
@@ -1107,10 +1235,12 @@ class AgySession(internal val context: Context) {
     fun pickModel(id: String) {
         model = id
         rememberModelFor(backendId, id)
-        current()?.let {
-            it.model = id
-            // 按后端记在会话里：切去别的后端再切回来，能恢复成这个后端选过的模型
-            it.backendModels = it.backendModels + (backendId to id)
+        val cid = currentId
+        val cidx = if (cid != null) sessions.indexOfFirst { it.id == cid } else -1
+        if (cidx >= 0) {
+            val cur = sessions[cidx]
+            // #82 按后端记在会话里，copy 整体替换以触发 Compose 重组
+            sessions[cidx] = cur.copy(model = id, backendModels = cur.backendModels + (backendId to id))
             save()
         }
         if (!Backends.active(context).cap(Backends.CAP_MODELS)) return
@@ -1128,12 +1258,28 @@ class AgySession(internal val context: Context) {
      */
     internal fun applyModelToSession(sid: String, modelId: String) {
         if (sid in acpModelConfig) {
-            client?.request(
+            val c = client
+            if (c == null) {
+                acpModelSynced.remove(sid)
+                return
+            }
+            // #100 请求加 10 秒超时；失败/超时清掉同步标记，后续可重新下发
+            c.request(
                 "session/set_config_option",
                 JSONObject().put("sessionId", sid).put("configId", "model").put("value", modelId),
-            ) {}
+                10_000L,
+            ) { resp ->
+                if (resp == null || resp.optJSONObject("error") != null) {
+                    acpModelSynced.remove(sid)
+                }
+            }
         } else {
-            client?.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", modelId))
+            val c = client
+            if (c == null) {
+                acpModelSynced.remove(sid)
+                return
+            }
+            c.notify("session/set_model", JSONObject().put("sessionId", sid).put("modelId", modelId))
         }
     }
 
@@ -1184,7 +1330,22 @@ class AgySession(internal val context: Context) {
         // 删除后下标左移：当前项自己没了 → 落到原位（原 idx 现在指向后面那个）；否则若删的在前面则前移一位
         if (workIndex >= workspaces.size) workIndex = 0
         else if (!wasCurrent && idx < workIndex) workIndex -= 1
-        current()?.workspace = workIndex
+        // #99 所有会话的 workspace 下标同步重算，避免指向错位或越界
+        val lastIdx = maxOf(0, workspaces.lastIndex)
+        for (i in sessions.indices) {
+            val s = sessions[i]
+            val ws = when {
+                s.workspace == idx -> 0
+                s.workspace > idx -> s.workspace - 1
+                else -> s.workspace
+            }.coerceIn(0, lastIdx)
+            if (ws != s.workspace) sessions[i] = s.copy(workspace = ws)
+        }
+        val cid = currentId
+        if (cid != null) {
+            val ci = sessions.indexOfFirst { it.id == cid }
+            if (ci >= 0) sessions[ci] = sessions[ci].copy(workspace = workIndex)
+        }
         saveCustomWorkspaces()
         save()
     }
@@ -1296,11 +1457,28 @@ class AgySession(internal val context: Context) {
         switchToWorkspaceIndex(idx)
     }
 
+    /** #98 切换后端/工作区前把进行中的 run 统一收尾，避免旧 run 继续写 turn。 */
+    private fun failActiveRuns(msg: String) {
+        val ids = runs.keys.toList()
+        if (ids.isNotEmpty()) {
+            for (id in ids) {
+                val s = sessionOf(id) ?: continue
+                fail(s, msg)
+            }
+            runningSessions.clear()
+        }
+    }
+
     /** 真正切换：只有 index 变化时才清 ACP 会话并停掉常驻客户端（下次会话用新 cwd 重建）。 */
     private fun switchToWorkspaceIndex(idx: Int) {
         if (idx == workIndex || idx !in workspaces.indices) return
+        failActiveRuns("已切换工作区")
         workIndex = idx
-        current()?.workspace = workIndex
+        val cid = currentId
+        if (cid != null) {
+            val ci = sessions.indexOfFirst { it.id == cid }
+            if (ci >= 0) sessions[ci] = sessions[ci].copy(workspace = workIndex)
+        }
         acpSessions.clear()
         acpModelConfig.clear()
         releaseLeases()
@@ -1327,6 +1505,7 @@ class AgySession(internal val context: Context) {
         if (model.isNotEmpty()) rememberModelFor(backendId, model)
         backendId = spec.id
         Backends.setActive(context, spec.id)
+        failActiveRuns("已切换后端")
         acpSessions.clear()
         acpModelSynced.clear()
         acpModelConfig.clear()

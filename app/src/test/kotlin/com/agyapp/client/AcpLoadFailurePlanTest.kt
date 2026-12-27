@@ -18,6 +18,14 @@ class AcpLoadFailurePlanTest {
     @Test fun notFoundRebuilds() {
         assertEquals(LoadFailurePlan.REBUILD, loadFailurePlan("no rollout found for thread id abc"))
         assertEquals(LoadFailurePlan.REBUILD, loadFailurePlan("Session not found"))
-        assertEquals(LoadFailurePlan.REBUILD, loadFailurePlan(""))
+        assertEquals(LoadFailurePlan.REBUILD, loadFailurePlan("thread does not exist"))
+    }
+
+    @Test fun authAndUnknownErrorsKeepPointer() {
+        // #116 认证类与未知错误都保留原会话指针，只有明确的「查无此会话」才重建
+        assertEquals(LoadFailurePlan.KEEP, loadFailurePlan("Authentication required"))
+        assertEquals(LoadFailurePlan.KEEP, loadFailurePlan("unauthorized: 401"))
+        assertEquals(LoadFailurePlan.KEEP, loadFailurePlan(""))
+        assertEquals(LoadFailurePlan.KEEP, loadFailurePlan("internal server error"))
     }
 }

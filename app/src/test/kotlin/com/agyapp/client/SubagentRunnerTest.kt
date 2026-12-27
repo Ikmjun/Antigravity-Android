@@ -75,7 +75,10 @@ class SubagentRunnerTest {
         val names = (0 until tools.length()).map {
             tools.getJSONObject(it).getJSONObject("function").getString("name")
         }
-        assertEquals(listOf("read_file", "fetch_url", "read_image"), names)
+        assertEquals(
+            listOf("read_file", "fetch_url", "read_image", "glob_files", "grep_files", "list_directory", "web_search").sorted(),
+            names.sorted(),
+        )
     }
 
     @Test
