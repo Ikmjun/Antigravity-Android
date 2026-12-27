@@ -112,19 +112,20 @@ private fun AgySession.applyModelList(parsed: List<Pair<String, String>>) {
         }
     }
 
-    /** 导出会话表到共享存储，方便备份/换机。 */
+    /** 导出会话表到下载目录（MediaStore，免存储权限），方便备份/换机。 */
 fun AgySession.exportSessions() {
         Thread {
             val name = "agy-sessions-" + System.currentTimeMillis() / 1000 + ".json"
             save()
             val out = runCatching {
-                execSu(
-                    "cp " + shq(File(context.filesDir, "sessions.json").absolutePath) +
-                        " " + shq("/sdcard/Download/$name") + " && chmod 644 " + shq("/sdcard/Download/$name"),
-                ).waitFor()
+                val bytes = File(context.filesDir, "sessions.json").readBytes()
+                writeBytesToDownloads(context, name, "application/json", bytes)
             }
             main.post {
-                initLog = if (out.isSuccess) "已导出 /sdcard/Download/$name" else "导出失败"
+                initLog = out.fold(
+                    onSuccess = { "已导出到下载目录：$it" },
+                    onFailure = { "导出失败：${it.message ?: it.javaClass.simpleName}" },
+                )
             }
         }.start()
     }
@@ -1027,12 +1028,19 @@ internal val AGENTS_MD = """
 fun AgySession.exportArtifact(path: String) {
     Thread {
         val f = File(path)
-        val dst = "/sdcard/Download/${f.name}"
-        val ok = runCatching {
-            execSu("cp ${shq(path)} ${shq(dst)} && chmod 644 ${shq(dst)}").waitFor() == 0
-        }.getOrDefault(false)
+        val out = runCatching {
+            writeBytesToDownloads(
+                context,
+                f.name,
+                java.net.URLConnection.guessContentTypeFromName(f.name) ?: "application/octet-stream",
+                f.readBytes(),
+            )
+        }
         main.post {
-            initLog = if (ok) "已导出 $dst" else "导出失败：$path"
+            initLog = out.fold(
+                onSuccess = { "已导出到下载目录：$it" },
+                onFailure = { "导出失败：$path（${it.message ?: it.javaClass.simpleName}）" },
+            )
         }
     }.start()
 }

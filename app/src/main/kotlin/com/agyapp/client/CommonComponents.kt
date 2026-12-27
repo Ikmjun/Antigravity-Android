@@ -4,7 +4,9 @@ import com.itos.coui.shape.CouiShape
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.content.ContentValues
 import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -91,19 +93,40 @@ fun AccountAvatar(
 }
 
 /**
- * 导出会话为 Markdown 或纯文本文件到 /sdcard/Download。
+ * 写入系统「下载」目录（MediaStore.Downloads，Android 10+ 免存储权限；不再裸写 /sdcard/Download）。
+ * 返回 media store 里的显示文件名。
  */
-fun exportSessionToFile(ctx: Context, session: Session, asMarkdown: Boolean): Result<File> = runCatching {
-    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        ?.takeIf { it.exists() || it.mkdirs() }
-        ?: ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-        ?: ctx.filesDir
+internal fun writeBytesToDownloads(ctx: Context, displayName: String, mime: String, bytes: ByteArray): String {
+    val resolver = ctx.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+        put(MediaStore.Downloads.MIME_TYPE, mime)
+        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: error("无法在下载目录创建文件")
+    try {
+        resolver.openOutputStream(uri)?.use { out ->
+            out.write(bytes)
+            out.flush()
+        } ?: error("无法写入下载目录")
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+    } catch (t: Throwable) {
+        runCatching { resolver.delete(uri, null, null) }
+        throw t
+    }
+    return displayName
+}
+
+/** 导出会话为 Markdown 或纯文本文件到系统下载目录。 */
+fun exportSessionToFile(ctx: Context, session: Session, asMarkdown: Boolean): Result<String> = runCatching {
     val safeTitle = session.title.ifBlank { "未命名会话" }
         .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
         .take(28)
     val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
     val ext = if (asMarkdown) "md" else "txt"
-    val outFile = File(dir, "FoldAgy_${safeTitle}_$ts.$ext")
+    val fileName = "FoldAgy_${safeTitle}_$ts.$ext"
     val sb = StringBuilder()
     if (asMarkdown) {
         sb.append("# ").append(session.title.ifBlank { "未命名会话" }).append("\n\n")
@@ -127,26 +150,28 @@ fun exportSessionToFile(ctx: Context, session: Session, asMarkdown: Boolean): Re
             sb.append(t.text.trim()).append("\n\n")
         }
     }
-    outFile.writeText(sb.toString())
-    outFile
+    writeBytesToDownloads(
+        ctx,
+        fileName,
+        if (asMarkdown) "text/markdown" else "text/plain",
+        sb.toString().toByteArray(Charsets.UTF_8),
+    )
 }
 
-/**
- * 导出会话为 JSON 或 HTML 文件到 /sdcard/Download。
- */
-fun exportSessionStructured(ctx: Context, session: Session, asHtml: Boolean): Result<File> = runCatching {
-    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        ?.takeIf { it.exists() || it.mkdirs() }
-        ?: ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-        ?: ctx.filesDir
+/** 导出会话为 JSON 或 HTML 文件到系统下载目录。 */
+fun exportSessionStructured(ctx: Context, session: Session, asHtml: Boolean): Result<String> = runCatching {
     val safeTitle = session.title.ifBlank { "未命名会话" }
         .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
         .take(28)
     val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
     val ext = if (asHtml) "html" else "json"
-    val outFile = File(dir, "FoldAgy_${safeTitle}_$ts.$ext")
-    outFile.writeText(if (asHtml) exportSessionHtml(session) else exportSessionJson(session))
-    outFile
+    val fileName = "FoldAgy_${safeTitle}_$ts.$ext"
+    writeBytesToDownloads(
+        ctx,
+        fileName,
+        if (asHtml) "text/html" else "application/json",
+        (if (asHtml) exportSessionHtml(session) else exportSessionJson(session)).toByteArray(Charsets.UTF_8),
+    )
 }
 
 /**

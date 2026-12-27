@@ -398,6 +398,8 @@ internal fun DrawerPanelLayer(
     onOpenFavorites: () -> Unit = {},
     onClose: () -> Unit,
 ) {
+    // 静态圆角 + 轻投影：形状/投影在图层上缓存，不随抽屉进度变化（避免每帧重建阴影）
+    val drawerPanelShape = androidx.compose.foundation.shape.RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
     // 常驻组合（预热）：drawerValue=0 时整块移到屏外，拖动/展开不重建子树；
     // 页面层在上层随进度右移 + 压暗，遮罩与返回键由页面层负责。
     Box(
@@ -409,6 +411,9 @@ internal fun DrawerPanelLayer(
             .graphicsLayer {
                 translationX = (drawerValue - 1f) * panelWidthPx
                 alpha = if (drawerValue > 0.001f) 1f else 0f
+                shape = drawerPanelShape
+                clip = true
+                shadowElevation = 8.dp.toPx()
             },
     ) {
         DrawerContent(

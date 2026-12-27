@@ -488,13 +488,13 @@ object ProviderStore {
         if (m.isEmpty()) return setOf("tools")
         val out = LinkedHashSet<String>()
         val visionKeys = listOf(
-            "vl", "vision", "omni", "gemini", "gpt-4o", "gpt-4.1", "gpt-5", "claude",
-            "glm-4v", "glm-4.5v", "mimo-v2-vl", "qwen-vl", "doubao-seed", "kimi-vl", "grok-4",
+            "vl", "vision", "omni", "gemini", "gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "claude",
+            "o4", "glm-4v", "glm-4.5v", "mimo-v2-vl", "qwen-vl", "doubao-seed", "kimi-vl", "grok-4",
         )
         if (visionKeys.any { m.contains(it) }) out.add("vision")
         val reasoningKeys = listOf(
             "reason", "r1", "thinking", "o1", "o3", "o4", "qwq", "deepseek-reasoner",
-            "gemini-2.5", "gemini-3", "qwen3",
+            "gemini-2.5", "gemini-3", "gpt-6", "qwen3",
         )
         if (reasoningKeys.any { m.contains(it) }) out.add("reasoning")
         val noTools = listOf("o1-mini", "o1-preview")

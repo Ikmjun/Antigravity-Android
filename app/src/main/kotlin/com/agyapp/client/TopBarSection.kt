@@ -73,17 +73,12 @@ internal fun ChatTopBarSection(
     onOpenTerminal: () -> Unit,
     onOpenQuotaSheet: () -> Unit,
     onOpenSearch: () -> Unit,
+    /** 抽屉显示/拖动期间传 false：顶栏不采 backdrop、不画渐进模糊，退回纯色底。 */
+    backdropEnabled: Boolean = true,
 ) {
     val cs = CouiTheme.colorScheme
     val titleStyle = CouiTopAppBarDefaults.titleTextStyle()
-    TopAppBarSurface(
-        modifier = modifier.fillMaxWidth(),
-        gradientColor = cs.background,
-        fadeHeight = 120.dp,
-        bottomExtension = 16.dp,
-        useCouiBlur = true,
-        dark = dark,
-    ) {
+    val barContent: @Composable () -> Unit = {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -126,7 +121,7 @@ internal fun ChatTopBarSection(
                     )
                 }
             }
-            if (Build.VERSION.SDK_INT >= 34) {
+            if (backdropEnabled && Build.VERSION.SDK_INT >= 34) {
                 var searchExpanded by remember { mutableStateOf(false) }
                 var searchQuery by remember { mutableStateOf("") }
                 var focusPending by remember { mutableStateOf(false) }
@@ -205,6 +200,23 @@ internal fun ChatTopBarSection(
                 moreMenu()
             }
         }
+    }
+    if (backdropEnabled) {
+        TopAppBarSurface(
+            modifier = modifier.fillMaxWidth(),
+            gradientColor = cs.background,
+            fadeHeight = 120.dp,
+            bottomExtension = 16.dp,
+            useCouiBlur = true,
+            dark = dark,
+        ) { barContent() }
+    } else {
+        // 抽屉显示/拖动时：不采 backdrop，避免顶栏区域每帧重录 + 渐进模糊；纯色底承载原内容。
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .background(cs.background),
+        ) { barContent() }
     }
 }
 

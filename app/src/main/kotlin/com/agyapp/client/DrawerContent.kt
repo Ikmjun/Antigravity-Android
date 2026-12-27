@@ -661,7 +661,7 @@ private fun DrawerSessionRow(
                                     Toast.makeText(
                                         ctx,
                                         res.fold(
-                                            onSuccess = { "已导出到 ${it.name}" },
+                                            onSuccess = { "已导出到 $it" },
                                             onFailure = { "导出失败: ${it.message}" },
                                         ),
                                         Toast.LENGTH_SHORT,
@@ -676,7 +676,7 @@ private fun DrawerSessionRow(
                                     Toast.makeText(
                                         ctx,
                                         res.fold(
-                                            onSuccess = { "已导出到 ${it.name}" },
+                                            onSuccess = { "已导出到 $it" },
                                             onFailure = { "导出失败: ${it.message}" },
                                         ),
                                         Toast.LENGTH_SHORT,
@@ -687,7 +687,7 @@ private fun DrawerSessionRow(
                                     Toast.makeText(
                                         ctx,
                                         res.fold(
-                                            onSuccess = { "已导出到 ${it.name}" },
+                                            onSuccess = { "已导出到 $it" },
                                             onFailure = { "导出失败: ${it.message}" },
                                         ),
                                         Toast.LENGTH_SHORT,
@@ -698,7 +698,7 @@ private fun DrawerSessionRow(
                                     Toast.makeText(
                                         ctx,
                                         res.fold(
-                                            onSuccess = { "已导出到 ${it.name}" },
+                                            onSuccess = { "已导出到 $it" },
                                             onFailure = { "导出失败: ${it.message}" },
                                         ),
                                         Toast.LENGTH_SHORT,

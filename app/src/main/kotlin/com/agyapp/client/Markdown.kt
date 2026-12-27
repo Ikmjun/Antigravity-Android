@@ -1251,13 +1251,26 @@ fun MarkdownBody(
     val renderText = rememberStreamStableText(text)
     // #14 Markdown 解析移出主线程：长回复/多代码块时每次采样都在主线程全量重解析，会卡一帧。
     //      小文本（≤2000 字）仍同步解析；长文本放到 Default 线程，结果回来再换。
-    val blocksState = remember { mutableStateOf(parseMarkdown(renderText)) }
-    var parsedFor by remember { mutableStateOf(renderText) }
+    // 首帧优先吃内存缓存（mdBlocksCache，上限 64 条）：命中就同步显示，不闪空。
+    // 未命中时小文本（≤2000 字）同步解析；长文本先放空列表、在 Default 线程解析完再换（blocksState 驱动重组）。
+    val initialBlocks = remember {
+        mdBlocksCache.get(renderText)
+            ?: if (renderText.length <= 2000) parseMarkdown(renderText, cacheable = renderText == text)
+            else emptyList()
+    }
+    val blocksState = remember { mutableStateOf(initialBlocks) }
+    var parsedFor by remember {
+        mutableStateOf(if (initialBlocks.isNotEmpty() || renderText.length <= 2000) renderText else "")
+    }
     LaunchedEffect(renderText) {
         if (renderText == parsedFor) return@LaunchedEffect
         val cacheable = renderText == text
-        val parsed = if (renderText.length <= 2000) parseMarkdown(renderText, cacheable)
-            else withContext(Dispatchers.Default) { parseMarkdown(renderText, cacheable) }
+        val cached = mdBlocksCache.get(renderText)
+        val parsed = when {
+            cached != null -> cached
+            renderText.length <= 2000 -> parseMarkdown(renderText, cacheable)
+            else -> withContext(Dispatchers.Default) { parseMarkdown(renderText, cacheable) }
+        }
         parsedFor = renderText
         blocksState.value = parsed
     }

@@ -18,7 +18,7 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
     val personaPrompt = if (isFirstTurn) currentPersona().prompt.trim() else ""
     // 按场景拼提示：基础一句 + 命中场景才附加对应段落（PromptPolicy.hintFor）
     val vizHint = if (prompt.isNotBlank()) PromptPolicy.hintFor(prompt) else ""
-    if (isDefaultSessionTitle(session.title) && prompt.isNotBlank()) {
+    if (isDefaultSessionTitle(session.title) && prompt.isNotBlank() && session.customTitle.isNullOrBlank()) {
         val autoTitle = prompt.trim().replace(Regex("\\s+"), " ").take(12)
         if (autoTitle.isNotEmpty()) {
             session.title = autoTitle

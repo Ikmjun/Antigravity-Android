@@ -50,11 +50,22 @@ if [ -z "${GRADLE_BIN:-}" ]; then
 fi
 [ -n "${GRADLE_BIN:-}" ] || { echo "找不到 gradle：请安装 gradle 或设置 GRADLE_BIN" >&2; exit 1; }
 
-exec unshare -m --propagation unchanged -- /bin/sh -c '
-  mount --bind / / >/dev/null 2>&1 || true
-  cd "$1" || exit 1
-  shift
-  exec "$@"' sh "$SCRIPT_DIR" "$GRADLE_BIN" "$@"
+# --- aapt2 覆盖（仅当本机 arm64 wrapper 存在时） ---
+# 工程内 tools/bin/aapt2 是 arm64 wrapper（Termux aapt2 + 宿主 linker64/bionic 库）；
+# x86-64 机器（CI、普通电脑）没有这个文件，就不传，让 AGP 使用 Maven 自带的 x86-64 aapt2。
+if [ -x "$SCRIPT_DIR/tools/bin/aapt2" ]; then
+  set -- "-Pandroid.aapt2FromMavenOverride=$SCRIPT_DIR/tools/bin/aapt2" "$@"
+fi
 
-# 注：若 unshare 不可用（非 Linux 容器），可直接运行：
-#   cd <repo> && "$GRADLE_BIN" "$@"
+# --- 独立 mount namespace 里再 bind 一次 /（部分容器/chroot 里 Gradle 9.6 会报 Mount point not found）---
+# 没有 unshare 命令或不允许 unshare（普通电脑/macOS）时直接跑 gradle。
+if command -v unshare >/dev/null 2>&1 && unshare -m true >/dev/null 2>&1; then
+  exec unshare -m --propagation unchanged -- /bin/sh -c '
+    mount --bind / / >/dev/null 2>&1 || true
+    cd "$1" || exit 1
+    shift
+    exec "$@"' sh "$SCRIPT_DIR" "$GRADLE_BIN" "$@"
+else
+  cd "$SCRIPT_DIR" || exit 1
+  exec "$GRADLE_BIN" "$@"
+fi

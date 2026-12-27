@@ -819,6 +819,12 @@ private fun ProviderConfigDialog(
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                 )
             }
+            Text(
+                text = "探测会向接口发一次极小真实请求，可能计入少量费用",
+                kind = CouiTextKind.GroupFooter,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            )
             Divider()
             TextField(
                 value = key,

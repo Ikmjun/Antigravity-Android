@@ -646,6 +646,8 @@ fun AgyScreen(
             val pageBackdrop = rememberCouiBackdrop()
             // 抽屉可见性：控制底层抽屉面板与页面压暗层是否组合
             val drawerVisible by remember { derivedStateOf { drawerValue > 0.005f } }
+            // 抽屉显示/拖动期间（drawerValue > 0.001f）顶栏不采 backdrop，改纯色顶栏
+            val topBarBackdropEnabled by remember { derivedStateOf { drawerValue <= 0.001f } }
             // 抽屉开着时按返回键应该先收起抽屉，而不是直接退出整个应用
             BackHandler(enabled = drawerVisible) { drawerOpen = false }
             // 底层：抽屉面板（不含遮罩），页面层压在它上面
@@ -724,6 +726,7 @@ fun AgyScreen(
                     } else {
                         ChatTopBarSection(
                             modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
+                            backdropEnabled = topBarBackdropEnabled,
                             title = currentTitle,
                             modelName = modelLabel,
                             quotaText = s.quota,
@@ -1344,7 +1347,7 @@ fun AgyScreen(
         }
     }
 }
-/** 「回到最新」浮动按钮：0.3.0 版样式——纯色主色圆 + 白色向下箭头 + 轻投影。 */
+/** 「回到最新」浮动按钮：0.3.0 版样式——纯色主色圆 + 白色向下箭头 + 轻投影。外层 48dp 触控区。 */
 @Composable
 private fun ScrollToBottomButton(
     dark: Boolean,
@@ -1353,25 +1356,32 @@ private fun ScrollToBottomButton(
     val cs = CouiTheme.colorScheme
     Box(
         modifier = Modifier
-            .size(44.dp)
-            .shadow(
-                6.dp,
-                CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.35f),
-                spotColor = Color.Black.copy(alpha = 0.35f),
-            )
+            .size(48.dp)
             .clip(CircleShape)
-            .background(cs.accent)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = CouiIcons.Outlined.Next,
-            contentDescription = "回到最新",
-            tint = Color.White,
+        Box(
             modifier = Modifier
-                .size(24.dp)
-                .graphicsLayer { rotationZ = 90f },
-        )
+                .size(44.dp)
+                .shadow(
+                    6.dp,
+                    CircleShape,
+                    ambientColor = Color.Black.copy(alpha = 0.35f),
+                    spotColor = Color.Black.copy(alpha = 0.35f),
+                )
+                .clip(CircleShape)
+                .background(cs.accent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = CouiIcons.Outlined.Next,
+                contentDescription = "回到最新",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(24.dp)
+                    .graphicsLayer { rotationZ = 90f },
+            )
+        }
     }
 }

@@ -19,6 +19,11 @@ class EnhancementsBatch2Test {
         assertTrue("vision" in ProviderStore.modelCapabilities("glm-4.5v"))
         assertFalse("vision" in ProviderStore.modelCapabilities("deepseek-chat"))
         assertFalse("vision" in ProviderStore.modelCapabilities("deepseek-reasoner"))
+        // 新命名：gpt-6 / o4 也标 vision
+        assertTrue("vision" in ProviderStore.modelCapabilities("gpt-6"))
+        assertTrue("vision" in ProviderStore.modelCapabilities("gpt-5.2"))
+        assertTrue("vision" in ProviderStore.modelCapabilities("o4-mini"))
+        assertTrue("vision" in ProviderStore.modelCapabilities("gemini-3-pro"))
     }
 
     @Test fun modelCapabilities_reasoningAndTools() {
@@ -28,6 +33,9 @@ class EnhancementsBatch2Test {
         assertTrue("reasoning" in ProviderStore.modelCapabilities("qwq-plus"))
         assertTrue("reasoning" in ProviderStore.modelCapabilities("o4-mini"))
         assertTrue("reasoning" in ProviderStore.modelCapabilities("mimo-v2-thinking"))
+        assertTrue("reasoning" in ProviderStore.modelCapabilities("gpt-6"))
+        assertTrue("reasoning" in ProviderStore.modelCapabilities("gemini-3-pro"))
+        assertTrue("reasoning" in ProviderStore.modelCapabilities("o3"))
         assertFalse("reasoning" in ProviderStore.modelCapabilities("qwen-plus"))
         assertFalse("tools" in ProviderStore.modelCapabilities("o1-mini"))
         assertTrue("tools" in ProviderStore.modelCapabilities("deepseek-chat"))

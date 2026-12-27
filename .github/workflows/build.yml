@@ -65,6 +65,9 @@ jobs:
           echo "sdk.dir=${ANDROID_SDK_ROOT}" > local.properties
           echo "android.aapt2FromMavenOverride=" >> local.properties
 
+      - name: Run unit tests
+        run: sh build.sh --max-workers=1 testDebugUnitTest --stacktrace
+
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon --no-configuration-cache -Pandroid.aapt2FromMavenOverride= --stacktrace
 

@@ -592,6 +592,17 @@ internal object SubagentRunner {
                         ProviderProtocol.OpenAiResponses -> body.put("reasoning", JSONObject().put("effort", st.thinking))
                         ProviderProtocol.AnthropicMessages -> body.put("thinking", JSONObject().put("type", "enabled").put("budget_tokens", when (st.thinking) { "low" -> 1024; "medium" -> 4096; else -> 8192 }))
                         ProviderProtocol.OpenAiChat -> body.put("reasoning_effort", st.thinking)
+                        ProviderProtocol.Gemini -> {
+                            val g = body.optJSONObject("generationConfig")
+                                ?: JSONObject().also { body.put("generationConfig", it) }
+                            g.put(
+                                "thinkingConfig",
+                                JSONObject().put(
+                                    "thinkingBudget",
+                                    when (st.thinking) { "low" -> 1024; "medium" -> 4096; else -> 8192 },
+                                ),
+                            )
+                        }
                         else -> {}
                     }
                 }

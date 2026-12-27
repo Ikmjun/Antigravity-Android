@@ -963,6 +963,8 @@ class AgySession(internal val context: Context) {
     }
 
     internal fun maybeUpdateAutoTitle(session: Session, prompt: String, reply: String = "") {
+        // 用户手动重命名过（customTitle 非空）就不再让自动标题改动它
+        if (!session.customTitle.isNullOrBlank()) return
         if (session.title.isNotBlank() && session.title != "新对话") return
         val replyLine = reply.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("```") }.orEmpty()
         val autoTitle = when {
@@ -981,6 +983,7 @@ class AgySession(internal val context: Context) {
     /** 首轮回答完成后，如果标题还是自动生成（默认/提示词前缀），用回答首行启发式改标题。 */
     internal fun applyAnswerTitle(sessionId: String, prompt: String, answer: String) {
         val session = sessionOf(sessionId) ?: return
+        if (!session.customTitle.isNullOrBlank()) return
         val title = session.title.trim()
         val promptTitle = extractAutoTitle(prompt, 12)
         val rawPromptTitle = prompt.trim().replace(Regex("\\s+"), " ").take(12)
