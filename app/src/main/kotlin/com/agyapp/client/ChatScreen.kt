@@ -66,8 +66,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -92,9 +91,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.compose.runtime.snapshotFlow
@@ -590,59 +587,38 @@ fun AgyScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                // 侧滑打开抽屉：只在抽屉关闭时、从左边缘 56dp 内向右滑才接管；页面其它位置与纵向滑动一律放给列表
-                .pointerInput(drawerOpen, drawerPanelWidthPx) {
-                    if (drawerOpen) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        val edgePx = 56.dp.toPx()
-                        if (down.position.x > edgePx) return@awaitEachGesture
-                        var totalDx = 0f
-                        var maxDy = 0f
-                        val touchSlop = viewConfiguration.touchSlop
-                        var dragging = false
-                        // 本手势内的拖动进度：snapTo 是异步的，直接读 drawerProgress.value 会拿到旧值导致不累积
-                        var dragProgress = 0f
-                        while (true) {
-                            val ev = awaitPointerEvent(PointerEventPass.Initial)
-                            val change = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            val dx = change.positionChange().x
-                            val dy = change.positionChange().y
-                            if (!dragging) {
-                                totalDx += dx
-                                maxDy += kotlin.math.abs(dy)
-                                if (totalDx > touchSlop && totalDx > maxDy) {
-                                    dragging = true
-                                    dragProgress = drawerProgress.value.coerceIn(0f, 1f)
-                                    android.util.Log.i("ChatScreen", "drawer drag start")
-                                } else if (maxDy > touchSlop && maxDy >= totalDx) {
-                                    // 纵向滑动 → 放给列表，不消费
-                                    break
-                                }
+                // 侧滑抽屉（0.3 版样式）：整页横向跟手拖拽，打开/关闭都可拖；纵向滑动交给列表
+                .pointerInput(drawerPanelWidthPx) {
+                    var dragAcc = 0f
+                    var baseProgress = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            dragAcc = 0f
+                            baseProgress = drawerProgress.value.coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragAcc += dragAmount
+                            val next = (baseProgress + dragAcc / drawerPanelWidthPx).coerceIn(0f, 1f)
+                            scope.launch { drawerProgress.snapTo(next) }
+                        },
+                        onDragEnd = {
+                            val targetOpen = if (dragAcc > drawerPanelWidthPx * 0.18f) true
+                                else if (dragAcc < -drawerPanelWidthPx * 0.18f) false
+                                else drawerProgress.value > 0.35f
+                            drawerOpen = targetOpen
+                            scope.launch {
+                                drawerProgress.animateTo(if (targetOpen) 1f else 0f, animationSpec = CouiMotion.SheetSpring)
                             }
-                            if (dragging) {
-                                change.consume()
-                                dragProgress = (dragProgress + dx / drawerPanelWidthPx).coerceIn(0f, 1f)
-                                val snapshot = dragProgress
-                                scope.launch { drawerProgress.snapTo(snapshot) }
+                        },
+                        onDragCancel = {
+                            val targetOpen = drawerProgress.value > 0.35f
+                            drawerOpen = targetOpen
+                            scope.launch {
+                                drawerProgress.animateTo(if (targetOpen) 1f else 0f, animationSpec = CouiMotion.SheetSpring)
                             }
-                        }
-                        if (dragging) {
-                            val targetOpen = dragProgress > 0.35f
-                            if (targetOpen != drawerOpen) {
-                                drawerOpen = targetOpen
-                            } else {
-                                // drawerOpen 未变时 LaunchedEffect 不会重启，手动回弹/吸附
-                                scope.launch {
-                                    drawerProgress.animateTo(
-                                        targetValue = if (targetOpen) 1f else 0f,
-                                        animationSpec = CouiMotion.SheetSpring,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                        },
+                    )
                 },
         ) {
             // 页面整体的采样源：给「回到最新」按钮和顶部 toast 胶囊采背景
