@@ -256,20 +256,14 @@ internal fun parseGeminiSseLine(raw: String): ProtoDelta? {
     return if (empty) null else delta
 }
 
-internal fun protoToolsJson(
-    protocol: ProviderProtocol,
-    includeSubagent: Boolean = true,
-    sourceTools: JSONArray? = null,
-): JSONArray {
-    // sourceTools 不为 null 时直接用调用方已过滤好的 Chat 格式工具表（工作模式 / 规划阶段工具集）
-    val baseTools = sourceTools
-        ?: if (includeSubagent) OPENAI_TOOLS_JSON else filterSubagentTool(OPENAI_TOOLS_JSON, false)
-    if (protocol == ProviderProtocol.OpenAiChat) return baseTools
+/** 把 Chat 格式（OpenAI function 数组）工具表按协议转换成 Responses / Anthropic / Gemini 格式（主循环与子代理共用）。 */
+internal fun convertChatTools(tools: JSONArray, protocol: ProviderProtocol): JSONArray {
+    if (protocol == ProviderProtocol.OpenAiChat) return tools
     val out = JSONArray()
     if (protocol == ProviderProtocol.Gemini) {
         val decls = JSONArray()
-        for (i in 0 until baseTools.length()) {
-            val fn = baseTools.optJSONObject(i)?.optJSONObject("function") ?: continue
+        for (i in 0 until tools.length()) {
+            val fn = tools.optJSONObject(i)?.optJSONObject("function") ?: continue
             val d = JSONObject()
                 .put("name", fn.optStringOrEmpty("name"))
                 .put("description", fn.optStringOrEmpty("description"))
@@ -279,8 +273,8 @@ internal fun protoToolsJson(
         out.put(JSONObject().put("functionDeclarations", decls))
         return out
     }
-    for (i in 0 until baseTools.length()) {
-        val fn = baseTools.optJSONObject(i)?.optJSONObject("function") ?: continue
+    for (i in 0 until tools.length()) {
+        val fn = tools.optJSONObject(i)?.optJSONObject("function") ?: continue
         val o = when (protocol) {
             ProviderProtocol.OpenAiResponses -> JSONObject()
                 .put("type", "function")
@@ -300,6 +294,17 @@ internal fun protoToolsJson(
         out.put(o)
     }
     return out
+}
+
+internal fun protoToolsJson(
+    protocol: ProviderProtocol,
+    includeSubagent: Boolean = true,
+    sourceTools: JSONArray? = null,
+): JSONArray {
+    // sourceTools 不为 null 时直接用调用方已过滤好的 Chat 格式工具表（工作模式 / 规划阶段工具集）
+    val baseTools = sourceTools
+        ?: if (includeSubagent) OPENAI_TOOLS_JSON else filterSubagentTool(OPENAI_TOOLS_JSON, false)
+    return convertChatTools(baseTools, protocol)
 }
 
 /** 把每个后端独立参数（系统提示词 / 温度 / 最大输出 token）注入请求体（纯函数，可单测）。 */

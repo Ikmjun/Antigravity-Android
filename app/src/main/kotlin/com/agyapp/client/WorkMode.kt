@@ -47,7 +47,9 @@ internal fun filterToolsByName(tools: JSONArray, allowed: Set<String>): JSONArra
     return out
 }
 
-/** 开发模式可用工具（终端 / 文件 / 子代理）。 */
+/** 开发模式可用工具（终端 / 文件 / 子代理）。
+ *  故意不含 fetch_url / web_search / read_image：开发模式聚焦本地终端与代码操作，
+ *  联网检索与看图走全能模式或规划阶段（READONLY_PLANNER_TOOLS）即可。 */
 internal val DEV_WORK_TOOLS = setOf(
     "run_command", "read_file", "write_file", "edit_file", "grep_files",
     "glob_files", "list_directory", "terminal_job", "subagent",

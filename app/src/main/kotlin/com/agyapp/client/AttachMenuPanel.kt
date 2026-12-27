@@ -48,6 +48,7 @@ internal fun AttachMenuPopup(
     onWorkModeChange: (WorkMode) -> Unit,
     orchestrator: Boolean,
     onOrchestratorChange: (Boolean) -> Unit,
+    orchestratorSupported: Boolean = true,
     items: List<CouiMenuItem<String>>,
     onPick: (String) -> Unit,
 ) {
@@ -112,24 +113,36 @@ internal fun AttachMenuPopup(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
                     .clip(CouiShape(14.dp, 3f))
-                    .background(cs.accent.copy(alpha = 0.10f))
-                    .clickable { onOrchestratorChange(!orchestrator) }
+                    .background(cs.accent.copy(alpha = if (orchestratorSupported) 0.10f else 0.05f))
+                    .clickable(enabled = orchestratorSupported) { onOrchestratorChange(!orchestrator) }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
                     imageVector = CouiIcons.Outlined.LayoutSpliced,
                     contentDescription = null,
-                    tint = cs.accent,
+                    tint = if (orchestratorSupported) cs.accent else cs.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(text = "双阶段编排", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
-                    Text(text = "先只读规划，再交接执行", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+                    Text(
+                        text = "双阶段编排",
+                        kind = CouiTextKind.ItemTitle,
+                        color = if (orchestratorSupported) cs.onSurface else cs.onSurfaceVariant,
+                    )
+                    Text(
+                        text = if (orchestratorSupported) "先只读规划，再交接执行" else "仅 OpenAI 兼容后端生效（当前后端走自己的流程）",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurfaceVariant,
+                    )
                 }
                 Spacer(Modifier.width(8.dp))
-                Switch(checked = orchestrator, onCheckedChange = onOrchestratorChange)
+                Switch(
+                    checked = orchestrator,
+                    onCheckedChange = onOrchestratorChange,
+                    enabled = orchestratorSupported,
+                )
             }
             Spacer(Modifier.height(6.dp))
             Divider(startIndent = 12.dp, endIndent = 12.dp)

@@ -638,6 +638,14 @@ class AgySession(internal val context: Context) {
                 runCatching { summarizeWithOpenAi(cfg, source) }.getOrDefault("")
             }
             main.post {
+                if (currentId != session.id) {
+                    onDone("已切换会话，放弃压缩")
+                    return@post
+                }
+                if (runs.containsKey(session.id)) {
+                    onDone("正在运行，放弃压缩")
+                    return@post
+                }
                 if (summary.isBlank()) {
                     onDone("压缩失败：当前后端不支持或模型未返回内容")
                     return@post
@@ -648,6 +656,8 @@ class AgySession(internal val context: Context) {
                 newTurns.addAll(rest)
                 turns.clear()
                 turns.addAll(newTurns)
+                contextUsed = 0
+                sessionOf(session.id)?.contextUsed = 0
                 flushCurrent(); save()
                 onDone("已把 ${early.size} 条压缩成摘要")
             }

@@ -361,45 +361,6 @@ internal object SubagentRunner {
         }
     }
 
-    private fun protoToolsFrom(tools: JSONArray, protocol: ProviderProtocol): JSONArray {
-        if (protocol == ProviderProtocol.OpenAiChat) return tools
-        val out = JSONArray()
-        if (protocol == ProviderProtocol.Gemini) {
-            val decls = JSONArray()
-            for (i in 0 until tools.length()) {
-                val fn = tools.optJSONObject(i)?.optJSONObject("function") ?: continue
-                val d = JSONObject()
-                    .put("name", fn.optStringOrEmpty("name"))
-                    .put("description", fn.optStringOrEmpty("description"))
-                fn.optJSONObject("parameters")?.let { d.put("parameters", it) }
-                decls.put(d)
-            }
-            out.put(JSONObject().put("functionDeclarations", decls))
-            return out
-        }
-        for (i in 0 until tools.length()) {
-            val fn = tools.optJSONObject(i)?.optJSONObject("function") ?: continue
-            val o = when (protocol) {
-                ProviderProtocol.OpenAiResponses -> JSONObject()
-                    .put("type", "function")
-                    .put("name", fn.optStringOrEmpty("name"))
-                    .put("description", fn.optStringOrEmpty("description"))
-                ProviderProtocol.AnthropicMessages -> JSONObject()
-                    .put("name", fn.optStringOrEmpty("name"))
-                    .put("description", fn.optStringOrEmpty("description"))
-                else -> JSONObject()
-            }
-            val params = fn.optJSONObject("parameters")
-            if (protocol == ProviderProtocol.AnthropicMessages) {
-                if (params != null) o.put("input_schema", params)
-            } else {
-                if (params != null) o.put("parameters", params)
-            }
-            out.put(o)
-        }
-        return out
-    }
-
     private fun initialPayload(protocol: ProviderProtocol, turns: List<SubagentTurn>, sys: String): JSONArray {
         val arr = JSONArray()
         when (protocol) {
@@ -554,7 +515,7 @@ internal object SubagentRunner {
         val turns = baseTurns.toMutableList()
         turns.add(SubagentTurn("user", spec.prompt))
         val toolDefs = filterTools(effReadonly)
-        val tools = protoToolsFrom(toolDefs, protocol)
+        val tools = convertChatTools(toolDefs, protocol)
         fun persistFinal(result: String) {
             synchronized(storeLock) {
                 val data = loadFile(file)

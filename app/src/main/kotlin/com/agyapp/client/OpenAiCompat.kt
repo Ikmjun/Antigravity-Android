@@ -662,6 +662,19 @@ internal fun filterSubagentTool(tools: JSONArray, enabled: Boolean): JSONArray {
     return out
 }
 
+/** 超阈值（85%）自动压缩：仅在 OpenAI Chat 协议、当前会话、空闲且对话足够长时触发一次。
+ *  压缩本身走 summarizeWithOpenAi 非流式请求，不经过主循环，因此不会递归触发。 */
+private fun AgySession.maybeAutoCompactContext(sessionId: String) {
+    if (sessionId != currentId) return
+    if (Backends.activeId(context) != Backends.OPENAI_ID) return
+    if (runs.containsKey(sessionId) || !waiting[sessionId].isNullOrEmpty()) return
+    if (contextLimit <= 0 || contextUsed.toLong() * 100 <= contextLimit.toLong() * 85) return
+    if (turns.size <= 12) return
+    val cfg = runCatching { Backends.openAiConfig(context) }.getOrNull() ?: return
+    if (!cfg.configured || cfg.protocol != ProviderProtocol.OpenAiChat) return
+    compactContext { msg -> android.util.Log.i("OpenAiCompat", "auto compact: $msg") }
+}
+
 internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageFiles: List<Pair<String, String>>) {
     val cfg = Backends.openAiConfig(context)
     if (!cfg.configured) {
@@ -1100,6 +1113,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             releaseVirtualDisplayIfIdle()
         }
         val text = ctx.acc.toString()
+        val finalTokens = if (totalTokens > 0) totalTokens else promptTokens + completionTokens
         runCatching {
             UsageStats.record(
                 context,
@@ -1113,9 +1127,13 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     replyChars = text.length,
                     promptTokens = promptTokens,
                     completionTokens = completionTokens,
-                    totalTokens = if (totalTokens > 0) totalTokens else promptTokens + completionTokens,
+                    totalTokens = finalTokens,
                 ),
             )
+        }
+        if (finalTokens > 0) {
+            sessionOf(session.id)?.contextUsed = finalTokens
+            if (session.id == currentId) contextUsed = finalTokens
         }
         getTurn(session.id, ctx.index)?.let { old ->
             setTurn(
@@ -1130,6 +1148,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             )
         }
         save()
+        if (!wasCancelled) maybeAutoCompactContext(session.id)
         pumpWaiting(session.id)
         if (!wasCancelled && text.isNotBlank()) {
             RunService.notifyDone(context, "agy 回复好了", text.take(120), session.id)
@@ -1687,6 +1706,7 @@ internal fun AgySession.runProtocolCompat(
             releaseVirtualDisplayIfIdle()
         }
         val text = ctx.acc.toString()
+        val finalTokens = if (totalTokens > 0) totalTokens else promptTokens + completionTokens
         runCatching {
             UsageStats.record(
                 context,
@@ -1700,9 +1720,13 @@ internal fun AgySession.runProtocolCompat(
                     replyChars = text.length,
                     promptTokens = promptTokens,
                     completionTokens = completionTokens,
-                    totalTokens = if (totalTokens > 0) totalTokens else promptTokens + completionTokens,
+                    totalTokens = finalTokens,
                 ),
             )
+        }
+        if (finalTokens > 0) {
+            sessionOf(session.id)?.contextUsed = finalTokens
+            if (session.id == currentId) contextUsed = finalTokens
         }
         getTurn(session.id, ctx.index)?.let { old ->
             setTurn(
@@ -1717,6 +1741,7 @@ internal fun AgySession.runProtocolCompat(
             )
         }
         save()
+        if (!wasCancelled) maybeAutoCompactContext(session.id)
         pumpWaiting(session.id)
         if (!wasCancelled && text.isNotBlank()) {
             RunService.notifyDone(context, "agy 回复好了", text.take(120), session.id)
