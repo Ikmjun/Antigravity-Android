@@ -483,7 +483,7 @@ internal object SubagentRunner {
             }
         ProviderProtocol.AnthropicMessages -> JSONObject()
             .put("model", cfg.model)
-            .put("max_tokens", maxOf(cfg.maxTokens, 8192))
+            .put("max_tokens", if (cfg.maxTokens > 0) cfg.maxTokens else 8192)
             .put("stream", true)
             .put("system", sys)
             .put("messages", payload)
@@ -643,6 +643,15 @@ internal object SubagentRunner {
                         else -> {}
                     }
                 }
+                if (protocol == ProviderProtocol.AnthropicMessages && st.thinking != "auto") {
+                    body.remove("temperature")
+                }
+                if (protocol == ProviderProtocol.Gemini && tools.length() > 0) {
+                    body.put(
+                        "toolConfig",
+                        JSONObject().put("functionCallingConfig", JSONObject().put("mode", "AUTO")),
+                    )
+                }
                 val url = protoEndpoint(subCfg.baseUrl, protocol, subCfg.model)
                 val c = openSubHttpConnection(url)
                 conn = c
@@ -690,7 +699,7 @@ internal object SubagentRunner {
                             for (tc in d.toolCalls) {
                                 val acc = toolAcc.getOrPut(tc.index) { SubToolAcc() }
                                 if (tc.id.isNotEmpty()) acc.id = tc.id
-                                if (tc.name.isNotEmpty()) acc.name.append(tc.name)
+                                if (tc.name.isNotEmpty() && acc.name.isEmpty()) acc.name.append(tc.name)
                                 if (tc.argsChunk.isNotEmpty()) acc.args.append(tc.argsChunk)
                                 if (tc.thoughtSignature.isNotEmpty()) acc.sig = tc.thoughtSignature
                             }
@@ -739,6 +748,16 @@ internal object SubagentRunner {
                         payload.put(msg)
                     }
                     ProviderProtocol.OpenAiResponses -> {
+                        if (roundText.isNotBlank()) {
+                            payload.put(
+                                JSONObject().put("role", "assistant").put(
+                                    "content",
+                                    JSONArray().put(
+                                        JSONObject().put("type", "output_text").put("text", roundText.toString()),
+                                    ),
+                                ),
+                            )
+                        }
                         for (call in calls) {
                             payload.put(
                                 JSONObject().put("type", "function_call")
@@ -788,7 +807,7 @@ internal object SubagentRunner {
                     val out = when {
                         effReadonly && call.name !in READONLY_TOOLS -> "只读模式禁止该工具：${call.name}"
                         call.name == TOOL_NAME -> "子代理不能再调用 subagent"
-                        argsObj == null -> "[ARG] 工具参数不是合法 JSON"
+                        argsObj == null -> "[ARG] 工具参数不是合法 JSON：${call.args.take(120)}"
                         else -> {
                             // #58 子代理执行同样受审批约束（危险工具在非 always-proceed 下需用户确认）
                             val agy = (AppCtx.get() as? AgyApp)?.session

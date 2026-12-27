@@ -26,6 +26,8 @@ internal data class ProtoDelta(
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,
     val totalTokens: Int = 0,
+    /** 流内错误消息（Responses failed / Gemini promptFeedback 拦截等）。 */
+    val errorMessage: String = "",
 )
 
 internal fun protoEndpoint(baseUrl: String, protocol: ProviderProtocol, model: String = ""): String {
@@ -34,14 +36,25 @@ internal fun protoEndpoint(baseUrl: String, protocol: ProviderProtocol, model: S
         ProviderProtocol.OpenAiChat -> openAiEndpoint(trimmed)
         ProviderProtocol.OpenAiResponses ->
             if (trimmed.endsWith("/responses")) trimmed else "$trimmed/responses"
-        ProviderProtocol.AnthropicMessages -> when {
-            trimmed.endsWith("/messages") -> trimmed
-            trimmed.endsWith("/v1") -> "$trimmed/messages"
-            else -> "$trimmed/v1/messages"
+        ProviderProtocol.AnthropicMessages -> {
+            val base = if (trimmed.endsWith("/v1/")) trimmed.trimEnd('/') else trimmed
+            when {
+                base.endsWith("/messages") -> base
+                base.endsWith("/v1") -> "$base/messages"
+                else -> "$base/v1/messages"
+            }
         }
         ProviderProtocol.Gemini -> {
-            val path = if (model.startsWith("models/")) model else "models/$model"
-            "$trimmed/$path:streamGenerateContent?alt=sse"
+            if (trimmed.contains(":streamGenerateContent")) {
+                when {
+                    trimmed.contains("alt=sse") -> trimmed
+                    trimmed.contains("?") -> "$trimmed&alt=sse"
+                    else -> "$trimmed?alt=sse"
+                }
+            } else {
+                val path = if (model.startsWith("models/")) model else "models/$model"
+                "$trimmed/$path:streamGenerateContent?alt=sse"
+            }
         }
     }
 }
@@ -128,12 +141,27 @@ internal fun parseResponsesSseLine(raw: String): ProtoDelta? {
             val resp = obj.optJSONObject("response")
             val status = resp?.optStringOrEmpty("status").orEmpty()
             val u = resp?.optJSONObject("usage")
+            val err = resp?.optJSONObject("error")
+            val errMsg = if (err != null) {
+                val code = err.optStringOrEmpty("code")
+                val message = err.optStringOrEmpty("message")
+                when {
+                    message.isNotEmpty() && code.isNotEmpty() -> "[$code] $message"
+                    message.isNotEmpty() -> message
+                    else -> err.toString().take(200)
+                }
+            } else if (type == "response.failed") {
+                "response.failed"
+            } else {
+                ""
+            }
             ProtoDelta(
                 finishReason = status.ifEmpty { "stop" },
                 done = true,
                 promptTokens = u?.optInt("input_tokens", 0) ?: 0,
                 completionTokens = u?.optInt("output_tokens", 0) ?: 0,
                 totalTokens = u?.optInt("total_tokens", 0) ?: 0,
+                errorMessage = errMsg,
             )
         }
         else -> null
@@ -200,7 +228,7 @@ internal fun parseAnthropicSseLine(raw: String): ProtoDelta? {
     }
 }
 
-internal fun parseGeminiSseLine(raw: String): ProtoDelta? {
+internal fun parseGeminiSseLine(raw: String, startIndex: Int = 0): ProtoDelta? {
     val payload = ssePayload(raw) ?: return null
     if (payload == "[DONE]") return ProtoDelta(done = true)
     val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return null
@@ -211,6 +239,8 @@ internal fun parseGeminiSseLine(raw: String): ProtoDelta? {
     val cand = obj.optJSONArray("candidates")?.optJSONObject(0)
     val parts = cand?.optJSONObject("content")?.optJSONArray("parts")
     if (cand == null || parts == null) {
+        val block = obj.optJSONObject("promptFeedback")?.optStringOrEmpty("blockReason").orEmpty()
+        if (block.isNotEmpty()) return ProtoDelta(errorMessage = "Gemini 拦截：$block")
         return if (promptTok > 0 || compTok > 0 || totalTok > 0) {
             ProtoDelta(
                 promptTokens = promptTok,
@@ -222,43 +252,61 @@ internal fun parseGeminiSseLine(raw: String): ProtoDelta? {
         }
     }
     val content = StringBuilder()
+    val reasoning = StringBuilder()
     val calls = ArrayList<ProtoToolCall>()
+    var callIndex = startIndex
+    var pendingSig = ""
+    val standaloneSig = StringBuilder()
     for (i in 0 until parts.length()) {
         val part = parts.optJSONObject(i) ?: continue
         val text = part.optStringOrEmpty("text")
-        if (text.isNotEmpty()) content.append(text)
+        val sig = part.optStringOrEmpty("thoughtSignature")
+            .ifEmpty { part.optStringOrEmpty("thought_signature") }
+        if (text.isNotEmpty()) {
+            if (part.optBoolean("thought", false)) reasoning.append(text) else content.append(text)
+        }
         val fc = part.optJSONObject("functionCall")
         if (fc != null) {
             val args = fc.optJSONObject("args")?.toString() ?: "{}"
-            val sig = part.optStringOrEmpty("thoughtSignature")
-                .ifEmpty { part.optStringOrEmpty("thought_signature") }
+            val useSig = sig.ifEmpty { pendingSig }
+            if (sig.isNotEmpty()) pendingSig = ""
             calls.add(
                 ProtoToolCall(
-                    index = i,
+                    index = callIndex++,
                     name = fc.optStringOrEmpty("name"),
                     argsChunk = args,
-                    thoughtSignature = sig,
+                    thoughtSignature = useSig,
                 ),
             )
+        } else if (sig.isNotEmpty()) {
+            if (calls.isNotEmpty()) {
+                val last = calls.removeAt(calls.size - 1)
+                calls.add(last.copy(thoughtSignature = last.thoughtSignature.ifEmpty { sig }))
+            } else {
+                pendingSig = sig
+                standaloneSig.append(sig)
+            }
         }
     }
     val finish = cand.optStringOrEmpty("finishReason")
     val delta = ProtoDelta(
         content = content.toString(),
+        reasoning = reasoning.toString(),
         toolCalls = calls,
         finishReason = finish,
+        thinkingSignature = standaloneSig.toString(),
         promptTokens = promptTok,
         completionTokens = compTok,
         totalTokens = totalTok,
     )
-    val empty = delta.content.isEmpty() && delta.toolCalls.isEmpty() && finish.isEmpty() &&
-        promptTok == 0 && compTok == 0 && totalTok == 0
+    val empty = delta.content.isEmpty() && delta.reasoning.isEmpty() && delta.toolCalls.isEmpty() &&
+        finish.isEmpty() && promptTok == 0 && compTok == 0 && totalTok == 0
     return if (empty) null else delta
 }
 
 /** 把 Chat 格式（OpenAI function 数组）工具表按协议转换成 Responses / Anthropic / Gemini 格式（主循环与子代理共用）。 */
 internal fun convertChatTools(tools: JSONArray, protocol: ProviderProtocol): JSONArray {
-    if (protocol == ProviderProtocol.OpenAiChat) return tools
+    if (protocol == ProviderProtocol.OpenAiChat) return JSONArray(tools.toString())
     val out = JSONArray()
     if (protocol == ProviderProtocol.Gemini) {
         val decls = JSONArray()
@@ -287,7 +335,7 @@ internal fun convertChatTools(tools: JSONArray, protocol: ProviderProtocol): JSO
         }
         val params = fn.optJSONObject("parameters")
         if (protocol == ProviderProtocol.AnthropicMessages) {
-            if (params != null) o.put("input_schema", params)
+            o.put("input_schema", params ?: JSONObject().put("type", "object").put("properties", JSONObject()))
         } else {
             if (params != null) o.put("parameters", params)
         }
@@ -308,7 +356,12 @@ internal fun protoToolsJson(
 }
 
 /** 把每个后端独立参数（系统提示词 / 温度 / 最大输出 token）注入请求体（纯函数，可单测）。 */
-internal fun applyBackendParams(body: JSONObject, protocol: ProviderProtocol, cfg: OpenAiConfig) {
+internal fun applyBackendParams(
+    body: JSONObject,
+    protocol: ProviderProtocol,
+    cfg: OpenAiConfig,
+    thinkingEnabled: Boolean = false,
+) {
     val sys = cfg.systemPrompt.trim()
     if (sys.isNotEmpty()) {
         when (protocol) {
@@ -316,33 +369,41 @@ internal fun applyBackendParams(body: JSONObject, protocol: ProviderProtocol, cf
                 val msgs = body.optJSONArray("messages")
                 if (msgs == null) {
                     body.put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", sys)))
-                } else if (msgs.length() > 0 && msgs.optJSONObject(0)?.optStringOrEmpty("role") == "system") {
-                    val first = msgs.optJSONObject(0)!!
-                    val cur = first.optStringOrEmpty("content")
-                    if (!cur.contains(sys)) first.put("content", if (cur.isBlank()) sys else cur + "\n\n" + sys)
                 } else {
-                    val next = JSONArray().put(JSONObject().put("role", "system").put("content", sys))
-                    for (i in 0 until msgs.length()) next.put(msgs.opt(i))
-                    body.put("messages", next)
+                    var lastSys: JSONObject? = null
+                    for (i in 0 until msgs.length()) {
+                        val m = msgs.optJSONObject(i) ?: continue
+                        if (m.optStringOrEmpty("role") == "system") lastSys = m
+                    }
+                    if (lastSys != null) {
+                        val cur = lastSys.optStringOrEmpty("content")
+                        if (cur != sys) lastSys.put("content", if (cur.isBlank()) sys else cur + "\n\n" + sys)
+                    } else {
+                        val next = JSONArray().put(JSONObject().put("role", "system").put("content", sys))
+                        for (i in 0 until msgs.length()) next.put(msgs.opt(i))
+                        body.put("messages", next)
+                    }
                 }
             }
             ProviderProtocol.OpenAiResponses -> {
                 val cur = body.optStringOrEmpty("instructions")
-                body.put("instructions", if (cur.isBlank()) sys else if (cur.contains(sys)) cur else cur + "\n\n" + sys)
+                if (cur != sys) body.put("instructions", if (cur.isBlank()) sys else cur + "\n\n" + sys)
             }
             ProviderProtocol.AnthropicMessages -> {
                 val cur = body.optStringOrEmpty("system")
-                body.put("system", if (cur.isBlank()) sys else if (cur.contains(sys)) cur else cur + "\n\n" + sys)
+                if (cur != sys) body.put("system", if (cur.isBlank()) sys else cur + "\n\n" + sys)
             }
             ProviderProtocol.Gemini -> {
                 val inst = body.optJSONObject("systemInstruction")
                     ?: JSONObject().also { body.put("systemInstruction", it) }
-                val parts = inst.optJSONArray("parts") ?: JSONArray().also { inst.put("parts", it) }
+                val parts = JSONArray()
                 parts.put(JSONObject().put("text", sys))
+                inst.put("parts", parts)
             }
         }
     }
-    if (cfg.temperature >= 0) {
+    val isOSeries = Regex("(^|[^a-z0-9])o[134]([^a-z0-9]|$)").containsMatchIn(cfg.model.lowercase())
+    if (cfg.temperature >= 0 && !thinkingEnabled && !isOSeries) {
         when (protocol) {
             ProviderProtocol.OpenAiChat, ProviderProtocol.OpenAiResponses, ProviderProtocol.AnthropicMessages ->
                 body.put("temperature", cfg.temperature)
@@ -371,13 +432,16 @@ internal fun applyBackendParams(body: JSONObject, protocol: ProviderProtocol, cf
 
 internal const val PROTO_MAX_RETRIES = 3
 
-/** 可重试的传输层异常（IOException；URL 格式错误不重试）。 */
+/** 可重试的传输层异常（IOException；URL 格式错误、DNS 解析失败、SSL 证书错误不重试）。 */
 internal fun protoRetryableError(t: Throwable): Boolean =
-    t is java.io.IOException && t !is java.net.MalformedURLException
+    t is java.io.IOException &&
+        t !is java.net.MalformedURLException &&
+        t !is java.net.UnknownHostException &&
+        t !is javax.net.ssl.SSLException
 
-/** 可重试的 HTTP 状态码：429 与 5xx 网关/服务端错误。 */
+/** 可重试的 HTTP 状态码：408 / 425 / 429 与 5xx 网关/服务端错误（与 fetchUrlText 一致）。 */
 internal fun protoRetryableHttp(code: Int): Boolean =
-    code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+    code == 408 || code == 425 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
 
 /** 重试退避（第 1 次 1s，之后 2s）。 */
 internal fun protoBackoffMs(attempt: Int): Long = if (attempt <= 1) 1000L else 2000L
@@ -388,7 +452,12 @@ internal fun sleepCancelable(ctx: RunCtx, ms: Long): Boolean {
     while (left > 0) {
         if (ctx.cancelRequested) return true
         val step = minOf(left, 100L)
-        runCatching { Thread.sleep(step) }
+        try {
+            Thread.sleep(step)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return true
+        }
         left -= step
     }
     return ctx.cancelRequested
@@ -406,23 +475,27 @@ internal fun responsesIncludeReasoning(model: String): Boolean {
     return Regex("(^|[^a-z0-9])o[134]([^a-z0-9]|$)").containsMatchIn(m)
 }
 
-/** 本地估算 token 数：CJK 字符按 1 字≈1 token，其余非空白字符按 4 字符≈1 token（向上取整）。 */
+/** 本地估算 token 数：按 Unicode 码点遍历，CJK 1 码点≈1 token，其余非空白码点按 4 个≈1 token（向上取整）。 */
 internal fun estimateTokens(text: String): Int {
     if (text.isEmpty()) return 0
     var cjk = 0
     var other = 0
-    for (ch in text) {
-        if (ch.isWhitespace()) continue
-        if (isCjkChar(ch)) cjk++ else other++
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        i += Character.charCount(cp)
+        if (Character.isWhitespace(cp)) continue
+        if (isCjkCodePoint(cp)) cjk++ else other++
     }
     return cjk + (other + 3) / 4
 }
 
-private fun isCjkChar(ch: Char): Boolean =
-    ch in '\u4E00'..'\u9FFF' ||
-        ch in '\u3400'..'\u4DBF' ||
-        ch in '\uF900'..'\uFAFF' ||
-        ch in '\u3000'..'\u303F' ||
-        ch in '\uFF00'..'\uFFEF' ||
-        ch in '\u3040'..'\u30FF' ||
-        ch in '\uAC00'..'\uD7AF'
+private fun isCjkCodePoint(cp: Int): Boolean =
+    cp in 0x4E00..0x9FFF ||
+        cp in 0x3400..0x4DBF ||
+        cp in 0xF900..0xFAFF ||
+        cp in 0x3000..0x303F ||
+        cp in 0xFF00..0xFFEF ||
+        cp in 0x3040..0x30FF ||
+        cp in 0xAC00..0xD7AF ||
+        cp in 0x20000..0x2EBEF

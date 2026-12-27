@@ -41,6 +41,8 @@ internal data class OpenAiDelta(
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,
     val totalTokens: Int = 0,
+    /** 流内顶层 error 对象的消息（OpenAI 兼容服务端错误事件）。 */
+    val errorMessage: String = "",
 )
 
 /** JSON null / 缺失 / 空串都返回空串（Android org.json 的 optString 对 JSON null 会返回字面量 "null"）。 */
@@ -54,11 +56,21 @@ internal fun parseOpenAiSseLine(raw: String): OpenAiDelta? {
     if (payload.isEmpty()) return null
     if (payload == "[DONE]") return OpenAiDelta(done = true)
     val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return null
+    val choicesArr = obj.optJSONArray("choices")
+    if (choicesArr == null && obj.has("error") && !obj.isNull("error")) {
+        val errObj = obj.optJSONObject("error")
+        val em = when {
+            errObj != null -> errObj.optStringOrEmpty("message").ifEmpty { errObj.toString().take(200) }
+            else -> obj.optString("error", "").take(200)
+        }
+        if (em.isNotEmpty()) return OpenAiDelta(errorMessage = em)
+    }
     val usage = obj.optJSONObject("usage")
     val promptTok = usage?.optInt("prompt_tokens", 0) ?: 0
     val compTok = usage?.optInt("completion_tokens", 0) ?: 0
     val totalTok = usage?.optInt("total_tokens", 0) ?: 0
-    val choice = obj.optJSONArray("choices")?.optJSONObject(0)
+    // 只读取 choices[0]（n=1）；choices[1..] 忽略
+    val choice = choicesArr?.optJSONObject(0)
     val delta = choice?.optJSONObject("delta") ?: choice?.optJSONObject("message")
     if (delta == null) {
         // stream_options.include_usage 的最后一个 chunk：choices 为空、只有 usage
@@ -75,9 +87,10 @@ internal fun parseOpenAiSseLine(raw: String): OpenAiDelta? {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val fn = o.optJSONObject("function")
+            val idx = o.optInt("index", -1).let { if (it >= 0) it else i }
             calls.add(
                 OpenAiToolCallDelta(
-                    index = o.optInt("index", i),
+                    index = idx,
                     id = o.optStringOrEmpty("id"),
                     name = fn?.optStringOrEmpty("name").orEmpty(),
                     argumentsChunk = fn?.optStringOrEmpty("arguments").orEmpty(),
@@ -115,13 +128,26 @@ internal val OPENAI_TOOLS_JSON: JSONArray = JSONArray(
 
 internal fun runSuDirect(cmd: String, timeoutSec: Long = 10L): String = runCatching {
     val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+    val outBuf = ByteArrayOutputStream()
+    val reader = Thread {
+        runCatching {
+            p.inputStream.use { ins -> ins.copyTo(outBuf) }
+        }
+    }.apply {
+        isDaemon = true
+        start()
+    }
     try {
-        val out = p.inputStream.bufferedReader().readText().trim()
-        if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {
+        val finished = p.waitFor(timeoutSec, TimeUnit.SECONDS)
+        if (!finished) {
             p.destroyForcibly()
+            reader.join(200)
             ""
         } else {
-            out
+            reader.join(2000)
+            val text = outBuf.toString(Charsets.UTF_8.name()).trim()
+            val code = p.exitValue()
+            if (code != 0 && text.isNotEmpty()) "$text\n[exit=$code]" else text
         }
     } finally {
         runCatching { if (p.isAlive) p.destroyForcibly() }
@@ -195,7 +221,7 @@ private const val FETCH_UA =
 private const val FETCH_ACCEPT =
     "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,application/json;q=0.7,*/*;q=0.6"
 
-/** GET 抓取网页/文本：最多 2 次尝试 + 总时长预算，HTML 去标签，返回最多 maxChars 字纯文本。 */
+/** GET 抓取网页/文本：最多 2 次尝试 + 总时长预算（timeoutMs + 30s），HTML 去标签，返回最多 maxChars 字纯文本。 */
 internal fun fetchUrlText(
     urlStr: String,
     maxBytes: Int = 2 * 1024 * 1024,
@@ -261,10 +287,12 @@ internal fun fetchUrlText(
                     }
                 }
             }
-            var text = String(buf.toByteArray(), charsetFromContentType(ct))
+            val rawBytes = buf.toByteArray()
+            var text = String(rawBytes, charsetFromContentType(ct))
+            if (total >= maxBytes) text = text.trimEnd('\uFFFD')
             val trimmed = text.trimStart()
             val looksHtml = ct.lowercase().contains("html") ||
-                trimmed.startsWith("<!doctype html", true) || trimmed.startsWith("<html", true) || trimmed.startsWith("<")
+                trimmed.startsWith("<!doctype html", true) || trimmed.startsWith("<html", true)
             if (looksHtml) text = htmlToPlainText(text)
             return pageSlice(text.trim(), offset, maxChars).ifBlank { "(空响应)" }
         } catch (t: Throwable) {
@@ -308,38 +336,46 @@ internal fun toolImagePath(output: String): String? =
     if (output.startsWith(IMAGE_TOOL_PREFIX)) output.removePrefix(IMAGE_TOOL_PREFIX).trim().ifEmpty { null } else null
 
 /** 执行 OpenAI 工具调用（顶层直调，不依赖 AgySession；供主循环与子代理共用）。 */
-internal fun executeToolDirect(name: String, argsJson: String): String {
-    val args = runCatching { JSONObject(argsJson.ifBlank { "{}" }) }.getOrElse { JSONObject() }
+internal fun executeToolDirect(name: String, argsJson: String, workHost: String = ""): String {
+    val args = runCatching { JSONObject(argsJson.ifBlank { "{}" }) }.getOrNull()
+        ?: return "[ARG] 参数 JSON 无法解析：${argsJson.take(120)}"
     fun fail(msg: String): String = classifyToolError(msg) + msg
+    fun resolvePath(p: String): String =
+        if (workHost.isBlank() || p.startsWith("/")) p else "$workHost/$p"
     return when (name) {
         "run_command" -> {
-            val cmd = args.optString("cmd").trim()
+            val cmd = args.optStringOrEmpty("cmd").trim()
             if (cmd.isEmpty()) fail("缺少 cmd 参数")
-            else truncateWithNotice(runSuDirect(cmd, 20L), 4000).ifBlank { "(无输出)" }
+            else {
+                val fullCmd = if (workHost.isBlank()) cmd else "cd ${shq(workHost)} && $cmd"
+                truncateWithNotice(runSuDirect(fullCmd, 20L), 4000).ifBlank { "(无输出)" }
+            }
         }
         "read_file" -> {
-            val path = args.optString("path").trim()
-            if (path.isEmpty()) fail("缺少 path 参数")
+            val rawPath = args.optStringOrEmpty("path").trim()
+            if (rawPath.isEmpty()) fail("缺少 path 参数")
             else {
+                val path = resolvePath(rawPath)
                 val raw = runSuDirect("head -c 64000 ${shq(path)} 2>&1", 10L)
                 if (raw.isBlank() || raw.contains("No such file or directory")) fail("文件不存在或为空：$path")
                 else truncateWithNotice(raw, 8000)
             }
         }
         "write_file" -> {
-            val path = args.optString("path").trim()
-            val content = args.optString("content")
-            if (path.isEmpty()) fail("缺少 path 参数") else writeTextFile(path, content)
+            val rawPath = args.optStringOrEmpty("path").trim()
+            val content = args.optStringOrEmpty("content")
+            if (rawPath.isEmpty()) fail("缺少 path 参数") else writeTextFile(resolvePath(rawPath), content)
         }
         "edit_file" -> {
-            val path = args.optString("path").trim()
-            val old = args.optString("old_text")
-            val new = args.optString("new_text")
+            val rawPath = args.optStringOrEmpty("path").trim()
+            val old = args.optStringOrEmpty("old_text")
+            val new = args.optStringOrEmpty("new_text")
             val all = args.optBoolean("replace_all", false)
             when {
-                path.isEmpty() -> fail("缺少 path 参数")
+                rawPath.isEmpty() -> fail("缺少 path 参数")
                 old.isEmpty() -> fail("缺少 old_text 参数")
                 else -> {
+                    val path = resolvePath(rawPath)
                     val cur = runSuDirect("cat ${shq(path)} 2>/dev/null", 15L)
                     when {
                         cur.isEmpty() -> fail("文件不存在或为空：$path")
@@ -352,24 +388,24 @@ internal fun executeToolDirect(name: String, argsJson: String): String {
             }
         }
         "fetch_url" -> {
-            val url = args.optString("url").trim()
+            val url = args.optStringOrEmpty("url").trim()
             val offset = args.optInt("offset", 0)
             if (url.isEmpty()) fail("缺少 url 参数") else fetchUrlText(url, offset = offset)
         }
         "web_search" -> {
-            val q = args.optString("query").trim()
+            val q = args.optStringOrEmpty("query").trim()
             if (q.isEmpty()) fail("缺少 query 参数") else webSearchText(q)
         }
         "list_directory" -> {
-            val path = args.optString("path", ".").trim().ifEmpty { "." }
+            val path = resolvePath(args.optStringOrEmpty("path").trim().ifEmpty { "." })
             val raw = runSuDirect("ls -la ${shq(path)} 2>&1", 10L)
             if (raw.contains("No such file") || raw.contains("Permission denied")) fail(raw.trim().take(300))
             else formatDirectoryListing(raw)
         }
         "grep_files" -> {
-            val pattern = args.optString("pattern").trim()
-            val path = args.optString("path", ".").trim().ifEmpty { "." }
-            val glob = args.optString("glob").trim()
+            val pattern = args.optStringOrEmpty("pattern").trim()
+            val path = resolvePath(args.optStringOrEmpty("path").trim().ifEmpty { "." })
+            val glob = args.optStringOrEmpty("glob").trim()
             if (pattern.isEmpty()) fail("缺少 pattern 参数")
             else {
                 val inc = if (glob.isEmpty()) "" else "--include=${shq(glob)} "
@@ -379,23 +415,23 @@ internal fun executeToolDirect(name: String, argsJson: String): String {
             }
         }
         "glob_files" -> {
-            val pattern = args.optString("pattern").trim()
-            val path = args.optString("path", ".").trim().ifEmpty { "." }
+            val pattern = args.optStringOrEmpty("pattern").trim()
+            val path = resolvePath(args.optStringOrEmpty("path").trim().ifEmpty { "." })
             if (pattern.isEmpty()) fail("缺少 pattern 参数")
             else formatGlobOutput(
                 runSuDirect("find ${shq(path)} -maxdepth 6 -name ${shq(pattern)} 2>/dev/null | head -80", 30L),
             )
         }
-        "terminal_job" -> when (args.optString("action").trim().lowercase()) {
-            "start" -> TerminalJob.start(args.optString("cmd"))
-            "read" -> TerminalJob.read(args.optString("id"))
-            "stop" -> TerminalJob.stop(args.optString("id"))
+        "terminal_job" -> when (args.optStringOrEmpty("action").trim().lowercase()) {
+            "start" -> TerminalJob.start(args.optStringOrEmpty("cmd"))
+            "read" -> TerminalJob.read(args.optStringOrEmpty("id"))
+            "stop" -> TerminalJob.stop(args.optStringOrEmpty("id"))
             "list", "" -> TerminalJob.list()
             else -> fail("action 只能是 start/read/stop/list")
         }
         "read_image" -> {
-            val localPath = args.optString("path").trim()
-            val url = args.optString("url").trim()
+            val localPath = args.optStringOrEmpty("path").trim()
+            val url = args.optStringOrEmpty("url").trim()
             when {
                 localPath.isEmpty() && url.isNotEmpty() -> {
                     val (p, err) = downloadImageToTemp(url)
@@ -403,9 +439,10 @@ internal fun executeToolDirect(name: String, argsJson: String): String {
                 }
                 localPath.isEmpty() -> fail("缺少 path 或 url 参数")
                 else -> {
-                    val img = readImageFile(localPath)
-                    if (img == null) fail("无法读取图片（不存在、为空或超过 8MB）：$localPath")
-                    else IMAGE_TOOL_PREFIX + localPath
+                    val resolved = resolvePath(localPath)
+                    val img = readImageFile(resolved)
+                    if (img == null) fail("无法读取图片（不存在、为空或超过 8MB）：$resolved")
+                    else IMAGE_TOOL_PREFIX + resolved
                 }
             }
         }
@@ -414,8 +451,8 @@ internal fun executeToolDirect(name: String, argsJson: String): String {
 }
 
 /** 执行 OpenAI 工具调用；输出截断后作为 tool 消息回填。 */
-internal fun AgySession.executeOpenAiTool(name: String, argsJson: String): String =
-    executeToolDirect(name, argsJson)
+internal fun AgySession.executeOpenAiTool(name: String, argsJson: String, workHost: String = ""): String =
+    executeToolDirect(name, argsJson, workHost)
 
 private val compatToolSeq = java.util.concurrent.atomic.AtomicLong()
 
@@ -481,12 +518,17 @@ private fun AgySession.executeToolBatch(
     cfg: OpenAiConfig,
     parentHist: List<Pair<String, String>>,
     prepared: List<Triple<String, String, String>>,
+    allowedTools: Set<String>? = null,
 ): List<Triple<String, String, String>> {
     val results = arrayOfNulls<String>(prepared.size)
     val tcIds = prepared.mapIndexed { i, (id, _, _) ->
         "oa-${compatToolSeq.incrementAndGet()}-$i-${id.take(24)}"
     }
     val details = prepared.map { (_, name, args) -> compatToolDetail(name, args) }
+    val sess = runCatching { sessionOf(sessionId) }.getOrNull()
+    val workHost = runCatching {
+        workspaces.getOrElse(sess?.workspace ?: 0) { workspaces[0] }.host
+    }.getOrDefault("")
     // 先按模型给出的顺序登记整批卡片（running），再开始执行，保证卡片顺序与 tool_calls 一致
     prepared.forEachIndexed { i, (_, name, _) ->
         enqueueToolUpdate(sessionId, ctx, tcIds[i], name, details[i], "", false, false, null)
@@ -495,19 +537,31 @@ private fun AgySession.executeToolBatch(
     val threads = ArrayList<Thread>()
     prepared.forEachIndexed { i, (_, name, args) ->
         if (name == SubagentRunner.TOOL_NAME) {
+            if (allowedTools != null && name !in allowedTools) {
+                val out = "[PERM] 当前模式未允许工具 $name"
+                results[i] = out
+                updateCompatToolCard(sessionId, ctx, tcIds[i], name, details[i], out)
+                return@forEachIndexed
+            }
+            if (ctx.cancelRequested) {
+                val out = "[CANCELLED] 用户已停止"
+                results[i] = out
+                updateCompatToolCard(sessionId, ctx, tcIds[i], name, details[i], out)
+                return@forEachIndexed
+            }
             val t = Thread({
-                val spec = SubagentRunner.parseArgs(args)
-                val out = if (spec == null) {
-                    "子代理参数无效：缺少 prompt"
-                } else {
-                    try {
+                val out = runCatching {
+                    val spec = SubagentRunner.parseArgs(args)
+                    if (spec == null) {
+                        "子代理参数无效：缺少 prompt"
+                    } else {
                         SubagentRunner.run(
                             appCtx, sessionId, cfg, parentHist, spec,
                             isCancelled = { ctx.cancelRequested },
                         )
-                    } catch (t: Throwable) {
-                        "子代理失败：${t.message ?: t.javaClass.simpleName}"
                     }
+                }.getOrElse { err ->
+                    "[ERR] 子代理异常：${err.message ?: err.javaClass.simpleName}"
                 }
                 results[i] = out
                 updateCompatToolCard(sessionId, ctx, tcIds[i], name, details[i], out)
@@ -520,25 +574,43 @@ private fun AgySession.executeToolBatch(
     }
     for (i in prepared.indices) {
         val (_, name, args) = prepared[i]
-        if (name != SubagentRunner.TOOL_NAME) {
+        if (name == SubagentRunner.TOOL_NAME) continue
+        val blocked = when {
+            allowedTools != null && name !in allowedTools -> "[PERM] 当前模式未允许工具 $name"
+            ctx.cancelRequested -> "[CANCELLED] 用户已停止"
+            else -> null
+        }
+        val out = if (blocked != null) {
+            blocked
+        } else {
             val perm = runCatching { effectivePermission(sessionOf(sessionId)) }.getOrNull()
-            val out = if (LocalMcpServer.shouldApproveTool(perm, name)) {
+            if (LocalMcpServer.shouldApproveTool(perm, name)) {
                 val argsObj = runCatching { JSONObject(args.ifBlank { "{}" }) }.getOrDefault(JSONObject())
                 if (LocalMcpServer.requestToolApproval(name, argsObj, this, sessionOf(sessionId))) {
-                    executeOpenAiTool(name, args)
+                    executeOpenAiTool(name, args, workHost)
                 } else {
                     "[PERM] 用户拒绝了该操作，或等待确认超时。"
                 }
             } else {
-                executeOpenAiTool(name, args)
+                executeOpenAiTool(name, args, workHost)
             }
-            results[i] = out
-            updateCompatToolCard(sessionId, ctx, tcIds[i], name, details[i], out)
+        }
+        results[i] = out
+        updateCompatToolCard(sessionId, ctx, tcIds[i], name, details[i], out)
+    }
+    try {
+        for (t in threads) runCatching { t.join() }
+    } finally {
+        for (i in prepared.indices) {
+            if (results[i] == null) {
+                val out = "[ERR] 子代理异常：无结果"
+                results[i] = out
+                updateCompatToolCard(sessionId, ctx, tcIds[i], prepared[i].second, details[i], out)
+            }
         }
     }
-    for (t in threads) runCatching { t.join() }
     return prepared.mapIndexed { i, (id, name, _) ->
-        Triple(id, name, results[i] ?: "子代理失败：无结果")
+        Triple(id, name, results[i] ?: "[ERR] 子代理异常：无结果")
     }
 }
 
@@ -607,6 +679,12 @@ private fun AgySession.postProtoWithRetry(
         val c = openHttpConnection(url) as HttpURLConnection
         onConn(c)
         ctx.activeConn = c
+        if (ctx.cancelRequested) {
+            runCatching { c.disconnect() }
+            onConn(null)
+            if (ctx.activeConn === c) ctx.activeConn = null
+            throw java.io.InterruptedIOException("cancelled")
+        }
         try {
             c.connectTimeout = 15_000
             c.readTimeout = 120_000
@@ -620,8 +698,8 @@ private fun AgySession.postProtoWithRetry(
                 attempt++
                 runCatching { c.disconnect() }
                 onConn(null)
-                ctx.activeConn = null
-                if (sleepCancelable(ctx, protoBackoffMs(attempt))) {
+                if (ctx.activeConn === c) ctx.activeConn = null
+                if (sleepCancelable(ctx, protoBackoffMs(attempt) + java.util.Random().nextLong(0, 200))) {
                     throw java.io.InterruptedIOException("cancelled")
                 }
                 continue
@@ -630,11 +708,11 @@ private fun AgySession.postProtoWithRetry(
         } catch (t: Throwable) {
             runCatching { c.disconnect() }
             onConn(null)
-            ctx.activeConn = null
+            if (ctx.activeConn === c) ctx.activeConn = null
             if (ctx.cancelRequested) throw t
             if (protoRetryableError(t) && attempt < PROTO_MAX_RETRIES) {
                 attempt++
-                if (sleepCancelable(ctx, protoBackoffMs(attempt))) throw t
+                if (sleepCancelable(ctx, protoBackoffMs(attempt) + java.util.Random().nextLong(0, 200))) throw t
                 continue
             }
             throw t
@@ -660,6 +738,37 @@ internal fun filterSubagentTool(tools: JSONArray, enabled: Boolean): JSONArray {
         out.put(t)
     }
     return out
+}
+
+/** 纯函数：从 Chat 格式工具表提取工具名集合。 */
+internal fun toolNamesOf(tools: JSONArray): Set<String> {
+    val out = HashSet<String>()
+    for (i in 0 until tools.length()) {
+        val n = tools.optJSONObject(i)?.optJSONObject("function")?.optStringOrEmpty("name").orEmpty()
+        if (n.isNotBlank()) out.add(n)
+    }
+    return out
+}
+
+/** 纯函数：按字符预算裁剪历史（从最近往前累加，超出即丢最旧，至少保留最后 1 条）。 */
+internal fun trimHistoryForBudget(hist: List<Turn>, maxChars: Int = 120_000): List<Turn> {
+    if (hist.isEmpty()) return hist
+    var total = 0
+    var start = hist.size
+    for (i in hist.indices.reversed()) {
+        val len = hist[i].text.length
+        if (start < hist.size && total + len > maxChars) break
+        total += len
+        start = i
+    }
+    return hist.subList(start, hist.size)
+}
+
+/** 纯函数：把非正常 finishReason 映射成提示文案（null 表示正常结束）。 */
+internal fun finishReasonHint(reason: String): String? = when (reason.trim().lowercase()) {
+    "length", "max_tokens", "max_output_tokens" -> "输出被截断"
+    "safety", "content_filter", "recitation", "blocklist", "prohibited_content" -> "内容被安全策略拦截"
+    else -> null
 }
 
 /** 超阈值（85%）自动压缩：仅在 OpenAI Chat 协议、当前会话、空闲且对话足够长时触发一次。
@@ -694,13 +803,25 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
 
     // 历史在主线程拷贝（Compose 状态），去掉尾部「刚加的用户气泡 + 正在跑的 Agent 占位」。
     val latch = CountDownLatch(1)
-    var snapshot: List<Turn> = emptyList()
+    val snapshotRef = java.util.concurrent.atomic.AtomicReference<List<Turn>>(emptyList())
     main.post {
-        snapshot = if (session.id == currentId) turns.toList() else session.turns.toList()
+        snapshotRef.set(if (session.id == currentId) turns.toList() else session.turns.toList())
         latch.countDown()
     }
-    latch.await(2, TimeUnit.SECONDS)
-    val hist = snapshot.dropLast(1).let { if (it.lastOrNull()?.role == Role.User) it.dropLast(1) else it }
+    if (!latch.await(2, TimeUnit.SECONDS)) {
+        fail(session, "读取会话历史超时，请重试")
+        return
+    }
+    val snapshot = snapshotRef.get()
+    val rawHist = snapshot.dropLast(1).let { if (it.lastOrNull()?.role == Role.User) it.dropLast(1) else it }
+    val hist = trimHistoryForBudget(rawHist)
+    val imgBytesCache = HashMap<String, ByteArray?>()
+    fun cachedImageBytes(p: String): ByteArray? {
+        if (imgBytesCache.containsKey(p)) return imgBytesCache[p]
+        val bytes = runCatching { File(p).readBytes() }.getOrNull()
+        imgBytesCache[p] = bytes
+        return bytes
+    }
     val parentHist = hist.filter { it.text.isNotBlank() }.map {
         (if (it.role == Role.User) "user" else "assistant") to it.text
     }
@@ -720,8 +841,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
         val roleName = if (t.role == Role.User) "user" else "assistant"
         val imgs = if (t.id in keepIds) {
             t.imagePaths.mapNotNull { p ->
-                val f = File(p)
-                if (!f.isFile) null else runCatching { f.readBytes() }.getOrNull()?.let { it to mimeTypeForImagePath(p) }
+                if (!File(p).isFile) null else cachedImageBytes(p)?.let { it to mimeTypeForImagePath(p) }
             }
         } else {
             emptyList()
@@ -748,9 +868,8 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             val parts = JSONArray()
             parts.put(JSONObject().put("type", "text").put("text", text))
             for ((path, mime) in effImages) {
-                val f = File(path)
-                if (!f.exists()) continue
-                val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
+                if (!File(path).exists()) continue
+                val bytes = cachedImageBytes(path) ?: continue
                 val b64 = encodeBase64NoWrap(bytes)
                 parts.put(
                     JSONObject().put("type", "image_url")
@@ -782,6 +901,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
     var promptTokens = 0
     var completionTokens = 0
     var totalTokens = 0
+    var lastFinishReason = ""
     try {
         var plan = ""
         if (orchOn) {
@@ -789,7 +909,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             val plannerToolList = plannerTools(filterSubagentTool(OPENAI_TOOLS_JSON, subSettings.enabled))
             val planMsgs = JSONArray()
             for (i in 0 until histMsgs.length()) planMsgs.put(histMsgs.opt(i))
-            planMsgs.put(JSONObject().put("role", "user").put("content", effPrompt + PLANNING_INSTRUCTION))
+            planMsgs.put(chatUserMessage(effPrompt + PLANNING_INSTRUCTION))
             val maxPlanRounds = minOf(6, subSettings.orchestratorCycles.coerceIn(1, 20))
             synchronized(ctx) { ctx.thoughtAcc.append("[规划] ") }
             var pr = 0
@@ -825,6 +945,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                         val e = o.optJSONObject("error")
                         e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
                     }.getOrNull().orEmpty().ifEmpty { err.trim() }
+                    // fail() 已统一处理 runs.remove/save/turn 失败态，这里直接返回不再走正常收尾
                     fail(session, "OpenAI 接口失败：HTTP $pcode ${errText.take(200)}")
                     return
                 }
@@ -840,11 +961,13 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                         }
                         val line = reader.readLine() ?: break
                         val d = parseOpenAiSseLine(line) ?: continue
-                        if (d.promptTokens > 0 || d.completionTokens > 0 || d.totalTokens > 0) {
-                            promptTokens += d.promptTokens
-                            completionTokens += d.completionTokens
-                            totalTokens += d.totalTokens
+                        if (d.errorMessage.isNotEmpty()) {
+                            fail(session, "服务端错误：" + d.errorMessage.take(300))
+                            return
                         }
+                        if (d.promptTokens > 0) promptTokens = d.promptTokens
+                        if (d.completionTokens > 0) completionTokens = d.completionTokens
+                        if (d.totalTokens > 0) totalTokens = d.totalTokens
                         if (d.done) break
                         val now = System.currentTimeMillis()
                         if (d.reasoning.isNotEmpty()) {
@@ -871,7 +994,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                         for (tc in d.toolCalls) {
                             val acc = pToolAcc.getOrPut(tc.index) { OpenAiToolAcc() }
                             if (tc.id.isNotEmpty()) acc.id = tc.id
-                            if (tc.name.isNotEmpty()) acc.name.append(tc.name)
+                            if (tc.name.isNotEmpty() && acc.name.isEmpty()) acc.name.append(tc.name)
                             if (tc.argumentsChunk.isNotEmpty()) acc.args.append(tc.argumentsChunk)
                             appended = true
                         }
@@ -880,6 +1003,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 } finally {
                     runCatching { reader.close() }
                     runCatching { pc.disconnect() }
+                    if (ctx.activeConn === pc) ctx.activeConn = null
                     conn = null
                 }
                 if (ctx.cancelRequested) {
@@ -889,8 +1013,34 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 val calls = pToolAcc.values.filter { it.name.isNotBlank() }
                 val handoff = calls.firstOrNull { it.name.toString() == HANDOFF_TOOL_NAME }
                 if (handoff != null) {
-                    plan = parseHandoffPlan(handoff.args.toString())
-                    break
+                    val parsedPlan = parseHandoffPlan(handoff.args.toString())
+                    if (parsedPlan.isNotBlank()) {
+                        plan = parsedPlan
+                        break
+                    }
+                    // plan 为空：回填参数错误并继续规划（最多 maxPlanRounds 轮）
+                    val toolCallsArr = JSONArray()
+                    val prepared = calls.mapIndexed { i, acc ->
+                        val id = acc.id.ifBlank { "call_plan_${pr}_$i" }
+                        val name = acc.name.toString()
+                        val args = acc.args.toString().ifBlank { "{}" }
+                        toolCallsArr.put(
+                            JSONObject().put("id", id).put("type", "function")
+                                .put("function", JSONObject().put("name", name).put("arguments", args)),
+                        )
+                        Triple(id, name, args)
+                    }
+                    planMsgs.put(JSONObject().put("role", "assistant").put("content", "").put("tool_calls", toolCallsArr))
+                    for ((id, name, _) in prepared) {
+                        val out = if (name == HANDOFF_TOOL_NAME) {
+                            "[ARG] plan 为空，请调用 handoff_to_executor 并在 plan 字段填写执行计划"
+                        } else {
+                            "[已忽略：仅规划阶段使用 handoff_to_executor]"
+                        }
+                        planMsgs.put(JSONObject().put("role", "tool").put("tool_call_id", id).put("content", out))
+                    }
+                    scheduleStreamFlush(session.id, ctx)
+                    continue
                 }
                 if (calls.isEmpty()) {
                     // 模型没调工具直接结束：把本轮正文当计划
@@ -913,7 +1063,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     planAssistant.put("reasoning_content", pRoundReasoning.toString())
                 }
                 planMsgs.put(planAssistant)
-                val planOutputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
+                val planOutputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared, READONLY_PLANNER_TOOLS + HANDOFF_TOOL_NAME)
                 for ((id, _, out) in planOutputs) {
                     planMsgs.put(JSONObject().put("role", "tool").put("tool_call_id", id).put("content", out))
                 }
@@ -930,6 +1080,9 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     planMsgs.put(JSONObject().put("role", "user").put("content", parts))
                 }
                 scheduleStreamFlush(session.id, ctx)
+            }
+            if (!cancelled && !ctx.cancelRequested && plan.isBlank() && pr >= maxPlanRounds) {
+                synchronized(ctx) { ctx.thoughtAcc.append("\n[规划阶段达到轮数上限，未收到执行计划，直接进入执行]") }
             }
             if (!cancelled && !ctx.cancelRequested && plan.isNotBlank()) {
                 // 把执行计划附在本轮用户输入末尾（重建最后一条 user，保留图片）
@@ -974,6 +1127,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     val e = o.optJSONObject("error")
                     e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
                 }.getOrNull().orEmpty().ifEmpty { err.trim() }
+                // fail() 已统一处理 runs.remove/save/turn 失败态，这里直接返回不再走正常收尾
                 fail(session, "OpenAI 接口失败：HTTP $code ${errText.take(200)}")
                 return
             }
@@ -989,11 +1143,13 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     }
                     val line = reader.readLine() ?: break
                     val d = parseOpenAiSseLine(line) ?: continue
-                    if (d.promptTokens > 0 || d.completionTokens > 0 || d.totalTokens > 0) {
-                        promptTokens += d.promptTokens
-                        completionTokens += d.completionTokens
-                        totalTokens += d.totalTokens
+                    if (d.errorMessage.isNotEmpty()) {
+                        fail(session, "服务端错误：" + d.errorMessage.take(300))
+                        return
                     }
+                    if (d.promptTokens > 0) promptTokens = d.promptTokens
+                    if (d.completionTokens > 0) completionTokens = d.completionTokens
+                    if (d.totalTokens > 0) totalTokens = d.totalTokens
                     if (d.done) break
                     val now = System.currentTimeMillis()
                     if (d.finishReason.isNotEmpty()) finishReason = d.finishReason
@@ -1020,7 +1176,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     for (tc in d.toolCalls) {
                         val acc = toolAcc.getOrPut(tc.index) { OpenAiToolAcc() }
                         if (tc.id.isNotEmpty()) acc.id = tc.id
-                        if (tc.name.isNotEmpty()) acc.name.append(tc.name)
+                        if (tc.name.isNotEmpty() && acc.name.isEmpty()) acc.name.append(tc.name)
                         if (tc.argumentsChunk.isNotEmpty()) acc.args.append(tc.argumentsChunk)
                         appended = true
                     }
@@ -1029,12 +1185,14 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             } finally {
                 runCatching { reader.close() }
                 runCatching { c.disconnect() }
+                if (ctx.activeConn === c) ctx.activeConn = null
                 conn = null
             }
             if (ctx.cancelRequested) {
                 cancelled = true
                 break
             }
+            if (finishReason.isNotEmpty()) lastFinishReason = finishReason
             val calls = toolAcc.values.filter { it.name.isNotBlank() }
             if (calls.isEmpty()) break
 
@@ -1054,7 +1212,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 roundAssistant.put("reasoning_content", roundReasoning.toString())
             }
             messages.put(roundAssistant)
-            val chatOutputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
+            val chatOutputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared, toolNamesOf(chatTools))
             for ((id, _, out) in chatOutputs) {
                 messages.put(
                     JSONObject().put("role", "tool").put("tool_call_id", id).put("content", out),
@@ -1081,12 +1239,15 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
         if (ctx.cancelRequested) {
             cancelled = true
         } else {
-            fail(session, "OpenAI 兼容请求失败：${t.message ?: t.javaClass.simpleName}")
+            val partial = synchronized(ctx) { ctx.acc.toString() }
+            val base = "OpenAI 兼容请求失败：${t.message ?: t.javaClass.simpleName}"
+            fail(session, if (partial.isNotEmpty()) "$base（已收到 ${partial.length} 字部分内容）" else base)
             return
         }
     } finally {
-        runCatching { conn?.disconnect() }
-        ctx.activeConn = null
+        val curConn = conn
+        runCatching { curConn?.disconnect() }
+        if (curConn != null && ctx.activeConn === curConn) ctx.activeConn = null
         runCatching {
             val logLine = "t=" + t0 +
                 " firstThoughtΔ=" + (if (firstThoughtAt > 0) firstThoughtAt - t0 else -1L) + "ms" +
@@ -1103,6 +1264,8 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
     }
 
     val wasCancelled = cancelled || ctx.cancelRequested
+    val finishHint = if (wasCancelled) null else finishReasonHint(lastFinishReason)
+    if (finishHint != null) synchronized(ctx) { ctx.thoughtAcc.append("\n[模型$finishHint]") }
     main.post {
         flushToolUpdates(session.id)
         runs.remove(session.id)
@@ -1146,7 +1309,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 session.id, ctx.index, old.copy(
                     text = clampStreamText(text),
                     thoughtText = clampStreamText(ctx.thoughtAcc.toString().trim()),
-                    meta = if (wasCancelled) "openai · 已停止" else "openai · 完成",
+                    meta = if (wasCancelled) "openai · 已停止" else if (finishHint == "输出被截断") "openai · 完成（输出被截断）" else "openai · 完成",
                     status = if (wasCancelled) RunStatus.CANCELLED else RunStatus.FINISHED,
                     snapshotRef = ctx.snapshotRef,
                     snapshotHost = ctx.snapshotHost,
@@ -1170,11 +1333,21 @@ private data class ProtoRoundResult(
     val callSignatures: List<String> = emptyList(),
 )
 
-private fun appendProtoImages(target: JSONArray, imageFiles: List<Pair<String, String>>, style: String) {
+private fun appendProtoImages(
+    target: JSONArray,
+    imageFiles: List<Pair<String, String>>,
+    style: String,
+    cache: MutableMap<String, ByteArray?>? = null,
+) {
     for ((path, mime) in imageFiles) {
-        val f = File(path)
-        if (!f.exists()) continue
-        val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
+        val bytes = if (cache != null) {
+            if (cache.containsKey(path)) cache[path]
+            else runCatching { File(path).readBytes() }.getOrNull().also { cache[path] = it }
+        } else {
+            val f = File(path)
+            if (!f.exists()) continue
+            runCatching { f.readBytes() }.getOrNull()
+        } ?: continue
         val b64 = encodeBase64NoWrap(bytes)
         when (style) {
             "responses" -> target.put(
@@ -1208,13 +1381,25 @@ internal fun AgySession.runProtocolCompat(
     } else prompt
     val effImages = if (visionOk) imageFiles else emptyList()
     val latch = CountDownLatch(1)
-    var snapshot: List<Turn> = emptyList()
+    val snapshotRef = java.util.concurrent.atomic.AtomicReference<List<Turn>>(emptyList())
     main.post {
-        snapshot = if (session.id == currentId) turns.toList() else session.turns.toList()
+        snapshotRef.set(if (session.id == currentId) turns.toList() else session.turns.toList())
         latch.countDown()
     }
-    latch.await(2, TimeUnit.SECONDS)
-    val hist = snapshot.dropLast(1).let { if (it.lastOrNull()?.role == Role.User) it.dropLast(1) else it }
+    if (!latch.await(2, TimeUnit.SECONDS)) {
+        fail(session, "读取会话历史超时，请重试")
+        return
+    }
+    val snapshot = snapshotRef.get()
+    val rawHist = snapshot.dropLast(1).let { if (it.lastOrNull()?.role == Role.User) it.dropLast(1) else it }
+    val hist = trimHistoryForBudget(rawHist)
+    val imgBytesCache = HashMap<String, ByteArray?>()
+    fun cachedImageBytes(p: String): ByteArray? {
+        if (imgBytesCache.containsKey(p)) return imgBytesCache[p]
+        val bytes = runCatching { File(p).readBytes() }.getOrNull()
+        imgBytesCache[p] = bytes
+        return bytes
+    }
     val parentHist = hist.filter { it.text.isNotBlank() }.map {
         (if (it.role == Role.User) "user" else "assistant") to it.text
     }
@@ -1240,11 +1425,11 @@ internal fun AgySession.runProtocolCompat(
                     val role = if (t.role == Role.User) "user" else "assistant"
                     val type = if (t.role == Role.User) "input_text" else "output_text"
                     val content = JSONArray().put(JSONObject().put("type", type).put("text", txt))
-                    appendProtoImages(content, histImagePairs(t), "responses")
+                    appendProtoImages(content, histImagePairs(t), "responses", imgBytesCache)
                     arr.put(JSONObject().put("role", role).put("content", content))
                 }
                 val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", text))
-                appendProtoImages(content, effImages, "responses")
+                appendProtoImages(content, effImages, "responses", imgBytesCache)
                 arr.put(JSONObject().put("role", "user").put("content", content))
             }
             ProviderProtocol.AnthropicMessages -> {
@@ -1252,14 +1437,14 @@ internal fun AgySession.runProtocolCompat(
                     val txt = historyTurnText(t, includeTools = idx >= toolStart)
                     if (txt.isBlank()) continue
                     val content = JSONArray().put(JSONObject().put("type", "text").put("text", txt))
-                    appendProtoImages(content, histImagePairs(t), "anthropic")
+                    appendProtoImages(content, histImagePairs(t), "anthropic", imgBytesCache)
                     arr.put(
                         JSONObject().put("role", if (t.role == Role.User) "user" else "assistant")
                             .put("content", content),
                     )
                 }
                 val content = JSONArray().put(JSONObject().put("type", "text").put("text", text))
-                appendProtoImages(content, effImages, "anthropic")
+                appendProtoImages(content, effImages, "anthropic", imgBytesCache)
                 arr.put(JSONObject().put("role", "user").put("content", content))
             }
             ProviderProtocol.Gemini -> {
@@ -1267,14 +1452,14 @@ internal fun AgySession.runProtocolCompat(
                     val txt = historyTurnText(t, includeTools = idx >= toolStart)
                     if (txt.isBlank()) continue
                     val parts = JSONArray().put(JSONObject().put("text", txt))
-                    appendProtoImages(parts, histImagePairs(t), "gemini")
+                    appendProtoImages(parts, histImagePairs(t), "gemini", imgBytesCache)
                     arr.put(
                         JSONObject().put("role", if (t.role == Role.User) "user" else "model")
                             .put("parts", parts),
                     )
                 }
                 val parts = JSONArray().put(JSONObject().put("text", text))
-                appendProtoImages(parts, effImages, "gemini")
+                appendProtoImages(parts, effImages, "gemini", imgBytesCache)
                 arr.put(JSONObject().put("role", "user").put("parts", parts))
             }
             else -> {}
@@ -1286,6 +1471,7 @@ internal fun AgySession.runProtocolCompat(
 
     // 工作模式 / 双阶段编排
     val subSettings = SubagentConfig.load(context)
+    val thinking = subSettings.thinking
     val workMode = WorkPrefs.mode(context)
     val orchOn = WorkPrefs.orchestrator(context) && workMode != WorkMode.Chat
     val chatTools = filterToolsForWorkMode(filterSubagentTool(OPENAI_TOOLS_JSON, subSettings.enabled), workMode)
@@ -1307,6 +1493,8 @@ internal fun AgySession.runProtocolCompat(
     var promptTokens = 0
     var completionTokens = 0
     var totalTokens = 0
+    var failed = false
+    var lastFinishReason = ""
 
     // 发一次请求 + 读 SSE 并收集 toolCalls；返回 null 表示已取消 / 出错（fail 已处理）
     fun protoRound(
@@ -1328,21 +1516,38 @@ internal fun AgySession.runProtocolCompat(
                     body.put("include", JSONArray().put("reasoning.encrypted_content"))
                 }
             }
-            ProviderProtocol.AnthropicMessages -> body
-                .put("model", cfg.model)
-                .put("max_tokens", 8192)
-                .put("stream", true)
-                .put("messages", pl)
-            ProviderProtocol.Gemini -> body
-                .put("contents", pl)
-                .put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
+            ProviderProtocol.AnthropicMessages -> {
+                val baseMax = if (cfg.maxTokens > 0) cfg.maxTokens else 8192
+                body
+                    .put("model", cfg.model)
+                    .put("max_tokens", baseMax)
+                    .put("stream", true)
+                    .put("messages", pl)
+                if (thinking != "auto") {
+                    val budget = when (thinking) { "low" -> 1024; "medium" -> 4096; else -> 8192 }
+                    body.put("thinking", JSONObject().put("type", "enabled").put("budget_tokens", budget))
+                    body.put("max_tokens", maxOf(baseMax, budget + 4096))
+                }
+            }
+            ProviderProtocol.Gemini -> {
+                val baseMax = if (cfg.maxTokens > 0) cfg.maxTokens else 8192
+                body
+                    .put("contents", pl)
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", baseMax))
+            }
             else -> return null
         }
         if (toolsArr.length() > 0) {
             body.put("tools", toolsArr)
             if (protocol == ProviderProtocol.OpenAiResponses) body.put("tool_choice", "auto")
+            if (protocol == ProviderProtocol.Gemini) {
+                body.put(
+                    "toolConfig",
+                    JSONObject().put("functionCallingConfig", JSONObject().put("mode", "AUTO")),
+                )
+            }
         }
-        applyBackendParams(body, protocol, cfg)
+        applyBackendParams(body, protocol, cfg, protocol == ProviderProtocol.AnthropicMessages && thinking != "auto")
         val c = postProtoWithRetry(
             ctx,
             protoEndpoint(cfg.baseUrl, protocol, cfg.model),
@@ -1362,6 +1567,8 @@ internal fun AgySession.runProtocolCompat(
                 val e = o.optJSONObject("error")
                 e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
             }.getOrNull().orEmpty().ifEmpty { err.trim() }
+            failed = true
+            // fail() 已统一处理 runs.remove/save/turn 失败态，这里直接返回不再走正常收尾
             fail(session, "${protocol.label} 接口失败：HTTP $code ${errText.take(200)}")
             return null
         }
@@ -1369,6 +1576,8 @@ internal fun AgySession.runProtocolCompat(
         var finishReason = ""
         val roundThinking = StringBuilder()
         val roundThinkingSig = StringBuilder()
+        var geminiCallSeq = 0
+        var pendingToolSig = ""
         val reader = c.inputStream.bufferedReader()
         try {
             while (true) {
@@ -1380,14 +1589,19 @@ internal fun AgySession.runProtocolCompat(
                 val d = when (protocol) {
                     ProviderProtocol.OpenAiResponses -> parseResponsesSseLine(line)
                     ProviderProtocol.AnthropicMessages -> parseAnthropicSseLine(line)
-                    ProviderProtocol.Gemini -> parseGeminiSseLine(line)
+                    ProviderProtocol.Gemini -> parseGeminiSseLine(line, geminiCallSeq).also { delta ->
+                        if (delta != null) geminiCallSeq += delta.toolCalls.size
+                    }
                     else -> null
                 } ?: continue
-                if (d.promptTokens > 0 || d.completionTokens > 0 || d.totalTokens > 0) {
-                    promptTokens += d.promptTokens
-                    completionTokens += d.completionTokens
-                    totalTokens += d.totalTokens
+                if (d.errorMessage.isNotEmpty()) {
+                    failed = true
+                    fail(session, d.errorMessage.take(300))
+                    return null
                 }
+                if (d.promptTokens > 0) promptTokens = d.promptTokens
+                if (d.completionTokens > 0) completionTokens = d.completionTokens
+                if (d.totalTokens > 0) totalTokens = d.totalTokens
                 if (d.done) break
                 val now = System.currentTimeMillis()
                 if (d.finishReason.isNotEmpty()) finishReason = d.finishReason
@@ -1413,13 +1627,20 @@ internal fun AgySession.runProtocolCompat(
                 }
                 if (d.thinkingSignature.isNotEmpty()) {
                     roundThinkingSig.append(d.thinkingSignature)
+                    if (protocol == ProviderProtocol.Gemini) pendingToolSig = d.thinkingSignature
                 }
                 for (tc in d.toolCalls) {
                     val acc = toolAcc.getOrPut(tc.index) { OpenAiToolAcc() }
                     if (tc.id.isNotEmpty()) acc.id = tc.id
-                    if (tc.name.isNotEmpty()) acc.name.append(tc.name)
+                    if (tc.name.isNotEmpty() && acc.name.isEmpty()) acc.name.append(tc.name)
                     if (tc.argsChunk.isNotEmpty()) acc.args.append(tc.argsChunk)
-                    if (tc.thoughtSignature.isNotEmpty()) acc.sig = tc.thoughtSignature
+                    when {
+                        tc.thoughtSignature.isNotEmpty() -> acc.sig = tc.thoughtSignature
+                        protocol == ProviderProtocol.Gemini && pendingToolSig.isNotEmpty() && acc.sig.isEmpty() -> {
+                            acc.sig = pendingToolSig
+                            pendingToolSig = ""
+                        }
+                    }
                     appended = true
                 }
                 if (appended) scheduleStreamFlush(session.id, ctx)
@@ -1427,6 +1648,7 @@ internal fun AgySession.runProtocolCompat(
         } finally {
             runCatching { reader.close() }
             runCatching { c.disconnect() }
+            if (ctx.activeConn === c) ctx.activeConn = null
             conn = null
         }
         if (ctx.cancelRequested) {
@@ -1460,6 +1682,15 @@ internal fun AgySession.runProtocolCompat(
     ) {
         when (protocol) {
             ProviderProtocol.OpenAiResponses -> {
+                if (roundText.isNotBlank()) {
+                    pl.put(
+                        JSONObject().put("role", "assistant")
+                            .put(
+                                "content",
+                                JSONArray().put(JSONObject().put("type", "output_text").put("text", roundText)),
+                            ),
+                    )
+                }
                 for ((id, name, args) in prepared) {
                     pl.put(
                         JSONObject().put("type", "function_call")
@@ -1599,7 +1830,7 @@ internal fun AgySession.runProtocolCompat(
             val maxPlanRounds = minOf(6, subSettings.orchestratorCycles.coerceIn(1, 20))
             synchronized(ctx) { ctx.thoughtAcc.append("[规划] ") }
             var pr = 0
-            while (pr < maxPlanRounds) {
+            while (pr < maxPlanRounds && !failed) {
                 if (ctx.cancelRequested) {
                     cancelled = true
                     break
@@ -1617,8 +1848,30 @@ internal fun AgySession.runProtocolCompat(
                 val prepared = res.prepared
                 val handoff = prepared.firstOrNull { it.second == HANDOFF_TOOL_NAME }
                 if (handoff != null) {
-                    plan = parseHandoffPlan(handoff.third)
-                    break
+                    val parsedPlan = parseHandoffPlan(handoff.third)
+                    if (parsedPlan.isNotBlank()) {
+                        plan = parsedPlan
+                        break
+                    }
+                    appendAssistantCalls(
+                        planPayload,
+                        prepared,
+                        roundText.toString(),
+                        res.thinkingText,
+                        res.thinkingSignature,
+                        res.callSignatures,
+                    )
+                    val errOutputs = prepared.map { (id, name, _) ->
+                        val out = if (name == HANDOFF_TOOL_NAME) {
+                            "[ARG] plan 为空，请调用 handoff_to_executor 并在 plan 字段填写执行计划"
+                        } else {
+                            "[已忽略：仅规划阶段使用 handoff_to_executor]"
+                        }
+                        Triple(id, name, out)
+                    }
+                    appendToolOutputs(planPayload, errOutputs)
+                    scheduleStreamFlush(session.id, ctx)
+                    continue
                 }
                 if (prepared.isEmpty()) {
                     // 模型没调工具直接结束：把本轮正文当计划
@@ -1633,9 +1886,12 @@ internal fun AgySession.runProtocolCompat(
                     res.thinkingSignature,
                     res.callSignatures,
                 )
-                val outputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
+                val outputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared, READONLY_PLANNER_TOOLS + HANDOFF_TOOL_NAME)
                 appendToolOutputs(planPayload, outputs)
                 scheduleStreamFlush(session.id, ctx)
+            }
+            if (!cancelled && !ctx.cancelRequested && !failed && plan.isBlank() && pr >= maxPlanRounds) {
+                synchronized(ctx) { ctx.thoughtAcc.append("\n[规划阶段达到轮数上限，未收到执行计划，直接进入执行]") }
             }
             if (!cancelled && !ctx.cancelRequested && plan.isNotBlank()) {
                 // 把执行计划附在本轮用户输入末尾（重建最后一条 user，保留图片）
@@ -1644,7 +1900,7 @@ internal fun AgySession.runProtocolCompat(
         }
         var round = 0
         val maxRounds = if (orchOn) subSettings.orchestratorRounds.coerceIn(5, 60) else 5
-        while (round < maxRounds) {
+        while (round < maxRounds && !failed) {
             if (ctx.cancelRequested) {
                 cancelled = true
                 break
@@ -1661,6 +1917,7 @@ internal fun AgySession.runProtocolCompat(
             ) ?: break
             val prepared = res.prepared
             val finishReason = res.finishReason
+            if (finishReason.isNotEmpty()) lastFinishReason = finishReason
             if (prepared.isEmpty()) break
             appendAssistantCalls(
                 payload,
@@ -1670,7 +1927,7 @@ internal fun AgySession.runProtocolCompat(
                 res.thinkingSignature,
                 res.callSignatures,
             )
-            val outputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared)
+            val outputs = executeToolBatch(session.id, ctx, cfg, parentHist, prepared, toolNamesOf(chatTools))
             appendToolOutputs(payload, outputs)
             scheduleStreamFlush(session.id, ctx)
             android.util.Log.i("OpenAiCompat", "round $round tool calls=${prepared.size} finish=$finishReason")
@@ -1680,12 +1937,15 @@ internal fun AgySession.runProtocolCompat(
         if (ctx.cancelRequested) {
             cancelled = true
         } else {
-            fail(session, "${protocol.label} 请求失败：${t.message ?: t.javaClass.simpleName}")
+            val partial = synchronized(ctx) { ctx.acc.toString() }
+            val base = "${protocol.label} 请求失败：${t.message ?: t.javaClass.simpleName}"
+            fail(session, if (partial.isNotEmpty()) "$base（已收到 ${partial.length} 字部分内容）" else base)
             return
         }
     } finally {
-        runCatching { conn?.disconnect() }
-        ctx.activeConn = null
+        val curConn = conn
+        runCatching { curConn?.disconnect() }
+        if (curConn != null && ctx.activeConn === curConn) ctx.activeConn = null
         runCatching {
             val logLine = "t=" + t0 +
                 " firstThoughtΔ=" + (if (firstThoughtAt > 0) firstThoughtAt - t0 else -1L) + "ms" +
@@ -1701,7 +1961,10 @@ internal fun AgySession.runProtocolCompat(
         }
     }
 
+    if (failed) return
     val wasCancelled = cancelled || ctx.cancelRequested
+    val finishHint = if (wasCancelled) null else finishReasonHint(lastFinishReason)
+    if (finishHint != null) synchronized(ctx) { ctx.thoughtAcc.append("\n[模型$finishHint]") }
     main.post {
         flushToolUpdates(session.id)
         runs.remove(session.id)
@@ -1745,7 +2008,7 @@ internal fun AgySession.runProtocolCompat(
                 session.id, ctx.index, old.copy(
                     text = clampStreamText(text),
                     thoughtText = clampStreamText(ctx.thoughtAcc.toString().trim()),
-                    meta = if (wasCancelled) "openai · 已停止" else "openai · 完成",
+                    meta = if (wasCancelled) "openai · 已停止" else if (finishHint == "输出被截断") "openai · 完成（输出被截断）" else "openai · 完成",
                     status = if (wasCancelled) RunStatus.CANCELLED else RunStatus.FINISHED,
                     snapshotRef = ctx.snapshotRef,
                     snapshotHost = ctx.snapshotHost,
