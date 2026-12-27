@@ -7,6 +7,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,7 +98,7 @@ private val DrawerExpandSizeSpec = spring<IntSize>(dampingRatio = 1f, stiffness 
 @Composable
 fun DrawerContent(
     s: AgySession,
-    backdrop: CouiBackdrop,
+    backdrop: CouiBackdrop?,
     onPick: (Session) -> Unit,
     onDelete: (Session) -> Unit,
     onRename: (Session) -> Unit,
@@ -161,24 +162,33 @@ fun DrawerContent(
                 .fillMaxSize()
                 .clip(drawerShape),
         ) {
-            // 来源层：玻璃底 + 列表（listBackdrop 从这里采样）
+            // 来源层：玻璃底 + 列表（有 backdrop 时 listBackdrop 从这里采样）
             Box(
                 Modifier
                     .fillMaxSize()
-                    .couiBackdrop(listBackdrop),
+                    .then(if (backdrop != null) Modifier.couiBackdrop(listBackdrop) else Modifier),
             ) {
-                // 抽屉底不画实色：取整页 backdrop 做高斯模糊，再盖一层半透明 surface；
-                // 页面内容从抽屉底下透出来是糊的。
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .drawCouiBackdrop(
-                            backdrop = backdrop,
-                            shape = { drawerShape },
-                            effects = { blur(blurRadiusPx) },
-                            onDrawSurface = { drawRect(glassTint) },
-                        ),
-                )
+                if (backdrop != null) {
+                    // 抽屉底不画实色：取整页 backdrop 做高斯模糊，再盖一层半透明 surface；
+                    // 页面内容从抽屉底下透出来是糊的。
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .drawCouiBackdrop(
+                                backdrop = backdrop,
+                                shape = { drawerShape },
+                                effects = { blur(blurRadiusPx) },
+                                onDrawSurface = { drawRect(glassTint) },
+                            ),
+                    )
+                } else {
+                    // 无 backdrop：不再逐帧录屏/玻璃采样，改不透明实色底保证文字可读
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .background(if (dark) Color(0xF21E1E1E) else cs.surface.copy(alpha = 0.97f)),
+                    )
+                }
                 LazyColumn(
                     Modifier
                         .fillMaxSize()
@@ -308,50 +318,57 @@ fun DrawerContent(
                 }
             }
 
-            // 顶栏（新对话 + 搜索）：跟聊天页顶栏同一套 COUI TopAppBarSurface 渐进模糊
+            // 顶栏（新对话 + 搜索）：有 backdrop 时跟聊天页顶栏同一套 COUI TopAppBarSurface 渐进模糊
+            val drawerHeader: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+                    Button(
+                        text = "新对话",
+                        style = CouiButtonStyle.Primary,
+                        onClick = onNew,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+                            .height(44.dp),
+                    )
+
+                    SearchBar(
+                        state = searchBarState,
+                        query = query,
+                        onQueryChange = { query = it },
+                        onExpandedChange = { expanded ->
+                            searchExpanded = expanded
+                            if (!expanded) query = ""
+                        },
+                        placeholder = "搜索会话",
+                        cancelText = "取消",
+                        clearDescription = "清空搜索",
+                        backdrop = searchBackdrop,
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+
+                }
+            }
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .onSizeChanged { headerHeightPx = it.height },
             ) {
-                // tint 用 Color.Transparent：抽屉底是半透明白玻璃（cs.surface），若用
-                // cs.background 压色，栏底与下方玻璃之间会露出一道灰白分界（色差）。
-                TopAppBarSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    backdrop = listBackdrop,
-                    gradientColor = Color.Transparent,
-                    useCouiBlur = true,
-                    dark = dark,
-                ) {
-                    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
-                        Button(
-                            text = "新对话",
-                            style = CouiButtonStyle.Primary,
-                            onClick = onNew,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
-                                .height(44.dp),
-                        )
-
-                        SearchBar(
-                            state = searchBarState,
-                            query = query,
-                            onQueryChange = { query = it },
-                            onExpandedChange = { expanded ->
-                                searchExpanded = expanded
-                                if (!expanded) query = ""
-                            },
-                            placeholder = "搜索会话",
-                            cancelText = "取消",
-                            clearDescription = "清空搜索",
-                            backdrop = searchBackdrop,
-                        )
-
-                        Spacer(Modifier.height(6.dp))
-
-                    }
+                if (backdrop != null) {
+                    // tint 用 Color.Transparent：抽屉底是半透明白玻璃（cs.surface），若用
+                    // cs.background 压色，栏底与下方玻璃之间会露出一道灰白分界（色差）。
+                    TopAppBarSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        backdrop = listBackdrop,
+                        gradientColor = Color.Transparent,
+                        useCouiBlur = true,
+                        dark = dark,
+                        content = drawerHeader,
+                    )
+                } else {
+                    // 无 backdrop：不建离屏采样层，顶栏内容直接铺在抽屉实色底上
+                    Box(Modifier.fillMaxWidth()) { drawerHeader() }
                 }
             }
 
@@ -452,33 +469,35 @@ fun DrawerContent(
             // 卡片上方的渐进模糊带：贴在底栏顶边（Divider）之上，顶部清晰、向下渐强到满糊。
             // 不再用翻转的 TopAppBarSurface（方向在真机上出过反例），改成「满模糊层 + 垂直 alpha 遮罩」：
             // 遮罩顶部透明 → 露出下面清晰列表；底部不透明 → 只剩模糊层；统一是上清下糊。
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .offset { IntOffset(0, -footerHeightPx) }
-                    .fillMaxWidth()
-                    .height(DrawerBottomBlur),
-            ) {
+            if (backdrop != null) {
                 Box(
                     Modifier
-                        .matchParentSize()
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawCouiBackdrop(
-                            backdrop = listBackdrop,
-                            shape = { RectangleShape },
-                            effects = { blur(blurRadiusPx) },
-                        )
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    1f to Color.Black,
-                                ),
-                                blendMode = BlendMode.DstIn,
+                        .align(Alignment.BottomCenter)
+                        .offset { IntOffset(0, -footerHeightPx) }
+                        .fillMaxWidth()
+                        .height(DrawerBottomBlur),
+                ) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawCouiBackdrop(
+                                backdrop = listBackdrop,
+                                shape = { RectangleShape },
+                                effects = { blur(blurRadiusPx) },
                             )
-                        },
-                )
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        1f to Color.Black,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            },
+                    )
+                }
             }
 
                 if (showAccountPicker && savedAccounts.isNotEmpty()) {

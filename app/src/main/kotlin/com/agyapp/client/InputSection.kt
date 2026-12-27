@@ -8,7 +8,6 @@ import android.net.Uri
 import android.view.Surface
 import android.provider.OpenableColumns
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -52,7 +51,6 @@ import androidx.compose.foundation.text.input.clearText
 import com.itos.coui.icon.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,8 +96,6 @@ import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.motion.couiScaleVisibility
 import com.itos.coui.motion.rememberCouiScaleVisibility
-import com.itos.coui.motion.couiTouchMotion
-import com.itos.coui.motion.rememberCouiTouchMotion
 import com.itos.coui.motion.couiPressMotion
 import com.itos.coui.motion.rememberCouiPressMotion
 import com.itos.coui.shape.CouiCapsuleShape
@@ -389,10 +385,10 @@ internal fun Modifier.pressBounce(onClick: () -> Unit): Modifier = composed {
 
 @Composable
 internal fun DrawerPanelLayer(
-    drawerProgress: Animatable<Float, *>,
+    drawerValue: Float,
     panelWidthPx: Float,
     s: AgySession,
-    backdrop: CouiBackdrop,
+    backdrop: CouiBackdrop? = null,
     onPick: (Session) -> Unit,
     onDelete: (Session) -> Unit,
     onRename: (Session) -> Unit,
@@ -402,41 +398,31 @@ internal fun DrawerPanelLayer(
     onOpenFavorites: () -> Unit = {},
     onClose: () -> Unit,
 ) {
-    val visible by remember {
-        derivedStateOf { drawerProgress.value > 0.005f }
-    }
-    // Eta 式侧滑平移：面板放在根 Box 最底层，只画面板本身；
-    // 页面层在上层随 drawerProgress 右移/缩小/圆角+压暗，遮罩与返回键由页面层负责。
-    if (visible) {
-        // COUI 触摸形变：拖动抽屉时面板跟手位移并轻微拉伸，松手用弹簧回弹
-        val touch = rememberCouiTouchMotion(expanded = true)
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(0.77f)
-                .widthIn(max = 328.dp)
-                .padding(end = 8.dp)
-                .graphicsLayer {
-                    translationX = (drawerProgress.value - 1f) * panelWidthPx + touch.translationX.value
-                    translationY = touch.translationY.value * 0.25f
-                    scaleX = touch.scaleX.value
-                    scaleY = touch.scaleY.value
-                }
-                .couiTouchMotion(touch, expanded = true),
-        ) {
-            DrawerContent(
-                s = s,
-                backdrop = backdrop,
-                onPick = onPick,
-                onDelete = onDelete,
-                onRename = onRename,
-                onFork = onFork,
-                onNew = onNew,
-                onSettings = onSettings,
-                onOpenFavorites = onOpenFavorites,
-                onClose = onClose,
-            )
-        }
+    // 常驻组合（预热）：drawerValue=0 时整块移到屏外，拖动/展开不重建子树；
+    // 页面层在上层随进度右移 + 压暗，遮罩与返回键由页面层负责。
+    Box(
+        Modifier
+            .fillMaxHeight()
+            .fillMaxWidth(0.77f)
+            .widthIn(max = 328.dp)
+            .padding(end = 8.dp)
+            .graphicsLayer {
+                translationX = (drawerValue - 1f) * panelWidthPx
+                alpha = if (drawerValue > 0.001f) 1f else 0f
+            },
+    ) {
+        DrawerContent(
+            s = s,
+            backdrop = backdrop,
+            onPick = onPick,
+            onDelete = onDelete,
+            onRename = onRename,
+            onFork = onFork,
+            onNew = onNew,
+            onSettings = onSettings,
+            onOpenFavorites = onOpenFavorites,
+            onClose = onClose,
+        )
     }
 }
 

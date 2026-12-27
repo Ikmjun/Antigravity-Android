@@ -66,7 +66,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -87,11 +88,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.compose.runtime.snapshotFlow
@@ -110,10 +115,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -579,13 +581,18 @@ fun AgyScreen(
         val density = LocalDensity.current
         val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
         val drawerPanelWidthPx = with(density) { (screenWidthDp * 0.76f).coerceAtMost(320.dp).toPx() }
-        val drawerProgress = remember { Animatable(0f) }
-        LaunchedEffect(drawerOpen) {
-            drawerProgress.animateTo(
+        // 唯一进度来源（0..1）：拖动时同步写，松手只由这一条动画回弹
+        var drawerValue by remember { mutableFloatStateOf(0f) }
+        var drawerKick by remember { mutableIntStateOf(0) }
+        val drawerAnim = remember { Animatable(0f) }
+        LaunchedEffect(drawerOpen, drawerKick) {
+            drawerAnim.snapTo(drawerValue)
+            drawerAnim.animateTo(
                 targetValue = if (drawerOpen) 1f else 0f,
                 // COUI 面板位移规范（response 0.4）
                 animationSpec = CouiMotion.SheetSpring,
-            )
+            ) { drawerValue = value }
+            drawerValue = if (drawerOpen) 1f else 0f
         }
 
         CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
@@ -594,50 +601,59 @@ fun AgyScreen(
                 .fillMaxSize()
                 // 侧滑抽屉（0.3 版样式）：整页横向跟手拖拽，打开/关闭都可拖；纵向滑动交给列表
                 .pointerInput(drawerPanelWidthPx) {
-                    var dragAcc = 0f
-                    var baseProgress = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            dragAcc = 0f
-                            baseProgress = drawerProgress.value.coerceIn(0f, 1f)
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            dragAcc += dragAmount
-                            val next = (baseProgress + dragAcc / drawerPanelWidthPx).coerceIn(0f, 1f)
-                            scope.launch { drawerProgress.snapTo(next) }
-                        },
-                        onDragEnd = {
+                    val touchSlop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val baseProgress = drawerValue.coerceIn(0f, 1f)
+                        var dragAcc = 0f
+                        var maxDy = 0f
+                        var decided = false
+                        var dragging = false
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val pc = change.positionChange()
+                            dragAcc += pc.x
+                            maxDy = maxOf(maxDy, kotlin.math.abs(pc.y))
+                            if (!decided) {
+                                val absDx = kotlin.math.abs(dragAcc)
+                                // 纵向先过阈值：让给列表滚动，不拦截
+                                if (maxDy > touchSlop && maxDy > absDx) break
+                                if (absDx > touchSlop && absDx > maxDy * 1.05f) {
+                                    decided = true
+                                    dragging = true
+                                }
+                            }
+                            if (dragging) {
+                                change.consume()
+                                drawerValue = (baseProgress + dragAcc / drawerPanelWidthPx).coerceIn(0f, 1f)
+                            }
+                        }
+                        if (dragging) {
                             val targetOpen = if (dragAcc > drawerPanelWidthPx * 0.18f) true
                                 else if (dragAcc < -drawerPanelWidthPx * 0.18f) false
-                                else drawerProgress.value > 0.35f
+                                else drawerValue > 0.35f
+                            val changed = drawerOpen != targetOpen
                             drawerOpen = targetOpen
-                            scope.launch {
-                                drawerProgress.animateTo(if (targetOpen) 1f else 0f, animationSpec = CouiMotion.SheetSpring)
-                            }
-                        },
-                        onDragCancel = {
-                            val targetOpen = drawerProgress.value > 0.35f
-                            drawerOpen = targetOpen
-                            scope.launch {
-                                drawerProgress.animateTo(if (targetOpen) 1f else 0f, animationSpec = CouiMotion.SheetSpring)
-                            }
-                        },
-                    )
+                            // drawerOpen 值没变时（如关闭态小拖回弹）也要重放回弹动画
+                            if (!changed) drawerKick++
+                        }
+                    }
                 },
         ) {
             // 页面整体的采样源：给「回到最新」按钮和顶部 toast 胶囊采背景
             val pageBackdrop = rememberCouiBackdrop()
             // 抽屉可见性：控制底层抽屉面板与页面压暗层是否组合
-            val drawerVisible by remember { derivedStateOf { drawerProgress.value > 0.005f } }
+            val drawerVisible by remember { derivedStateOf { drawerValue > 0.005f } }
             // 抽屉开着时按返回键应该先收起抽屉，而不是直接退出整个应用
             BackHandler(enabled = drawerVisible) { drawerOpen = false }
             // 底层：抽屉面板（不含遮罩），页面层压在它上面
             DrawerPanelLayer(
-                drawerProgress = drawerProgress,
+                drawerValue = drawerValue,
                 panelWidthPx = drawerPanelWidthPx,
                 s = s,
-                backdrop = pageBackdrop,
+                backdrop = null,
                 onPick = { s.select(it.id); drawerOpen = false },
                 onDelete = { overlays.deleteTarget = it },
                 onRename = { overlays.renameTarget = it },
@@ -651,26 +667,14 @@ fun AgyScreen(
                 onOpenFavorites = { drawerOpen = false; subPage = "favcards" },
                 onClose = { drawerOpen = false },
             )
-            // 页面层（Eta 式侧滑平移）：抽屉进度驱动整页右移 + 等比缩小 + 圆角 + 投影；
-            // 压暗与点击关闭也放在页面层内，跟着页面一起缩放/圆角，只压暗页面不压底层抽屉
-            // 露出整个抽屉面板：缩放 0.92 后页面左边缘在 0.04*W，再平移使左边缘落到面板右沿
-            val pageWidthPx = with(density) { screenWidthDp.toPx() }
-            val pageShiftPx = maxOf(
-                drawerPanelWidthPx - pageWidthPx * 0.04f,
-                pageWidthPx * 0.60f,
-            )
+            // 页面层只做平移：左边缘正好落到抽屉面板右沿，露出整块面板
+            // 压暗与点击关闭也放在页面层内，只压暗页面不压底层抽屉
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val p = drawerProgress.value.coerceIn(0f, 1f)
-                        translationX = p * pageShiftPx
-                        scaleX = 1f - 0.08f * p
-                        scaleY = 1f - 0.08f * p
-                        shadowElevation = 24.dp.toPx() * p
-                        shape = if (p > 0.001f) RoundedCornerShape(24.dp * p) else RectangleShape
-                        clip = p > 0.001f
-                        transformOrigin = TransformOrigin.Center
+                        val p = drawerValue.coerceIn(0f, 1f)
+                        translationX = p * drawerPanelWidthPx
                     },
             ) {
             Scaffold(
@@ -1255,7 +1259,7 @@ fun AgyScreen(
                         Modifier
                             .matchParentSize()
                             .drawBehind {
-                                val p = drawerProgress.value.coerceIn(0f, 1f)
+                                val p = drawerValue.coerceIn(0f, 1f)
                                 drawRect(Color.Black, alpha = p * 0.32f)
                             }
                             .pointerInput(Unit) { detectTapGestures { drawerOpen = false } },
