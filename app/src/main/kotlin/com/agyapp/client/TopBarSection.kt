@@ -125,8 +125,9 @@ internal fun ChatTopBarSection(
                     )
                 }
             }
-            // #232：搜索入口不再绑在 backdropEnabled 上（抽屉拖动时也能搜），只保留 SDK 门槛
-            if (Build.VERSION.SDK_INT >= 34) {
+            // COUI 搜索/按钮组依赖 TopAppBarSurface 提供的 LocalCouiToolbarOverlay 作用域；
+            // 抽屉打开/拖动时（backdropEnabled=false）走纯 Box 分支没有该作用域，组合即抛 IllegalStateException。
+            if (backdropEnabled && Build.VERSION.SDK_INT >= 34) {
                 var searchExpanded by remember { mutableStateOf(false) }
                 var searchQuery by remember { mutableStateOf("") }
                 var focusPending by remember { mutableStateOf(false) }
