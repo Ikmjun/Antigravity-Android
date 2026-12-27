@@ -47,7 +47,7 @@ internal object ChatErrorPresenter {
         Rule(Regex("(?i)individual quota|quota reached|quota exceeded|insufficient_quota|rate limit"), ChatErrorKind.Quota),
         Rule(Regex("(?i)content safety|blocked by (content|safety)"), ChatErrorKind.ContentSafety),
         Rule(Regex("(?i)retries exhausted"), ChatErrorKind.RetriesExhausted),
-        Rule(Regex("(?i)network issue|unable to connect|connection (reset|refused|closed)|no internet|offline"), ChatErrorKind.Network),
+        Rule(Regex("(?i)network issue|unable to connect|connection (reset|refused|closed)|no internet|offline|can't reach|check your network|workspace routing"), ChatErrorKind.Network),
         Rule(Regex("(?i)unauthori[sz]ed|401|not signed in|credential|token (expired|invalid)|re-?login"), ChatErrorKind.Auth),
         Rule(Regex("(?i)timed? ?out|timeout"), ChatErrorKind.Timeout),
     )

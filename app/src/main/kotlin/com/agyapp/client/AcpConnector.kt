@@ -628,11 +628,20 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             .put("cwd", cwdPath)
             .put("additionalDirectories", extra)
             .put("mcpServers", mcpArray)
+        val prefs = context.getSharedPreferences("agy", 0)
+        val loadFallbackKey = "acp_load_fallback_${spec.id}"
+        val loadFallbackStreakKey = "acp_load_fallback_streak_${spec.id}"
         // 这个 ACP 会话是否被另一个 App 实例（主版 / 自改版）占着：占着就别去 load，直接新建
         var sidCandidate = storedSid
         if (sidCandidate != null && SessionLease.heldByOther(spec.id, sidCandidate)) {
             android.util.Log.w("agy", "[ACP.lease] ${spec.id}/${sidCandidate} 被其它实例占用，改新建会话")
             main.post { acpState = "会话被其它实例占用，已新建" }
+            sidCandidate = null
+        }
+        // 该后端连续因 session/load 失败回退过：会话恢复直接新建，不再先等一次注定失败的 load
+        if (sidCandidate != null && prefs.getBoolean(loadFallbackKey, false)) {
+            android.util.Log.w("agy", "[ACP.load.skip] ${spec.id}: 曾连续 load 失败，直接新建会话")
+            main.post { acpState = "原会话无法载入，已新建会话" }
             sidCandidate = null
         }
         val method = if (sidCandidate != null) "session/load" else "session/new"
@@ -669,13 +678,15 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
             return null
         }
-        // load 失败统一在这里兜底，按错误类型分两种处理（详见 loadFailurePlan）：
+        // load 失败统一在这里兜底，按错误类型分处理（详见 loadFailurePlan）：
         //  - "占用型"（thread_active_writer / in use by another client）：先清掉我们自己的残留 ACP 进程，
         //    再 load 一次；还失败才新建。这类错误清进程后通常能救回来，直接新建会白丢上下文。
-        //  - "超时"（timeout / timed out）：保留原会话指针，本轮失败返回 null，下轮重试 load。
+        //  - "超时"（timeout / timed out）与认证类：保留原会话指针，本轮失败返回 null，下轮重试 load。
         //  - "查无此会话"（no rollout found / Session not found / 进程退出）：直接新建。
+        //  - "服务端内部错误"（Internal error / -32603）：先等 800ms 重试一次 load，仍失败就回退新建会话，
+        //    不能永远停在「已保留原会话」（codex-acp 对无法 resume 的 thread 返回 Internal error）。
         if (method == "session/load" && resp?.optJSONObject("result") == null) {
-            val loadErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
+            var loadErr = resp?.optJSONObject("error")?.optString("message").orEmpty()
             val plan = loadFailurePlan(loadErr)
             android.util.Log.w("agy", "[ACP.load.err] ${spec.id}: '$loadErr' -> ${plan.name}")
             if (plan == LoadFailurePlan.RETRY_AFTER_CLEANUP) {
@@ -685,23 +696,59 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
                 if (ensureClient()) {
                     val retry = rpc("session/load", base, sessionTimeout)
                     if (retry?.optJSONObject("result") != null) resp = retry
+                    else if (retry != null) {
+                        resp = retry
+                        retry.optJSONObject("error")?.optString("message")?.takeIf { it.isNotEmpty() }?.let { loadErr = it }
+                    }
                 }
             }
-            if (resp?.optJSONObject("result") == null && plan == LoadFailurePlan.KEEP) {
-                lastSessionFailure = "读取会话超时：session/load 未完成" +
-                    (if (loadErr.isNotEmpty()) "（$loadErr）" else "") + "，稍后再试（已保留原会话）"
-                main.post { acpState = "读取会话超时（已保留原会话）" }
-                if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
-                return null
+            if (resp?.optJSONObject("result") == null && plan == LoadFailurePlan.RETRY_THEN_REBUILD) {
+                android.util.Log.w("agy", "[ACP.load.retry] ${spec.id}: '$loadErr'，800ms 后重试一次 session/load")
+                runCatching { Thread.sleep(800) }
+                val retry = rpc("session/load", base, sessionTimeout)
+                if (retry?.optJSONObject("result") != null) resp = retry
+                else if (retry != null) {
+                    resp = retry
+                    retry.optJSONObject("error")?.optString("message")?.takeIf { it.isNotEmpty() }?.let { loadErr = it }
+                }
             }
-            if (resp?.optJSONObject("result") == null) {
+            if (resp?.optJSONObject("result") != null) {
+                // load 成功：清掉连续失败计数
+                prefs.edit().putInt(loadFallbackStreakKey, 0).apply()
+            } else {
+                val latestPlan = loadFailurePlan(loadErr)
+                if (latestPlan == LoadFailurePlan.KEEP) {
+                    val lower = loadErr.lowercase()
+                    val isTimeout = lower.contains("timeout") || lower.contains("timed out") || lower.contains("超时")
+                    val isAuth = lower.contains("auth") || lower.contains("401")
+                    val brief = loadErr.take(120).ifEmpty { "无错误信息" }
+                    lastSessionFailure = when {
+                        isTimeout -> "读取会话超时：session/load 未完成" +
+                            (if (loadErr.isNotEmpty()) "（$brief）" else "") + "，稍后再试（已保留原会话）"
+                        isAuth -> "会话载入失败：session/load 需要重新登录（$brief），已保留原会话，登录后再试"
+                        else -> "会话载入失败：session/load 未完成（$brief），稍后再试（已保留原会话）"
+                    }
+                    main.post { acpState = if (isTimeout) "读取会话超时（已保留原会话）" else "会话载入失败（已保留原会话）" }
+                    if (models.isEmpty() && spec.id == Backends.DEFAULT_ID) ioPool.execute { runCatching { loadModels() } }
+                    return null
+                }
                 // 只清掉「当前后端」这一条死指针，别的后端存的会话 id 不动
                 session.backendSessions = session.backendSessions - spec.id
                 if (session.agyId == sidCandidate) session.agyId = null
                 acpSessions.remove(session.id)
                 runCatching { save() }
                 base.remove("sessionId")
-                main.post { acpState = "原会话已失效，已重建" }
+                sidCandidate = null
+                // 连续 load 失败记忆：同后端连续回退 2 次后，以后会话恢复直接 session/new
+                val streak = prefs.getInt(loadFallbackStreakKey, 0) + 1
+                val ed = prefs.edit().putInt(loadFallbackStreakKey, streak)
+                if (streak >= 2) ed.putBoolean(loadFallbackKey, true)
+                ed.apply()
+                val brief = loadErr.take(120).ifEmpty { "未知错误" }
+                val note = if (plan == LoadFailurePlan.RETRY_THEN_REBUILD) "原会话无法载入（$brief），已新建会话继续"
+                else "原会话已失效（$brief），已新建会话"
+                android.util.Log.w("agy", "[ACP.load.rebuild] ${spec.id}: $note (streak=$streak)")
+                main.post { acpState = note }
                 resp = rpc("session/new", base, sessionTimeout)
             }
         }
@@ -889,13 +936,16 @@ internal fun AgySession.acpQuotaStatus(specId: String = "codex", timeoutMs: Long
 
 /** session/load 失败后的处置方式。 */
 internal enum class LoadFailurePlan {
-    /** 「查无此会话」：no rollout / not found / 超时 / 进程退出 → 直接新建，重试没意义 */
+    /** 「查无此会话」：no rollout / not found / 进程退出 → 直接新建，重试没意义 */
     REBUILD,
+
+    /** 「服务端内部错误」：Internal error / -32603 / unexpected → 800ms 后重试一次 session/load，仍失败就回退新建会话 */
+    RETRY_THEN_REBUILD,
 
     /** 「会话被占用」：thread_active_writer 等 → 清掉我们自己的残留 ACP 进程后重试一次 */
     RETRY_AFTER_CLEANUP,
 
-    /** 「超时/无响应」：会话可能只是冷启动慢 → 保留原会话指针，本轮失败返回 null，下轮重试 load */
+    /** 「超时 / 认证 / 未知」：会话可能只是冷启动慢、凭据待修正 → 保留原会话指针，本轮失败返回 null，下轮重试 load */
     KEEP,
 }
 
@@ -938,9 +988,15 @@ internal fun loadFailurePlan(err: String): LoadFailurePlan {
     if (busy) return LoadFailurePlan.RETRY_AFTER_CLEANUP
     // #116 认证类错误保留原会话指针，别当「会话不存在」重建
     if (e.contains("auth") || e.contains("unauthorized") || e.contains("401")) return LoadFailurePlan.KEEP
-    // 只有明确的「查无此会话」才重建
+    // 只有明确的「查无此会话」才直接重建
     val notFound = e.contains("not found") || e.contains("no rollout") || e.contains("does not exist")
-    return if (notFound) LoadFailurePlan.REBUILD else LoadFailurePlan.KEEP
+    if (notFound) return LoadFailurePlan.REBUILD
+    // 服务端内部错误（codex-acp 对无法 resume 的 thread 返回 Internal error / JSON-RPC -32603）：
+    // 先重试一次 session/load，仍失败就回退新建会话——归到 KEEP 会永远卡在「已保留原会话」
+    val internal = e.contains("internal error") || e.contains("internal server error") ||
+        e.contains("-32603") || e.contains("unexpected")
+    if (internal) return LoadFailurePlan.RETRY_THEN_REBUILD
+    return LoadFailurePlan.KEEP
 }
 
 /**
