@@ -405,3 +405,24 @@ internal fun responsesIncludeReasoning(model: String): Boolean {
     if (m.contains("gpt-5") || m.contains("gpt-6")) return true
     return Regex("(^|[^a-z0-9])o[134]([^a-z0-9]|$)").containsMatchIn(m)
 }
+
+/** 本地估算 token 数：CJK 字符按 1 字≈1 token，其余非空白字符按 4 字符≈1 token（向上取整）。 */
+internal fun estimateTokens(text: String): Int {
+    if (text.isEmpty()) return 0
+    var cjk = 0
+    var other = 0
+    for (ch in text) {
+        if (ch.isWhitespace()) continue
+        if (isCjkChar(ch)) cjk++ else other++
+    }
+    return cjk + (other + 3) / 4
+}
+
+private fun isCjkChar(ch: Char): Boolean =
+    ch in '\u4E00'..'\u9FFF' ||
+        ch in '\u3400'..'\u4DBF' ||
+        ch in '\uF900'..'\uFAFF' ||
+        ch in '\u3000'..'\u303F' ||
+        ch in '\uFF00'..'\uFFEF' ||
+        ch in '\u3040'..'\u30FF' ||
+        ch in '\uAC00'..'\uD7AF'

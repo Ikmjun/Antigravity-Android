@@ -120,6 +120,10 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
+    lint {
+        abortOnError = false
+    }
+
     sourceSets {
         getByName("main") {
             java.srcDirs("src/main/java", "src/main/kotlin")

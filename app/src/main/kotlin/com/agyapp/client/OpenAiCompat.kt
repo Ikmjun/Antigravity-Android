@@ -1113,7 +1113,13 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
             releaseVirtualDisplayIfIdle()
         }
         val text = ctx.acc.toString()
-        val finalTokens = if (totalTokens > 0) totalTokens else promptTokens + completionTokens
+        val thought = ctx.thoughtAcc.toString()
+        val usageTotal = if (totalTokens > 0) totalTokens else promptTokens + completionTokens
+        val estimatedPrompt = estimateTokens(effPrompt)
+        val estimatedCompletion = estimateTokens(text) + estimateTokens(thought)
+        val finalTokens = if (usageTotal > 0) usageTotal else estimatedPrompt + estimatedCompletion
+        val recordedPromptTokens = if (promptTokens > 0) promptTokens else if (usageTotal == 0) estimatedPrompt else 0
+        val recordedCompletionTokens = if (completionTokens > 0) completionTokens else if (usageTotal == 0) estimatedCompletion else 0
         runCatching {
             UsageStats.record(
                 context,
@@ -1125,8 +1131,8 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     elapsedMs = System.currentTimeMillis() - t0,
                     promptChars = effPrompt.length,
                     replyChars = text.length,
-                    promptTokens = promptTokens,
-                    completionTokens = completionTokens,
+                    promptTokens = recordedPromptTokens,
+                    completionTokens = recordedCompletionTokens,
                     totalTokens = finalTokens,
                 ),
             )
@@ -1706,7 +1712,13 @@ internal fun AgySession.runProtocolCompat(
             releaseVirtualDisplayIfIdle()
         }
         val text = ctx.acc.toString()
-        val finalTokens = if (totalTokens > 0) totalTokens else promptTokens + completionTokens
+        val thought = ctx.thoughtAcc.toString()
+        val usageTotal = if (totalTokens > 0) totalTokens else promptTokens + completionTokens
+        val estimatedPrompt = estimateTokens(effPrompt)
+        val estimatedCompletion = estimateTokens(text) + estimateTokens(thought)
+        val finalTokens = if (usageTotal > 0) usageTotal else estimatedPrompt + estimatedCompletion
+        val recordedPromptTokens = if (promptTokens > 0) promptTokens else if (usageTotal == 0) estimatedPrompt else 0
+        val recordedCompletionTokens = if (completionTokens > 0) completionTokens else if (usageTotal == 0) estimatedCompletion else 0
         runCatching {
             UsageStats.record(
                 context,
@@ -1718,8 +1730,8 @@ internal fun AgySession.runProtocolCompat(
                     elapsedMs = System.currentTimeMillis() - t0,
                     promptChars = effPrompt.length,
                     replyChars = text.length,
-                    promptTokens = promptTokens,
-                    completionTokens = completionTokens,
+                    promptTokens = recordedPromptTokens,
+                    completionTokens = recordedCompletionTokens,
                     totalTokens = finalTokens,
                 ),
             )

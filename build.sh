@@ -40,10 +40,12 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 
 # --- Gradle ---
 if [ -z "${GRADLE_BIN:-}" ]; then
-  if command -v gradle >/dev/null 2>&1; then
+  if [ -x "$SCRIPT_DIR/gradlew" ]; then
+    GRADLE_BIN="$SCRIPT_DIR/gradlew"
+  elif command -v gradle >/dev/null 2>&1; then
     GRADLE_BIN=$(command -v gradle)
   else
-    for cand in /opt/gradle-9.6.0/bin/gradle /opt/gradle-9.5.1/bin/gradle "$HOME/.gradle/wrapper/dists"; do
+    for cand in /opt/gradle-9.6.0/bin/gradle /opt/gradle-9.5.1/bin/gradle; do
       if [ -x "$cand" ]; then GRADLE_BIN="$cand"; break; fi
     done
   fi

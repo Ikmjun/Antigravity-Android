@@ -1,5 +1,7 @@
 package com.agyapp.client
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -561,6 +563,36 @@ private fun DrawerSessionRow(
     val deleteIcon = CouiIcons.Outlined.Delete
     val dangerColor = CouiDestructive
     var tagTarget by remember { mutableStateOf<Session?>(null) }
+    var exportDone by remember { mutableStateOf<SessionExport?>(null) }
+    var safPending by remember { mutableStateOf<SessionExport?>(null) }
+    val safLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val pending = safPending
+        safPending = null
+        if (uri != null && pending != null) {
+            val res = exportSessionToUri(ctx, uri, pending)
+            Toast.makeText(
+                ctx,
+                res.fold(
+                    onSuccess = { "已另存为 $it" },
+                    onFailure = { "另存为失败: ${it.message}" },
+                ),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    fun exportToDownloads(format: String) {
+        val res = runCatching {
+            val ex = buildSessionExport(item, format)
+            writeBytesToDownloads(ctx, ex.fileName, ex.mime, ex.bytes)
+            ex
+        }
+        res.fold(
+            onSuccess = { ex -> exportDone = ex },
+            onFailure = { e ->
+                Toast.makeText(ctx, "导出失败: ${e.message}", Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
     val isCurrentSession = item.id == s.currentId
     val menuItems = remember(
         item.id, item.pinned, item.archived, busy, isCurrentSession,
@@ -656,54 +688,14 @@ private fun DrawerSessionRow(
                                 "archive" -> s.toggleArchiveSession(item.id)
                                 "rename" -> onRename(item)
                                 "fork" -> onFork(item)
-                                "export_md" -> {
-                                    val res = exportSessionToFile(ctx, item, asMarkdown = true)
-                                    Toast.makeText(
-                                        ctx,
-                                        res.fold(
-                                            onSuccess = { "已导出到 $it" },
-                                            onFailure = { "导出失败: ${it.message}" },
-                                        ),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
+                                "export_md" -> exportToDownloads("md")
                                 "tags" -> tagTarget = item
                                 "compact" -> s.compactContext { msg ->
                                     Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                                 }
-                                "export_json" -> {
-                                    val res = exportSessionStructured(ctx, item, asHtml = false)
-                                    Toast.makeText(
-                                        ctx,
-                                        res.fold(
-                                            onSuccess = { "已导出到 $it" },
-                                            onFailure = { "导出失败: ${it.message}" },
-                                        ),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                                "export_html" -> {
-                                    val res = exportSessionStructured(ctx, item, asHtml = true)
-                                    Toast.makeText(
-                                        ctx,
-                                        res.fold(
-                                            onSuccess = { "已导出到 $it" },
-                                            onFailure = { "导出失败: ${it.message}" },
-                                        ),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                                "export_txt" -> {
-                                    val res = exportSessionToFile(ctx, item, asMarkdown = false)
-                                    Toast.makeText(
-                                        ctx,
-                                        res.fold(
-                                            onSuccess = { "已导出到 $it" },
-                                            onFailure = { "导出失败: ${it.message}" },
-                                        ),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
+                                "export_json" -> exportToDownloads("json")
+                                "export_html" -> exportToDownloads("html")
+                                "export_txt" -> exportToDownloads("txt")
                                 "delete" -> onDelete(item)
                             }
                         },
@@ -713,6 +705,29 @@ private fun DrawerSessionRow(
         },
         onClick = { onPick(item) },
     )
+    exportDone?.let { ex ->
+        Dialog(
+            onDismissRequest = { exportDone = null },
+            title = "已保存到下载目录",
+            dismissAction = CouiDialogAction("好", onClick = { exportDone = null }),
+            confirmAction = CouiDialogAction(
+                text = "另存为…",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    safPending = ex
+                    exportDone = null
+                    safLauncher.launch(ex.fileName)
+                },
+            ),
+        ) {
+            Text(
+                text = ex.fileName,
+                kind = CouiTextKind.ItemSummary,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
+        }
+    }
     tagTarget?.let { target ->
         var draft by remember(target.id) { mutableStateOf(target.tags.joinToString("，")) }
         Dialog(

@@ -11,6 +11,32 @@ import java.net.URL
  */
 internal data class ProtoProbeResult(val protocol: ProviderProtocol?, val detail: String)
 
+/** 协议探测缓存条目（prefs "agy" 中存 "ProtocolName|timestamp"）。 */
+internal data class ProbeCacheEntry(val protocol: ProviderProtocol, val savedAtMs: Long)
+
+internal const val PROBE_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000
+
+internal fun protoProbeCacheKey(baseUrl: String, model: String): String =
+    "proto_probe_" + Integer.toHexString("${baseUrl.trim().trimEnd('/')}|${model.trim()}".hashCode())
+
+internal fun formatProbeCache(protocol: ProviderProtocol, savedAtMs: Long): String =
+    "${protocol.name}|$savedAtMs"
+
+internal fun parseProbeCache(raw: String?): ProbeCacheEntry? {
+    if (raw.isNullOrBlank()) return null
+    val parts = raw.split('|')
+    if (parts.size != 2) return null
+    val proto = ProviderProtocol.values().firstOrNull { it.name == parts[0] } ?: return null
+    val ts = parts[1].toLongOrNull() ?: return null
+    return ProbeCacheEntry(proto, ts)
+}
+
+internal fun isProbeCacheFresh(
+    savedAtMs: Long,
+    nowMs: Long,
+    ttlMs: Long = PROBE_CACHE_TTL_MS,
+): Boolean = savedAtMs > 0 && nowMs >= savedAtMs && nowMs - savedAtMs <= ttlMs
+
 internal fun probeProtocolOrder(): List<ProviderProtocol> = listOf(
     ProviderProtocol.OpenAiChat,
     ProviderProtocol.OpenAiResponses,

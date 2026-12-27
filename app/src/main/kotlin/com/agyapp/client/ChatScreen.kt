@@ -703,6 +703,7 @@ fun AgyScreen(
                             modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
                             count = multiSelected.size,
                             dark = dark,
+                            backdropEnabled = topBarBackdropEnabled,
                             onCancel = {
                                 multiSelect = false
                                 multiSelected.clear()

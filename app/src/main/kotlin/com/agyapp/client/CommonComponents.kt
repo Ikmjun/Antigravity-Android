@@ -2,6 +2,7 @@ package com.agyapp.client
 import com.itos.coui.shape.CouiShape
 
 import android.content.Context
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.content.ContentValues
@@ -119,59 +120,82 @@ internal fun writeBytesToDownloads(ctx: Context, displayName: String, mime: Stri
     return displayName
 }
 
-/** 导出会话为 Markdown 或纯文本文件到系统下载目录。 */
-fun exportSessionToFile(ctx: Context, session: Session, asMarkdown: Boolean): Result<String> = runCatching {
+/** 会话导出内容（文件名、MIME 与字节），供「下载目录」与 SAF「另存为」共用。 */
+internal data class SessionExport(val fileName: String, val mime: String, val bytes: ByteArray)
+
+/**
+ * 构造会话导出内容（纯函数）。[format] 取 md / txt / json / html。
+ */
+internal fun buildSessionExport(session: Session, format: String): SessionExport {
     val safeTitle = session.title.ifBlank { "未命名会话" }
         .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
         .take(28)
     val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-    val ext = if (asMarkdown) "md" else "txt"
-    val fileName = "FoldAgy_${safeTitle}_$ts.$ext"
-    val sb = StringBuilder()
-    if (asMarkdown) {
-        sb.append("# ").append(session.title.ifBlank { "未命名会话" }).append("\n\n")
-    } else {
-        sb.append(session.title.ifBlank { "未命名会话" }).append("\n").append("=".repeat(24)).append("\n\n")
-    }
-    session.turns.forEach { t ->
-        val roleLabel = if (t.role == Role.User) "用户" else "FoldAgy"
-        if (asMarkdown) {
-            sb.append("## ").append(roleLabel).append("\n\n")
-            sb.append(t.text.trim()).append("\n\n")
-            if (t.tools.isNotEmpty()) {
-                sb.append("<details><summary>工具调用 (${t.tools.size})</summary>\n\n")
-                t.tools.forEach { c ->
-                    sb.append("- **").append(c.name).append("**: `").append(c.detail).append("`\n")
-                }
-                sb.append("\n</details>\n\n")
+    return when (format) {
+        "md", "txt" -> {
+            val asMarkdown = format == "md"
+            val ext = if (asMarkdown) "md" else "txt"
+            val sb = StringBuilder()
+            if (asMarkdown) {
+                sb.append("# ").append(session.title.ifBlank { "未命名会话" }).append("\n\n")
+            } else {
+                sb.append(session.title.ifBlank { "未命名会话" }).append("\n").append("=".repeat(24)).append("\n\n")
             }
-        } else {
-            sb.append("[").append(roleLabel).append("]\n")
-            sb.append(t.text.trim()).append("\n\n")
+            session.turns.forEach { t ->
+                val roleLabel = if (t.role == Role.User) "用户" else "FoldAgy"
+                if (asMarkdown) {
+                    sb.append("## ").append(roleLabel).append("\n\n")
+                    sb.append(t.text.trim()).append("\n\n")
+                    if (t.tools.isNotEmpty()) {
+                        sb.append("<details><summary>工具调用 (${t.tools.size})</summary>\n\n")
+                        t.tools.forEach { c ->
+                            sb.append("- **").append(c.name).append("**: `").append(c.detail).append("`\n")
+                        }
+                        sb.append("\n</details>\n\n")
+                    }
+                } else {
+                    sb.append("[").append(roleLabel).append("]\n")
+                    sb.append(t.text.trim()).append("\n\n")
+                }
+            }
+            SessionExport(
+                "FoldAgy_${safeTitle}_$ts.$ext",
+                if (asMarkdown) "text/markdown" else "text/plain",
+                sb.toString().toByteArray(Charsets.UTF_8),
+            )
         }
+        "html", "json" -> {
+            val asHtml = format == "html"
+            val ext = if (asHtml) "html" else "json"
+            SessionExport(
+                "FoldAgy_${safeTitle}_$ts.$ext",
+                if (asHtml) "text/html" else "application/json",
+                (if (asHtml) exportSessionHtml(session) else exportSessionJson(session)).toByteArray(Charsets.UTF_8),
+            )
+        }
+        else -> error("不支持的导出格式: $format")
     }
-    writeBytesToDownloads(
-        ctx,
-        fileName,
-        if (asMarkdown) "text/markdown" else "text/plain",
-        sb.toString().toByteArray(Charsets.UTF_8),
-    )
+}
+
+/** 将已构造的导出内容通过 SAF 目标 URI 写入用户选择的位置。 */
+internal fun exportSessionToUri(ctx: Context, uri: Uri, export: SessionExport): Result<String> = runCatching {
+    ctx.contentResolver.openOutputStream(uri)?.use { out ->
+        out.write(export.bytes)
+        out.flush()
+    } ?: error("无法写入所选位置")
+    export.fileName
+}
+
+/** 导出会话为 Markdown 或纯文本文件到系统下载目录。 */
+fun exportSessionToFile(ctx: Context, session: Session, asMarkdown: Boolean): Result<String> = runCatching {
+    val export = buildSessionExport(session, if (asMarkdown) "md" else "txt")
+    writeBytesToDownloads(ctx, export.fileName, export.mime, export.bytes)
 }
 
 /** 导出会话为 JSON 或 HTML 文件到系统下载目录。 */
 fun exportSessionStructured(ctx: Context, session: Session, asHtml: Boolean): Result<String> = runCatching {
-    val safeTitle = session.title.ifBlank { "未命名会话" }
-        .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
-        .take(28)
-    val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-    val ext = if (asHtml) "html" else "json"
-    val fileName = "FoldAgy_${safeTitle}_$ts.$ext"
-    writeBytesToDownloads(
-        ctx,
-        fileName,
-        if (asHtml) "text/html" else "application/json",
-        (if (asHtml) exportSessionHtml(session) else exportSessionJson(session)).toByteArray(Charsets.UTF_8),
-    )
+    val export = buildSessionExport(session, if (asHtml) "html" else "json")
+    writeBytesToDownloads(ctx, export.fileName, export.mime, export.bytes)
 }
 
 /**

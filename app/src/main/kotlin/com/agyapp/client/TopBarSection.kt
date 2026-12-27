@@ -226,18 +226,12 @@ internal fun MultiSelectTopBarSection(
     modifier: Modifier = Modifier,
     count: Int,
     dark: Boolean,
+    backdropEnabled: Boolean = true,
     onCopy: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    TopAppBarSurface(
-        modifier = modifier.fillMaxWidth(),
-        gradientColor = cs.background,
-        fadeHeight = 120.dp,
-        bottomExtension = 16.dp,
-        useCouiBlur = true,
-        dark = dark,
-    ) {
+    val barContent: @Composable () -> Unit = {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -274,6 +268,22 @@ internal fun MultiSelectTopBarSection(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
+    }
+    if (backdropEnabled) {
+        TopAppBarSurface(
+            modifier = modifier.fillMaxWidth(),
+            gradientColor = cs.background,
+            fadeHeight = 120.dp,
+            bottomExtension = 16.dp,
+            useCouiBlur = true,
+            dark = dark,
+        ) { barContent() }
+    } else {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .background(cs.background),
+        ) { barContent() }
     }
 }
 

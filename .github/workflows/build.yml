@@ -58,7 +58,7 @@ jobs:
             echo "no AGY_KEYSTORE_B64 secret; falling back to debug signing"
           fi
 
-      # 仓库里的 gradle.properties 指向了本机 arm64 的 aapt2（tools/bin/aapt2），
+      # 仓库里的 gradle.properties 可能指向本机 arm64 的 aapt2（tools/bin/aapt2），
       # 在 x86-64 的 runner 上不存在。这里用 -P 覆盖为空，让 AGP 使用 maven 自带的 aapt2。
       - name: Create local.properties
         run: |
@@ -66,13 +66,16 @@ jobs:
           echo "android.aapt2FromMavenOverride=" >> local.properties
 
       - name: Run unit tests
-        run: sh build.sh --max-workers=1 testDebugUnitTest --stacktrace
+        run: ./gradlew testDebugUnitTest --no-daemon --no-configuration-cache -Pandroid.aapt2FromMavenOverride= --stacktrace
+
+      - name: Run lint
+        run: ./gradlew :app:lintDebug --no-daemon --no-configuration-cache -Pandroid.aapt2FromMavenOverride= --stacktrace
 
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --no-configuration-cache -Pandroid.aapt2FromMavenOverride= --stacktrace
+        run: ./gradlew assembleDebug --no-daemon --no-configuration-cache -Pandroid.aapt2FromMavenOverride= --stacktrace
 
       - name: Build fast APK
-        run: gradle assembleFast --no-daemon --no-configuration-cache -Pandroid.aapt2FromMavenOverride= --stacktrace
+        run: ./gradlew assembleFast --no-daemon --no-configuration-cache -Pandroid.aapt2FromMavenOverride= --stacktrace
 
       - name: Prepare release files
         run: |

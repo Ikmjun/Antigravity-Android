@@ -792,35 +792,52 @@ private fun ProviderConfigDialog(
                     modifier = Modifier
                         .clip(CouiShape(6.dp, 3f))
                         .clickable(enabled = !probing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty()) {
-                            probing = true
                             val base = p.baseUrl.trim()
                             val apiKey = key.trim()
                             val modelName = model.trim()
-                            Thread {
-                                val r = runCatching {
-                                    probeFirstProtocol(
-                                        base, apiKey, modelName,
-                                        openConn = { s.openHttpConnection(it) },
-                                    )
+                            val sp = ctx.getSharedPreferences("agy", 0)
+                            val cacheKey = protoProbeCacheKey(base, modelName)
+                            val cached = parseProbeCache(sp.getString(cacheKey, null))
+                            if (cached != null && isProbeCacheFresh(cached.savedAtMs, System.currentTimeMillis())) {
+                                val msg = when (cached.protocol) {
+                                    p.protocol -> "探测结果（缓存）：${cached.protocol.label} 可用"
+                                    else -> "探测结果（缓存）：${cached.protocol.label} 可用（当前为 ${p.protocol.label}，可在编辑提供商中切换）"
                                 }
-                                Handler(Looper.getMainLooper()).post {
-                                    probing = false
-                                    val res = r.getOrNull()
-                                    val msg = when {
-                                        res == null -> "探测失败：${r.exceptionOrNull()?.message ?: "未知错误"}"
-                                        res.protocol == null -> "都不可用：${res.detail}"
-                                        res.protocol == p.protocol -> "探测结果：${res.protocol.label} 可用"
-                                        else -> "探测结果：${res.protocol.label} 可用（当前为 ${p.protocol.label}，可在编辑提供商中切换）"
+                                toast(msg, long = true)
+                            } else {
+                                probing = true
+                                Thread {
+                                    val r = runCatching {
+                                        probeFirstProtocol(
+                                            base, apiKey, modelName,
+                                            openConn = { s.openHttpConnection(it) },
+                                        )
                                     }
-                                    toast(msg, long = true)
-                                }
-                            }.apply { isDaemon = true }.start()
+                                    Handler(Looper.getMainLooper()).post {
+                                        probing = false
+                                        val res = r.getOrNull()
+                                        if (res?.protocol != null) {
+                                            sp.edit().putString(
+                                                cacheKey,
+                                                formatProbeCache(res.protocol, System.currentTimeMillis()),
+                                            ).apply()
+                                        }
+                                        val msg = when {
+                                            res == null -> "探测失败：${r.exceptionOrNull()?.message ?: "未知错误"}"
+                                            res.protocol == null -> "都不可用：${res.detail}"
+                                            res.protocol == p.protocol -> "探测结果：${res.protocol.label} 可用"
+                                            else -> "探测结果：${res.protocol.label} 可用（当前为 ${p.protocol.label}，可在编辑提供商中切换）"
+                                        }
+                                        toast(msg, long = true)
+                                    }
+                                }.apply { isDaemon = true }.start()
+                            }
                         }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                 )
             }
             Text(
-                text = "探测会向接口发一次极小真实请求，可能计入少量费用",
+                text = "探测会向接口发一次极小的真实请求（可能计入少量费用）；成功后结果缓存 7 天，再次点击直接显示",
                 kind = CouiTextKind.GroupFooter,
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
