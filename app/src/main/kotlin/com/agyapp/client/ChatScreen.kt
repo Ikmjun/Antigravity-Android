@@ -109,6 +109,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -623,6 +628,46 @@ fun AgyScreen(
         ) {
             // 页面整体的采样源：给「回到最新」按钮和顶部 toast 胶囊采背景
             val pageBackdrop = rememberCouiBackdrop()
+            // 抽屉可见性：控制底层抽屉面板与页面压暗层是否组合
+            val drawerVisible by remember { derivedStateOf { drawerProgress.value > 0.005f } }
+            // 抽屉开着时按返回键应该先收起抽屉，而不是直接退出整个应用
+            BackHandler(enabled = drawerVisible) { drawerOpen = false }
+            // 底层：抽屉面板（不含遮罩），页面层压在它上面
+            DrawerPanelLayer(
+                drawerProgress = drawerProgress,
+                panelWidthPx = drawerPanelWidthPx,
+                s = s,
+                backdrop = pageBackdrop,
+                onPick = { s.select(it.id); drawerOpen = false },
+                onDelete = { overlays.deleteTarget = it },
+                onRename = { overlays.renameTarget = it },
+                onFork = { target ->
+                    if (target.id != s.currentId) s.select(target.id)
+                    s.forkCurrent()
+                    drawerOpen = false
+                },
+                onNew = { s.newSession(); drawerOpen = false },
+                onSettings = { drawerOpen = false; onOpenSettings() },
+                onOpenFavorites = { drawerOpen = false; subPage = "favcards" },
+                onClose = { drawerOpen = false },
+            )
+            // 页面层（Eta 式侧滑平移）：抽屉进度驱动整页右移 + 等比缩小 + 圆角 + 投影；
+            // 压暗与点击关闭也放在页面层内，跟着页面一起缩放/圆角，只压暗页面不压底层抽屉
+            val pageShiftPx = with(density) { screenWidthDp.toPx() } * 0.30f
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = drawerProgress.value.coerceIn(0f, 1f)
+                        translationX = p * pageShiftPx
+                        scaleX = 1f - 0.08f * p
+                        scaleY = 1f - 0.08f * p
+                        shadowElevation = 24.dp.toPx() * p
+                        shape = if (p > 0.001f) RoundedCornerShape(24.dp * p) else RectangleShape
+                        clip = p > 0.001f
+                        transformOrigin = TransformOrigin.Center
+                    },
+            ) {
             Scaffold(
                 // 键盘只顶起底栏输入框：IME 占位不再加在整个 Scaffold 上，正文视口与滚动位置不变
                 modifier = Modifier
@@ -1199,6 +1244,19 @@ fun AgyScreen(
                     }
                 }
             }
+                // 页面层内的压暗 + 点击关闭层
+                if (drawerVisible) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .drawBehind {
+                                val p = drawerProgress.value.coerceIn(0f, 1f)
+                                drawRect(Color.Black, alpha = p * 0.32f)
+                            }
+                            .pointerInput(Unit) { detectTapGestures { drawerOpen = false } },
+                    )
+                }
+            }
 
             pendingLink?.let { link ->
                 Dialog(
@@ -1228,9 +1286,6 @@ fun AgyScreen(
                 actions = actions,
                 searchVisible = searchVisible,
                 modelPickerState = modelPickerState,
-                drawerProgress = drawerProgress,
-                drawerPanelWidthPx = drawerPanelWidthPx,
-                pageBackdrop = pageBackdrop,
                 copy = copy,
                 onToast = { showToast(it) },
                 onDismissDrawer = { drawerOpen = false },

@@ -175,9 +175,6 @@ internal fun ChatOverlayHost(
     actions: ChatActions,
     searchVisible: MutableState<Boolean>,
     modelPickerState: MutableState<Boolean>,
-    drawerProgress: Animatable<Float, AnimationVector1D>,
-    drawerPanelWidthPx: Float,
-    pageBackdrop: CouiBackdrop,
     copy: (String) -> Unit,
     onToast: (String) -> Unit,
     onDismissDrawer: () -> Unit,
@@ -251,25 +248,6 @@ internal fun ChatOverlayHost(
                     s.pickModel(id)
                     modelPickerState.value = false
                 },
-            )
-
-            DrawerOverlay(
-                drawerProgress = drawerProgress,
-                panelWidthPx = drawerPanelWidthPx,
-                s = s,
-                backdrop = pageBackdrop,
-                onPick = { s.select(it.id); onDismissDrawer() },
-                onDelete = { state.deleteTarget = it },
-                onRename = { state.renameTarget = it },
-                onFork = { target ->
-                    if (target.id != s.currentId) s.select(target.id)
-                    s.forkCurrent()
-                    onDismissDrawer()
-                },
-                onNew = { s.newSession(); onDismissDrawer() },
-                onSettings = { onDismissDrawer(); onOpenSettings() },
-                onOpenFavorites = { onDismissDrawer(); onOpenFavorites() },
-                onClose = { onDismissDrawer() },
             )
 
             state.editTarget?.let { (idx, text) ->

@@ -388,7 +388,7 @@ internal fun Modifier.pressBounce(onClick: () -> Unit): Modifier = composed {
 }
 
 @Composable
-internal fun DrawerOverlay(
+internal fun DrawerPanelLayer(
     drawerProgress: Animatable<Float, *>,
     panelWidthPx: Float,
     s: AgySession,
@@ -405,19 +405,9 @@ internal fun DrawerOverlay(
     val visible by remember {
         derivedStateOf { drawerProgress.value > 0.005f }
     }
-    // 抽屉开着时按返回键应该先收起抽屉，而不是直接退出整个应用
-    BackHandler(enabled = visible) { onClose() }
+    // Eta 式侧滑平移：面板放在根 Box 最底层，只画面板本身；
+    // 页面层在上层随 drawerProgress 右移/缩小/圆角+压暗，遮罩与返回键由页面层负责。
     if (visible) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .drawBehind { drawRect(Color.Black, alpha = drawerProgress.value * 0.32f) }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onClose,
-                ),
-        )
         // COUI 触摸形变：拖动抽屉时面板跟手位移并轻微拉伸，松手用弹簧回弹
         val touch = rememberCouiTouchMotion(expanded = true)
         Box(
