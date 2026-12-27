@@ -58,9 +58,11 @@ internal fun ChatSearchSheet(
     visible: MutableState<Boolean>,
     session: Session?,
     onJump: (Int) -> Unit,
+    /** #231：顶栏搜索框已经输入的关键词带进面板。 */
+    initialQuery: String = "",
 ) {
     val cs = CouiTheme.colorScheme
-    var query by remember { mutableStateOf("") }
+    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     // 放到后台算：大会话正文有几 MB，边输入边在主线程扫会直接卡住输入法

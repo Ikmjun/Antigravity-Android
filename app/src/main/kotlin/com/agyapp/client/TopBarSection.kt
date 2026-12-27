@@ -25,6 +25,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
@@ -72,7 +76,7 @@ internal fun ChatTopBarSection(
     onNewSession: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenQuotaSheet: () -> Unit,
-    onOpenSearch: () -> Unit,
+    onOpenSearch: (String) -> Unit,
     /** 抽屉显示/拖动期间传 false：顶栏不采 backdrop、不画渐进模糊，退回纯色底。 */
     backdropEnabled: Boolean = true,
 ) {
@@ -109,7 +113,7 @@ internal fun ChatTopBarSection(
                             CouiMenuItem(onOpenTerminal, "打开终端", icon = CouiIcons.Outlined.Keyboard),
                             CouiMenuItem(
                                 onOpenQuotaSheet,
-                                "账号额度",
+                                if (quotaText.isNotBlank()) "账号额度 · $quotaText" else "账号额度",
                                 icon = CouiIcons.Filled.Wallet,
                                 dividerBefore = true,
                             ),
@@ -121,7 +125,8 @@ internal fun ChatTopBarSection(
                     )
                 }
             }
-            if (backdropEnabled && Build.VERSION.SDK_INT >= 34) {
+            // #232：搜索入口不再绑在 backdropEnabled 上（抽屉拖动时也能搜），只保留 SDK 门槛
+            if (Build.VERSION.SDK_INT >= 34) {
                 var searchExpanded by remember { mutableStateOf(false) }
                 var searchQuery by remember { mutableStateOf("") }
                 var focusPending by remember { mutableStateOf(false) }
@@ -130,6 +135,8 @@ internal fun ChatTopBarSection(
                 val closeSearch = {
                     searchExpanded = false
                     focusPending = false
+                    // #231：收起搜索清空输入，下次打开不带旧词
+                    searchQuery = ""
                     keyboard?.hide()
                     Unit
                 }
@@ -141,8 +148,10 @@ internal fun ChatTopBarSection(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
                     onSearch = {
+                        val q = searchQuery
                         closeSearch()
-                        onOpenSearch()
+                        // #231：顶栏输入的关键词带进搜索面板
+                        onOpenSearch(q)
                     },
                     placeholder = "搜索当前对话",
                     focusPending = focusPending,
@@ -150,7 +159,7 @@ internal fun ChatTopBarSection(
                     trailingIcon = {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .clip(CouiCapsuleShape)
                                 .clickable { closeSearch() },
                             contentAlignment = Alignment.Center,
@@ -240,15 +249,22 @@ internal fun MultiSelectTopBarSection(
                 .padding(horizontal = TopBarHorizontalPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "取消",
-                kind = CouiTextKind.ItemTitle,
-                color = cs.onSurfaceVariant,
+            // #233：48dp 触控区 + Button 语义
+            Box(
                 modifier = Modifier
+                    .height(48.dp)
                     .clip(CouiCapsuleShape)
                     .clickable { onCancel() }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+                    .semantics { role = Role.Button },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "取消",
+                    kind = CouiTextKind.ItemTitle,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
             Text(
                 text = "已选 $count 条",
                 kind = CouiTextKind.ItemTitle,
@@ -258,15 +274,21 @@ internal fun MultiSelectTopBarSection(
                     .padding(horizontal = 8.dp),
             )
             val canCopy = count > 0
-            Text(
-                text = "复制",
-                kind = CouiTextKind.ItemTitle,
-                color = if (canCopy) cs.accent else cs.onSurfaceVariant.copy(alpha = 0.45f),
+            Box(
                 modifier = Modifier
+                    .height(48.dp)
                     .clip(CouiCapsuleShape)
                     .clickable(enabled = canCopy) { onCopy() }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+                    .semantics { role = Role.Button },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "复制",
+                    kind = CouiTextKind.ItemTitle,
+                    color = if (canCopy) cs.accent else cs.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
         }
     }
     if (backdropEnabled) {
@@ -314,7 +336,7 @@ private fun ChatBarButton(
     } else {
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(48.dp)
                 .clip(CouiCapsuleShape)
                 .background(cs.surface.copy(alpha = 0.55f))
                 .clickable { onClick() },
@@ -346,6 +368,11 @@ private fun SessionPill(
             .clip(CouiCapsuleShape)
             .background(cs.surface.copy(alpha = 0.86f))
             .clickable { onClick() }
+            // #234：合并子节点语义，读屏念「标题，模型，切换模型」
+            .semantics(mergeDescendants = true) {
+                contentDescription = "${title.ifBlank { "新对话" }}，${modelName.ifBlank { "选择模型" }}，切换模型"
+                role = Role.Button
+            }
             .padding(horizontal = 18.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

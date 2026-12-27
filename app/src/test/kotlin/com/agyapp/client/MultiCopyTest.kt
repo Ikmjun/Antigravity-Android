@@ -13,7 +13,7 @@ class MultiCopyTest {
                 "助手" to " 你好，有什么可以帮你？ ",
             ),
         )
-        assertEquals("用户：你好\n\n助手：你好，有什么可以帮你？", text)
+        assertEquals("用户：你好\n\n助手： 你好，有什么可以帮你？", text)
     }
 
     @Test

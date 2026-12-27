@@ -169,7 +169,8 @@ private fun buildToolTimelineEntries(tools: List<ToolCall>): List<ToolTimelineEn
         }
         val count = j - i
         if (count >= 2) {
-            val key = "${i}_${title}"
+            // #238：key 用「组标题 + 首条调用的名字/摘要」，不掺下标，前面插入调用时展开状态不漂移
+            val key = "$title|${cur.name}|${cur.detail.take(64)}"
             val last = tools[j - 1]
             val sample = toolCompactDetail(last.name, last.detail)
             out.add(ToolTimelineEntry.Group(key, title, sample, (i until j).map { it to tools[it] }))
@@ -223,7 +224,8 @@ internal fun ToolTimelineItems(
     onCopy: (String) -> Unit,
     onToggle: (Int) -> Unit,
 ) {
-    val expandedGroups = remember(tools.size) { mutableStateMapOf<String, Boolean>() }
+    // #237：按 tools 列表身份记忆展开状态，避免只盯 size 时同长度替换串组
+    val expandedGroups = remember(tools) { mutableStateMapOf<String, Boolean>() }
     val entries = remember(tools) { buildToolTimelineEntries(tools) }
     Column {
         entries.forEachIndexed { index, entry ->
@@ -373,7 +375,8 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
         val capped = if (call.output.length > 20_000) call.output.take(20_000) else call.output
         displayOutputLines(capped)
     }
-    var outExpanded by remember(call.expanded, call.output) { mutableStateOf(false) }
+    // #239：输出展开状态按调用身份（名字+摘要）记忆，输出刷新不该把展开态冲掉
+    var outExpanded by remember(call.expanded, call.name, call.detail) { mutableStateOf(false) }
     var outFullScreen by remember(call.output) { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,

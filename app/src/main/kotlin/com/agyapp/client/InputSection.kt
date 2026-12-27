@@ -76,6 +76,10 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import com.itos.coui.effect.SpotlightPreset
 import com.itos.coui.effect.rememberCouiSpotlight
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.SolidColor
@@ -146,16 +150,23 @@ internal fun AgentChatQueueStrip(onStop: () -> Unit) {
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        Text(
-            text = "停止",
-            kind = CouiTextKind.GroupFooter,
-            color = errColor,
+        // #210：48dp 触控区 + 无障碍按钮语义
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
+                .height(48.dp)
                 .pressBounce { onStop() }
                 .clip(CouiShape(12.dp, 3f))
                 .background(errColor.copy(alpha = 0.14f))
-                .padding(horizontal = 10.dp, vertical = 3.dp),
-        )
+                .padding(horizontal = 12.dp)
+                .semantics { contentDescription = "停止任务"; role = Role.Button },
+        ) {
+            Text(
+                text = "停止",
+                kind = CouiTextKind.GroupFooter,
+                color = errColor,
+            )
+        }
     }
 }
 
@@ -163,7 +174,7 @@ internal fun AgentChatQueueStrip(onStop: () -> Unit) {
 @Composable
 internal fun EditDialog(initial: String, onCancel: () -> Unit, onConfirm: (String) -> Unit) {
     val cs = CouiTheme.colorScheme
-    var value by remember { mutableStateOf(initial) }
+    var value by remember(initial) { mutableStateOf(initial) }
     Dialog(
         onDismissRequest = onCancel,
         title = "编辑后重发",
@@ -194,10 +205,19 @@ internal fun EditDialog(initial: String, onCancel: () -> Unit, onConfirm: (Strin
 internal fun PendingThumb(uri: Uri, onRemove: () -> Unit) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
-    val bmp = remember(uri) {
-        runCatching {
-            ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
-        }.getOrNull()
+    // #202：缩略图解码挪到 IO 线程，并按 512px 长边做 inSampleSize 降采样，主线程不再解大图
+    val bmp by androidx.compose.runtime.produceState<Bitmap?>(null, uri) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val resolver = ctx.contentResolver
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+            }.getOrNull()
+        }
     }
     Box(Modifier.size(56.dp)) {
         val img = bmp
@@ -211,17 +231,29 @@ internal fun PendingThumb(uri: Uri, onRemove: () -> Unit) {
                     .clip(CouiShape(10.dp, 3f)),
             )
         }
-        Text(
-            text = "×",
-            kind = CouiTextKind.GroupFooter,
-            color = Color.White,
+        // #210：48dp 触控区 + 无障碍语义（视觉药丸仍保持原尺寸）
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .clip(CouiShape(8.dp, 3f))
-                .background(ThemeTokens.ScrimDark)
-                .clickable { onRemove() }
-                .padding(horizontal = 4.dp),
-        )
+                .size(48.dp)
+                .semantics { contentDescription = "移除附件"; role = Role.Button }
+                .clickable { onRemove() },
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(CouiShape(8.dp, 3f))
+                    .background(ThemeTokens.ScrimDark)
+                    .padding(horizontal = 4.dp),
+            ) {
+                Text(
+                    text = "×",
+                    kind = CouiTextKind.GroupFooter,
+                    color = Color.White,
+                )
+            }
+        }
     }
 }
 
@@ -234,7 +266,9 @@ internal fun TopToastCapsule(
 ) {
     val cs = CouiTheme.colorScheme
     var lastMessage by remember { mutableStateOf("") }
-    if (message != null) lastMessage = message
+    // #201：组合期不写 state —— 显示值直接取 message ?: lastMessage，记录推迟到 SideEffect
+    val shown = message ?: lastMessage
+    androidx.compose.runtime.SideEffect { if (message != null) lastMessage = message }
     // COUI 缩放显隐：出现时放大回弹+淡入，收起时向中心缩小+淡出
     val scaleVisibility = rememberCouiScaleVisibility(visible = message != null)
     if (scaleVisibility.isPresent) {
@@ -257,7 +291,7 @@ internal fun TopToastCapsule(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = lastMessage,
+                    text = shown,
                     kind = CouiTextKind.ItemValue,
                     color = cs.onSurface,
                     maxLines = 1,
@@ -274,7 +308,7 @@ internal fun TopToastCapsule(
                     .padding(horizontal = 16.dp, vertical = 9.dp),
             ) {
                 Text(
-                    text = lastMessage,
+                    text = shown,
                     kind = CouiTextKind.ItemValue,
                     color = cs.onSurface,
                     maxLines = 1,
@@ -370,6 +404,8 @@ internal fun submit(s: AgySession, state: TextFieldState, attachments: List<Uri>
  * 按压反馈：走 COUI 的 CouiPressMotion（形变 + 回弹用官方弹簧与触摸判定），
  * 不再自己 animateFloatAsState 到 0.95。全站 15 处调用点共用这一份实现。
  */
+// #208：composed{} 会在每个调用点生成一份 ModifierNodeElement（约 15 处调用），
+// 成本仅限组合期建节点、实测可接受，保持现状；要省的话得改成非 composed 的节点实现。
 internal fun Modifier.pressBounce(onClick: () -> Unit): Modifier = composed {
     val press = rememberCouiPressMotion()
     val interaction = remember { MutableInteractionSource() }
@@ -386,6 +422,7 @@ internal fun Modifier.pressBounce(onClick: () -> Unit): Modifier = composed {
 @Composable
 internal fun DrawerPanelLayer(
     drawerValue: Float,
+    visible: Boolean = true,
     panelWidthPx: Float,
     s: AgySession,
     backdrop: CouiBackdrop? = null,
@@ -418,6 +455,7 @@ internal fun DrawerPanelLayer(
     ) {
         DrawerContent(
             s = s,
+            visible = visible,
             backdrop = backdrop,
             onPick = onPick,
             onDelete = onDelete,
@@ -444,6 +482,16 @@ internal fun stripNextTag(text: String): String {
 
 internal val mdImagePathRe = Regex("""!\[[^\]]*]\(([^)]+)\)|file://([^\s)"'<>]+\.(?:png|jpg|jpeg|webp|gif))""", RegexOption.IGNORE_CASE)
 
+/** #205：路径存在性缓存 —— 流式输出每轮采样都会重跑 extractLocalImagePaths，同路径不重复 stat。 */
+private val localFileExistsCache = android.util.LruCache<String, Boolean>(128)
+
+internal fun fileExistsCached(path: String): Boolean {
+    localFileExistsCache.get(path)?.let { return it }
+    val exists = runCatching { File(path).let { it.exists() && it.isFile } }.getOrDefault(false)
+    localFileExistsCache.put(path, exists)
+    return exists
+}
+
 internal fun extractLocalImagePaths(text: String): List<String> {
     if (text.isEmpty()) return emptyList()
     // 流式输出每 100ms 都会重跑本函数：先做一次 O(1) 的字符探测，绝大多数正文直接短路
@@ -454,7 +502,7 @@ internal fun extractLocalImagePaths(text: String): List<String> {
     val out = mutableListOf<String>()
     for (m in mdImagePathRe.findAll(text)) {
         val raw = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim().removePrefix("file://")
-        if (raw.startsWith("/") && File(raw).let { it.exists() && it.isFile }) {
+        if (raw.startsWith("/") && fileExistsCached(raw)) {
             out.add(raw)
         }
     }
@@ -475,19 +523,24 @@ internal fun PendingFileChip(
     onRemove: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    val (name, size) = remember(uri) {
-        var n = uri.lastPathSegment?.substringAfterLast('/') ?: "文件"
-        var sz = -1L
-        runCatching {
-            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    c.getString(0)?.takeIf { it.isNotBlank() }?.let { n = it }
-                    sz = c.getLong(1)
+    // #206：ContentResolver 查询放到 IO 线程，不阻塞主线程组合
+    val meta by androidx.compose.runtime.produceState(uri.lastPathSegment.orEmpty() to -1L, uri) {
+        value = withContext(Dispatchers.IO) {
+            var n = uri.lastPathSegment?.substringAfterLast('/') ?: "文件"
+            var sz = -1L
+            runCatching {
+                ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        if (!c.isNull(0)) c.getString(0)?.takeIf { it.isNotBlank() }?.let { n = it }
+                        if (!c.isNull(1)) sz = c.getLong(1)
+                    }
                 }
             }
+            n to sz
         }
-        n to sz
     }
+    val name = meta.first
+    val size = meta.second
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -513,29 +566,35 @@ internal fun PendingFileChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (size >= 0L) {
-                androidx.compose.material3.Text(
-                    text = formatFileSize(size),
-                    color = cs.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                )
-            }
+            androidx.compose.material3.Text(
+                text = if (size >= 0L) formatFileSize(size) else "未知大小",
+                color = cs.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
         }
+        // #210：48dp 触控区 + 无障碍语义
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(cs.outlineVariant.copy(alpha = 0.35f))
+                .size(48.dp)
+                .semantics { contentDescription = "移除附件"; role = Role.Button }
                 .clickable(onClick = onRemove),
         ) {
-            androidx.compose.material3.Text(
-                text = "×",
-                color = cs.onSurface,
-                fontSize = 13.sp,
-                maxLines = 1,
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(cs.outlineVariant.copy(alpha = 0.35f)),
+            ) {
+                androidx.compose.material3.Text(
+                    text = "×",
+                    color = cs.onSurface,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -570,6 +629,8 @@ internal fun SendActionButton(
         preset = SpotlightPreset.OpaqueSmall2,
         dark = CouiTheme.isDark,
     )
+    // #207：drawWithCache 的缓存块会长期持有旧 lambda，用 rememberUpdatedState 取最新光效
+    val drawLightState = androidx.compose.runtime.rememberUpdatedState(drawLight)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -590,8 +651,9 @@ internal fun SendActionButton(
                 }
                 onDrawWithContent {
                     drawContent()
-                    if (drawLight != null) {
-                        clipPath(lightClip) { drawLight.invoke(this) }
+                    val dl = drawLightState.value
+                    if (dl != null) {
+                        clipPath(lightClip) { dl.invoke(this) }
                     }
                 }
             }

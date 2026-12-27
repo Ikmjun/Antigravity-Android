@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import com.itos.coui.icon.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,6 +102,8 @@ private val DrawerExpandSizeSpec = spring<IntSize>(dampingRatio = 1f, stiffness 
 @Composable
 fun DrawerContent(
     s: AgySession,
+    /** #228：抽屉当前是否可见（拖出/展开），收起时清掉搜索与折叠状态。 */
+    visible: Boolean = true,
     backdrop: CouiBackdrop?,
     onPick: (Session) -> Unit,
     onDelete: (Session) -> Unit,
@@ -112,7 +116,7 @@ fun DrawerContent(
 ) {
     val cs = CouiTheme.colorScheme
     val ctx = LocalContext.current
-    val savedAccounts = remember(s.accounts, s.activeAccountId) { AccountVault.load(ctx) }
+    val savedAccounts = remember(s.accounts) { AccountVault.load(ctx) }
     val activeAccount = remember(savedAccounts, s.activeAccountId) {
         savedAccounts.firstOrNull { it.id == s.activeAccountId } ?: savedAccounts.firstOrNull()
     }
@@ -123,20 +127,35 @@ fun DrawerContent(
     var showArchived by remember { mutableStateOf(false) }
     var showAccountPicker by remember { mutableStateOf(false) }
     var menuSessionId by remember { mutableStateOf<String?>(null) }
+    // #222：搜索态下点「已归档」也能收起（换关键词后复位）
+    var archivedCollapsedInSearch by remember(query) { mutableStateOf(false) }
+
+    // #228：抽屉收起时清掉搜索与折叠状态，下次打开是干净的
+    LaunchedEffect(visible) {
+        if (!visible) {
+            query = ""
+            searchExpanded = false
+            showArchived = false
+        }
+    }
 
     val isSearching = query.isNotBlank()
-    val matches: (Session) -> Boolean = { sess ->
-        !isSearching || sess.displayTitle().contains(query, true) || sess.title.contains(query, true) ||
-            sess.tags.any { it.contains(query, true) } ||
-            sess.turns.any { t -> t.text.contains(query, true) }
+    // #219：过滤结果按 (query, sessions) 记忆，抽屉拖动重组不再每帧全量扫正文
+    val shown = remember(query, s.sessions) {
+        val sessions = s.sessions
+        if (query.isBlank()) sessions.filter { !it.archived }
+        else sessions.filter { !it.archived && sessionMatchesQuery(it, query) }
     }
-    // 正常列表只放未归档会话；归档会话永远单独成组，避免展开后和正常会话混在一起认不出来
-    val shown = s.sessions.filter { !it.archived && matches(it) }
-    val archivedShown = s.sessions.filter { it.archived && matches(it) }
-    val archivedTotal = s.sessions.count { it.archived }
+    val archivedShown = remember(query, s.sessions) {
+        val sessions = s.sessions
+        if (query.isBlank()) sessions.filter { it.archived }
+        else sessions.filter { it.archived && sessionMatchesQuery(it, query) }
+    }
+    val archivedTotal = remember(s.sessions) { s.sessions.count { it.archived } }
     val grouped = remember(shown) { groupSessionsByTime(shown) }
     // 搜索时命中归档会话也跟着展开；平时由用户点「已归档」展开
-    val archivedVisible = showArchived || (isSearching && archivedShown.isNotEmpty())
+    val archivedVisible = showArchived ||
+        (isSearching && archivedShown.isNotEmpty() && !archivedCollapsedInSearch)
 
     ProvideCouiMenuBackdrop(searchBackdrop) {
         val drawerShape = CouiShape(24.dp, 3f)
@@ -188,7 +207,8 @@ fun DrawerContent(
                     Box(
                         Modifier
                             .matchParentSize()
-                            .background(if (dark) Color(0xF21E1E1E) else cs.surface.copy(alpha = 0.97f)),
+                            // #227：暗色也从主题 surface 衍生，不再硬编码 0xF21E1E1E
+                            .background(cs.surface.copy(alpha = if (dark) 0.95f else 0.97f)),
                     )
                 }
                 LazyColumn(
@@ -216,17 +236,20 @@ fun DrawerContent(
                                 Group(title = groupTitle) {
                                     groupItems.forEachIndexed { idx, item ->
                                         if (idx > 0) Divider()
-                                        DrawerSessionRow(
-                                            s = s,
-                                            item = item,
-                                            archivedRow = false,
-                                            menuSessionId = menuSessionId,
-                                            onMenuChange = { menuSessionId = it },
-                                            onPick = onPick,
-                                            onDelete = onDelete,
-                                            onRename = onRename,
-                                            onFork = onFork,
-                                        )
+                                        // #221：按会话 id 做 key，列表增删时不串行状态
+                                        key(item.id) {
+                                            DrawerSessionRow(
+                                                s = s,
+                                                item = item,
+                                                archivedRow = false,
+                                                menuSessionId = menuSessionId,
+                                                onMenuChange = { menuSessionId = it },
+                                                onPick = onPick,
+                                                onDelete = onDelete,
+                                                onRename = onRename,
+                                                onFork = onFork,
+                                            )
+                                        }
                                     }
                                 }
                                 Spacer(Modifier.height(8.dp))
@@ -268,7 +291,14 @@ fun DrawerContent(
                                                     .graphicsLayer { rotationZ = chevron },
                                             )
                                         },
-                                        onClick = { showArchived = !archivedVisible },
+                                        onClick = {
+                                            // #222：搜索态按搜索折叠标记切换，平时切 showArchived
+                                            if (isSearching && archivedShown.isNotEmpty()) {
+                                                archivedCollapsedInSearch = !archivedVisible
+                                            } else {
+                                                showArchived = !archivedVisible
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -296,17 +326,19 @@ fun DrawerContent(
                                             Group(title = "已归档的会话（${archivedShown.size}）") {
                                                 archivedShown.forEachIndexed { idx, item ->
                                                     if (idx > 0) Divider()
-                                                    DrawerSessionRow(
-                                                        s = s,
-                                                        item = item,
-                                                        archivedRow = true,
-                                                        menuSessionId = menuSessionId,
-                                                        onMenuChange = { menuSessionId = it },
-                                                        onPick = onPick,
-                                                        onDelete = onDelete,
-                                                        onRename = onRename,
-                                                        onFork = onFork,
-                                                    )
+                                                    key(item.id) {
+                                                        DrawerSessionRow(
+                                                            s = s,
+                                                            item = item,
+                                                            archivedRow = true,
+                                                            menuSessionId = menuSessionId,
+                                                            onMenuChange = { menuSessionId = it },
+                                                            onPick = onPick,
+                                                            onDelete = onDelete,
+                                                            onRename = onRename,
+                                                            onFork = onFork,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -330,7 +362,7 @@ fun DrawerContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
-                            .height(44.dp),
+                            .height(48.dp),
                     )
 
                     SearchBar(
@@ -417,7 +449,7 @@ fun DrawerContent(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Box(
                                             modifier = Modifier
-                                                .size(40.dp)
+                                                .size(48.dp)
                                                 .clip(CouiShape(12.dp, 3f))
                                                 .clickable { onOpenFavorites() },
                                             contentAlignment = Alignment.Center,
@@ -431,7 +463,7 @@ fun DrawerContent(
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .size(40.dp)
+                                                .size(48.dp)
                                                 .clip(CouiShape(12.dp, 3f))
                                                 .clickable { onSettings() },
                                             contentAlignment = Alignment.Center,
@@ -565,33 +597,49 @@ private fun DrawerSessionRow(
     var tagTarget by remember { mutableStateOf<Session?>(null) }
     var exportDone by remember { mutableStateOf<SessionExport?>(null) }
     var safPending by remember { mutableStateOf<SessionExport?>(null) }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val safLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         val pending = safPending
         safPending = null
         if (uri != null && pending != null) {
-            val res = exportSessionToUri(ctx, uri, pending)
-            Toast.makeText(
-                ctx,
-                res.fold(
-                    onSuccess = { "已另存为 $it" },
-                    onFailure = { "另存为失败: ${it.message}" },
-                ),
-                Toast.LENGTH_SHORT,
-            ).show()
+            val appCtx = ctx.applicationContext
+            Toast.makeText(appCtx, "正在另存…", Toast.LENGTH_SHORT).show()
+            // #223：编码+写文件放后台线程，结果回主线程弹 toast
+            Thread {
+                val res = runCatching { exportSessionToUri(appCtx, uri, pending) }
+                    .getOrElse { Result.failure(it) }
+                mainHandler.post {
+                    Toast.makeText(
+                        appCtx,
+                        res.fold(
+                            onSuccess = { "已另存为 $it" },
+                            onFailure = { "另存为失败: ${it.message}" },
+                        ),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }.start()
         }
     }
     fun exportToDownloads(format: String) {
-        val res = runCatching {
-            val ex = buildSessionExport(item, format)
-            writeBytesToDownloads(ctx, ex.fileName, ex.mime, ex.bytes)
-            ex
-        }
-        res.fold(
-            onSuccess = { ex -> exportDone = ex },
-            onFailure = { e ->
-                Toast.makeText(ctx, "导出失败: ${e.message}", Toast.LENGTH_SHORT).show()
-            },
-        )
+        val appCtx = ctx.applicationContext
+        Toast.makeText(appCtx, "正在导出…", Toast.LENGTH_SHORT).show()
+        // #223：导出编码+写盘放后台线程，完成后再回主线程更新导出对话框
+        Thread {
+            val res = runCatching {
+                val ex = buildSessionExport(item, format)
+                writeBytesToDownloads(appCtx, ex.fileName, ex.mime, ex.bytes)
+                ex
+            }
+            mainHandler.post {
+                res.fold(
+                    onSuccess = { ex -> exportDone = ex },
+                    onFailure = { e ->
+                        Toast.makeText(appCtx, "导出失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
+        }.start()
     }
     val isCurrentSession = item.id == s.currentId
     val menuItems = remember(
@@ -665,7 +713,7 @@ private fun DrawerSessionRow(
         trailing = {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CouiShape(12.dp, 3f))
                     .clickable { onMenuChange(item.id) },
                 contentAlignment = Alignment.Center,
@@ -736,7 +784,8 @@ private fun DrawerSessionRow(
             confirmAction = CouiDialogAction("保存", onClick = {
                 s.setSessionTags(
                     target.id,
-                    draft.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() },
+                    // #224：去重 + 最多 6 个，和提示文案一致
+                    draft.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(6),
                 )
                 tagTarget = null
             }),
@@ -794,4 +843,8 @@ private fun groupSessionsByTime(sessions: List<Session>): List<Pair<String, List
     }
 }
 
-private fun turnCount(session: Session): String = session.turns.size.toString() + " 条消息"
+/** #219：抽屉会话搜索的匹配规则（标题/自定义标题/标签/正文）。 */
+private fun sessionMatchesQuery(sess: Session, query: String): Boolean =
+    sess.displayTitle().contains(query, true) || sess.title.contains(query, true) ||
+        sess.tags.any { it.contains(query, true) } ||
+        sess.turns.any { t -> t.text.contains(query, true) }

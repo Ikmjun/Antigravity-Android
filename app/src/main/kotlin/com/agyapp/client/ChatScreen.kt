@@ -11,7 +11,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.speech.RecognizerIntent
 import android.view.Surface
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -87,6 +86,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -166,7 +166,7 @@ fun AgyScreen(
     val dark = s.resolveDarkTheme(isSystemInDarkTheme())
     val view = LocalView.current
     // 键盘只顶起输入栏：聊天页期间窗口不 resize（adjustNothing），IME 高度由底栏自己的 WindowInsets.ime 占位处理
-    val chatWindow = (view.context as? android.app.Activity)?.window
+    val chatWindow = view.context.findHostActivity()?.window
     DisposableEffect(chatWindow) {
         val w = chatWindow
         val prev = w?.attributes?.softInputMode
@@ -189,12 +189,16 @@ fun AgyScreen(
         onDispose {
             runCatching { decor?.viewTreeObserver?.removeOnGlobalLayoutListener(layoutListener) }
             if (w != null && prev != null) {
-                w.attributes = w.attributes.apply { softInputMode = prev }
+                // #198：只在窗口仍是 ADJUST_NOTHING 时恢复，别的页面已经改回原模式就别覆盖它
+                val cur = w.attributes.softInputMode and android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+                if (cur == android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING) {
+                    w.attributes = w.attributes.apply { softInputMode = prev }
+                }
             }
         }
     }
     SideEffect {
-        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        val window = view.context.findHostActivity()?.window ?: return@SideEffect
         val ctrl = WindowCompat.getInsetsController(window, view)
         ctrl.isAppearanceLightStatusBars = !dark
         ctrl.isAppearanceLightNavigationBars = !dark
@@ -216,6 +220,8 @@ fun AgyScreen(
         var webZoom by remember { mutableStateOf<WebViewZoomRequest?>(null) }
         var pendingLink by remember { mutableStateOf<String?>(null) }
         var showTopMenu by remember { mutableStateOf(false) }
+        var chatSearchQuery by remember { mutableStateOf("") }
+        var scrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         val modelPickerState = remember { mutableStateOf(false) }
         var modelPicker by modelPickerState
         // 浮层开关统一收进 ChatOverlayState，对话框的渲染也搬到 ChatOverlays.kt
@@ -228,19 +234,18 @@ fun AgyScreen(
             if (s.vdispShowEvent > 0) overlays.showVdispCard = true
         }
         var cameraOutputUri by remember { mutableStateOf<Uri?>(null) }
-        var listening by remember { mutableStateOf(false) }
-        var voiceTick by remember { mutableStateOf(0) }
         var toastMsg by remember { mutableStateOf<String?>(null) }
+        var toastTick by remember { mutableIntStateOf(0) }
         var multiSelect by remember { mutableStateOf(false) }
         val multiSelected = remember { mutableStateListOf<Int>() }
         val promptTemplates = remember { PromptTemplateStore.load(ctx) }
 
 
-        LaunchedEffect(Unit) {
+        LaunchedEffect(s.workspaces) {
             withContext(Dispatchers.IO) {
                 runCatching {
                     s.workspaces.map { it.host }.distinct().forEach { h -> s.ensureWorkspaceDocs(h) }
-                }
+                }.onFailure { android.util.Log.w("AgyChat", "ensureWorkspaceDocs failed", it) }
             }
         }
         LaunchedEffect(s.currentId) {
@@ -264,12 +269,14 @@ fun AgyScreen(
             onDispose {
                 if (sid != null) {
                     val latest = input.text.toString()
-                    AppPrefs.saveDraft(ctx, sid, latest)
+                    val appCtx = ctx.applicationContext
+                    // #190：退出/切会话时同步写盘会卡主线程，丢后台线程写
+                    Thread { runCatching { AppPrefs.saveDraft(appCtx, sid, latest) } }.start()
                 }
             }
         }
 
-        LaunchedEffect(toastMsg) {
+        LaunchedEffect(toastTick) {
             if (toastMsg != null) {
                 delay(2000)
                 toastMsg = null
@@ -278,6 +285,8 @@ fun AgyScreen(
 
         fun showToast(msg: String) {
             toastMsg = msg
+            // #191：同一句文案连弹也要重置倒计时，用递增 tick 当 key
+            toastTick++
         }
 
         // 复制 / 打开文件 / 附件这些副作用搬进了 ChatActions
@@ -323,6 +332,9 @@ fun AgyScreen(
             searchVisible.value ||
             subPage != null ||
             showAttachMenu ||
+            pendingLink != null ||
+            showTopMenu ||
+            s.requestBackendLogin != null ||
             drawerOpen
         BackHandler(enabled = hasOverlay) {
             when {
@@ -330,6 +342,9 @@ fun AgyScreen(
                     multiSelect = false
                     multiSelected.clear()
                 }
+                pendingLink != null -> pendingLink = null
+                showTopMenu -> showTopMenu = false
+                s.requestBackendLogin != null -> s.requestBackendLogin = null
                 overlays.previewImage != null -> overlays.previewImage = null
                 actions.showAllFilesHint -> actions.dismissAllFilesHint()
                 overlays.renameTarget != null -> overlays.renameTarget = null
@@ -358,34 +373,12 @@ fun AgyScreen(
                     true
                 } else {
                     val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                    s.turns.isEmpty() || last >= (s.turns.lastIndex - 1).coerceAtLeast(0)
+                    s.turns.isEmpty() || last >= s.turns.lastIndex
                 }
             }
         }
 
         val copy: (String) -> Unit = remember(actions) { { text -> actions.copy(text) } }
-
-        val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-            val said = if (res.resultCode == Activity.RESULT_OK)
-                res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() else null
-            if (!said.isNullOrBlank()) {
-                val old = input.text.toString()
-                input.edit { replace(0, length, if (old.isBlank()) said else old + said) }
-            }
-            if (listening) voiceTick++
-        }
-
-        LaunchedEffect(voiceTick) {
-            if (voiceTick > 0 && listening) {
-                runCatching {
-                    voiceLauncher.launch(
-                        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN"),
-                    )
-                }
-            }
-        }
 
         fun addAttachments(uris: List<Uri>) = actions.addAttachments(attachments, uris)
 
@@ -424,12 +417,6 @@ fun AgyScreen(
             }
         }
 
-        val imagePermLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestMultiplePermissions(),
-        ) {
-            pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        }
-
         // 附件菜单项：和顶栏「更多」同款 COUI Menu，带图标
         val attachMenuItems = listOf(
             CouiMenuItem("image", "相册", icon = CouiIcons.Outlined.Album),
@@ -443,16 +430,8 @@ fun AgyScreen(
             showAttachMenu = false
             when (picked) {
                 "image" -> {
-                    val perm = if (Build.VERSION.SDK_INT >= 33) {
-                        Manifest.permission.READ_MEDIA_IMAGES
-                    } else {
-                        Manifest.permission.READ_EXTERNAL_STORAGE
-                    }
-                    if (ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED) {
-                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    } else {
-                        imagePermLauncher.launch(arrayOf(perm))
-                    }
+                    // #186：PickVisualMedia 走系统照片选择器，不需要 READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE
+                    pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
                 "file" -> pickFiles.launch(arrayOf("*/*"))
                 "camera" -> {
@@ -467,7 +446,9 @@ fun AgyScreen(
                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                         val clip = cm.primaryClip
                         val item = if (clip != null && clip.itemCount > 0) clip.getItemAt(0) else null
+                        // #187：有些来源只带 intent.data，逐级兜底
                         val uri = item?.uri
+                            ?: runCatching { item?.intent?.data }.getOrNull()
                         if (uri != null) {
                             addAttachments(listOf(uri))
                         } else {
@@ -487,6 +468,8 @@ fun AgyScreen(
         // 程序自己滚动期间置位：scrollToItem/scrollBy 也会把 isScrollInProgress 置成 true，
         // 不屏蔽的话状态机会把「自动跟随」误判成「用户上滑」或者反过来。
         val autoScrolling = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+        // #182：自动滚动期间用户抢滚的标记，自动滚动结束后再落成 stickToBottom
+        val autoScrollUp = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
         LaunchedEffect(s.currentId, s.sessionsLoaded) {
             if (!s.sessionsLoaded) return@LaunchedEffect
             stickToBottom = true
@@ -511,6 +494,8 @@ fun AgyScreen(
                 // 等滚动状态稳定再放开标志，避免残留 isScrollInProgress 被状态机误判为用户上滑
                 withTimeoutOrNull(300L) { snapshotFlow { listState.isScrollInProgress }.first { !it } }
                 autoScrolling.set(false)
+                // #182：自动滚动期间用户抢滚过 → 立刻解除贴底，别把人拽回底部
+                if (autoScrollUp.compareAndSet(true, false)) stickToBottom = false
             }
             initialBottomDone = true
         }
@@ -522,7 +507,12 @@ fun AgyScreen(
             snapshotFlow {
                 listState.isScrollInProgress to listState.canScrollForward
             }.collect { (scrolling, canForward) ->
-                if (autoScrolling.get()) return@collect
+                if (autoScrolling.get()) {
+                    // #182：不再整条丢掉事件——记下用户是否在自动滚动期间上拉（可继续下滚 = 不在底部）
+                    if (scrolling && canForward) autoScrollUp.set(true)
+                    else if (!canForward) autoScrollUp.set(false)
+                    return@collect
+                }
                 when {
                     // 用户手势往上拖（内容还能往下滚）→ 解除贴底
                     scrolling && canForward -> stickToBottom = false
@@ -574,18 +564,23 @@ fun AgyScreen(
                     // 等滚动状态稳定再放开标志，避免残留 isScrollInProgress 被状态机误判为用户上滑
                     withTimeoutOrNull(300L) { snapshotFlow { listState.isScrollInProgress }.first { !it } }
                     autoScrolling.set(false)
+                    // #182：自动滚动期间用户抢滚过 → 立刻解除贴底，别把人拽回底部
+                    if (autoScrollUp.compareAndSet(true, false)) stickToBottom = false
                 }
             }
         }
 
         val density = LocalDensity.current
         val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
-        val drawerPanelWidthPx = with(density) { (screenWidthDp * 0.76f).coerceAtMost(320.dp).toPx() }
+        // #209：与 DrawerPanelLayer 的 0.77f / 328dp 对齐
+        val drawerPanelWidthPx = with(density) { (screenWidthDp * 0.77f).coerceAtMost(328.dp).toPx() }
         // 唯一进度来源（0..1）：拖动时同步写，松手只由这一条动画回弹
         var drawerValue by remember { mutableFloatStateOf(0f) }
         var drawerKick by remember { mutableIntStateOf(0) }
+        var drawerDragging by remember { mutableStateOf(false) }
         val drawerAnim = remember { Animatable(0f) }
-        LaunchedEffect(drawerOpen, drawerKick) {
+        LaunchedEffect(drawerOpen, drawerKick, drawerDragging) {
+            if (drawerDragging) return@LaunchedEffect
             drawerAnim.snapTo(drawerValue)
             drawerAnim.animateTo(
                 targetValue = if (drawerOpen) 1f else 0f,
@@ -606,6 +601,7 @@ fun AgyScreen(
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val baseProgress = drawerValue.coerceIn(0f, 1f)
                         var dragAcc = 0f
+                        var dragAccY = 0f
                         var maxDy = 0f
                         var decided = false
                         var dragging = false
@@ -615,6 +611,7 @@ fun AgyScreen(
                             if (!change.pressed) break
                             val pc = change.positionChange()
                             dragAcc += pc.x
+                            dragAccY += pc.y
                             maxDy = maxOf(maxDy, kotlin.math.abs(pc.y))
                             if (!decided) {
                                 val absDx = kotlin.math.abs(dragAcc)
@@ -623,9 +620,16 @@ fun AgyScreen(
                                 if (absDx > touchSlop && absDx > maxDy * 1.05f) {
                                     decided = true
                                     dragging = true
+                                    // #183：起手先停掉回弹动画，避免动画协程与手势同时写 drawerValue
+                                    drawerDragging = true
                                 }
                             }
                             if (dragging) {
+                                // #184：中途纵向累计占优 → 放弃横向拖拽，不 consume，把事件还给列表
+                                if (kotlin.math.abs(dragAccY) > kotlin.math.abs(dragAcc)) {
+                                    dragging = false
+                                    break
+                                }
                                 change.consume()
                                 drawerValue = (baseProgress + dragAcc / drawerPanelWidthPx).coerceIn(0f, 1f)
                             }
@@ -635,9 +639,14 @@ fun AgyScreen(
                                 else if (dragAcc < -drawerPanelWidthPx * 0.18f) false
                                 else drawerValue > 0.35f
                             val changed = drawerOpen != targetOpen
+                            drawerDragging = false
                             drawerOpen = targetOpen
                             // drawerOpen 值没变时（如关闭态小拖回弹）也要重放回弹动画
                             if (!changed) drawerKick++
+                        } else if (decided) {
+                            // #184：中途放弃拖动，让回弹动画把抽屉收/放到目标位
+                            drawerDragging = false
+                            drawerKick++
                         }
                     }
                 },
@@ -653,6 +662,7 @@ fun AgyScreen(
             // 底层：抽屉面板（不含遮罩），页面层压在它上面
             DrawerPanelLayer(
                 drawerValue = drawerValue,
+                visible = drawerVisible,
                 panelWidthPx = drawerPanelWidthPx,
                 s = s,
                 backdrop = null,
@@ -739,7 +749,10 @@ fun AgyScreen(
                             onNewSession = { s.newSession() },
                             onOpenTerminal = { subPage = "terminal" },
                             onOpenQuotaSheet = { overlays.showQuotaSheet.value = true },
-                            onOpenSearch = { searchVisible.value = true },
+                            onOpenSearch = { q ->
+                                chatSearchQuery = q
+                                searchVisible.value = true
+                            },
                         )
                     }
                 },
@@ -777,26 +790,35 @@ fun AgyScreen(
                                     val mime = remember(uri) {
                                         runCatching { ctx.contentResolver.getType(uri) }.getOrNull().orEmpty()
                                     }
-                                    if (mime.startsWith("image/", ignoreCase = true)) {
-                                        PendingThumb(uri) { attachments.removeAt(idx) }
-                                    } else {
-                                        PendingFileChip(uri, ctx) { attachments.removeAt(idx) }
+                                    // #194：按 uri 删而不是按捕获的旧下标删
+                                    val remove: () -> Unit = { attachments.remove(uri) }
+                                    key(idx, uri) {
+                                        if (mime.startsWith("image/", ignoreCase = true)) {
+                                            PendingThumb(uri, remove)
+                                        } else {
+                                            PendingFileChip(uri, ctx, remove)
+                                        }
                                     }
                                 }
                             }
                         }
                         SubagentActivityPanel(sessionId = s.currentId)
-                        val hasInput = input.text.isNotBlank() || attachments.isNotEmpty()
+                        // #200：derivedStateOf 收敛输入框变化，只有这些结果真的变了才重组底栏
+                        val hasInput by remember {
+                            derivedStateOf { input.text.isNotBlank() || attachments.isNotEmpty() }
+                        }
                         val errColor = CouiDestructive
-                        val slashQuery = input.text.toString()
-                        val matchedTemplates = remember(slashQuery, promptTemplates) {
-                            if (slashQuery.startsWith("/") && !slashQuery.contains("\n")) {
-                                val key = slashQuery.removePrefix("/").trim()
-                                promptTemplates.filter {
-                                    key.isEmpty() || it.trigger.contains(key, true) || it.title.contains(key, true)
-                                }.take(4)
-                            } else {
-                                emptyList()
+                        val matchedTemplates by remember(promptTemplates) {
+                            derivedStateOf {
+                                val q = input.text.toString()
+                                if (q.startsWith("/") && !q.contains("\n")) {
+                                    val key = q.removePrefix("/").trim()
+                                    promptTemplates.filter {
+                                        key.isEmpty() || it.trigger.contains(key, true) || it.title.contains(key, true)
+                                    }.take(4)
+                                } else {
+                                    emptyList()
+                                }
                             }
                         }
                         if (matchedTemplates.isNotEmpty()) {
@@ -1117,11 +1139,12 @@ fun AgyScreen(
                         val chatSend: (String) -> Unit = remember(s) {
                             { text -> if (text.isNotBlank()) s.send(text, emptyList()) }
                         }
-                        val cardSource: CardSource? = remember(s.currentId, s.sessions.size) {
+                        val cardSourceTitle = s.sessions.firstOrNull { it.id == s.currentId }?.title
+                        val cardSource: CardSource? = remember(s.currentId, cardSourceTitle) {
                             val sid = s.currentId
                             if (sid.isNullOrEmpty()) null else CardSource(
                                 sid,
-                                s.sessions.firstOrNull { it.id == sid }?.title.orEmpty(),
+                                cardSourceTitle.orEmpty(),
                             )
                         }
                         CompositionLocalProvider(
@@ -1227,8 +1250,12 @@ fun AgyScreen(
                             if (last >= 0) listState.scrollToItem(target.coerceIn(0, last))
                             highlightTurn = target
                             jumpTurn = null
-                            delay(1600)
-                            highlightTurn = null
+                            // #195：协程被取消（切会话/再次跳转）也要清掉高亮
+                            try {
+                                delay(1600)
+                            } finally {
+                                highlightTurn = null
+                            }
                         }
                         // COUI 缩放显隐：浮动按钮出现时放大回弹，收起时缩小淡出
                         val jumpVisibility = rememberCouiScaleVisibility(visible = !isAtBottom && s.turns.isNotEmpty())
@@ -1245,7 +1272,9 @@ fun AgyScreen(
                             ScrollToBottomButton(
                                 dark = dark,
                                 onClick = {
-                                    scope.launch {
+                                    // #196：连点只保留最后一次滚动，避免多个协程抢 listState
+                                    scrollJob?.cancel()
+                                    scrollJob = scope.launch {
                                         if (s.turns.isNotEmpty()) {
                                             listState.animateScrollToItem(s.turns.lastIndex)
                                             // 同样补到真底部（最后一条比屏幕高时 animateScrollToItem 只到它的顶部）
@@ -1300,12 +1329,10 @@ fun AgyScreen(
                 state = overlays,
                 actions = actions,
                 searchVisible = searchVisible,
+                searchQuery = chatSearchQuery,
                 modelPickerState = modelPickerState,
                 copy = copy,
                 onToast = { showToast(it) },
-                onDismissDrawer = { drawerOpen = false },
-                onOpenSettings = onOpenSettings,
-                onOpenFavorites = { subPage = "favcards" },
                 onJumpToTurn = { idx -> jumpTurn = idx },
             )
 
@@ -1340,8 +1367,14 @@ fun AgyScreen(
                             }
                         },
                     )
-                    "webzoom" -> webZoom?.let { req ->
-                        WebViewZoomScreen(html = req.html, title = req.title, onBack = { subPage = null })
+                    "webzoom" -> {
+                        val req = webZoom
+                        if (req != null) {
+                            WebViewZoomScreen(html = req.html, title = req.title, onBack = { subPage = null })
+                        } else {
+                            // #197：webZoom 已清空却还停在 webzoom 子页 → 回聊天页，别渲染空白
+                            LaunchedEffect(Unit) { subPage = null }
+                        }
                     }
                     else -> Unit
                 }
@@ -1387,4 +1420,11 @@ private fun ScrollToBottomButton(
             )
         }
     }
+}
+
+/** #198：递归解包 ContextWrapper，找到真正的宿主 Activity（LocalView.context 可能是 ContextThemeWrapper）。 */
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }

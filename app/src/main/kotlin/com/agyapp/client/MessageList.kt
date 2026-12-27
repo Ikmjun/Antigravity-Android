@@ -123,12 +123,14 @@ internal fun TurnRow(
         if (trimmed == "连接中" || trimmed == "连接中…" || trimmed == "连接中...") return
     }
     val cs = CouiTheme.colorScheme
-    var thoughtExpanded by remember(turnIndex) { mutableStateOf(false) }
-    var toolsGroupExpanded by remember(turnIndex) { mutableStateOf(false) }
+    // #240：行内状态按消息稳定 id 记忆（id 为空才退回序号），列表重排/删中间一条不串状态
+    val rowKey = turn.id.ifBlank { turnIndex.toString() }
+    var thoughtExpanded by remember(rowKey) { mutableStateOf(false) }
+    var toolsGroupExpanded by remember(rowKey) { mutableStateOf(false) }
     val hapticCtx = LocalContext.current
     val errColor = CouiDestructive
     val density = LocalDensity.current
-    var showActions by remember(turnIndex, turn.text) { mutableStateOf(false) }
+    var showActions by remember(rowKey, turn.text) { mutableStateOf(false) }
     if (turn.role == Role.User) {
         // 气泡跟 COUI 卡片一致：连续圆角 + 单色填充，不加渐变和描边（渐变+发丝描边看着像"塑料膜"）
         val userBubbleShape = CouiShape(18.dp, 3f)
@@ -312,8 +314,8 @@ internal fun TurnRow(
             // 展开思考区不再内嵌 verticalScroll（嵌套纵向滚动会抢父级 LazyColumn 手势，上滑卡住），
             // 改为限高裁切 + 「展开全文」按钮；滚动完全交给外层 LazyColumn 接管
             val thoughtCollapseMaxPx = with(density) { 360.dp.roundToPx() }
-            var thoughtShowAll by remember(turnIndex) { mutableStateOf(false) }
-            var thoughtOverflow by remember(turnIndex) { mutableStateOf(false) }
+            var thoughtShowAll by remember(rowKey) { mutableStateOf(false) }
+            var thoughtOverflow by remember(rowKey) { mutableStateOf(false) }
             val thoughtChevron by animateFloatAsState(
                 targetValue = if (thoughtExpanded) 270f else 90f,
                 animationSpec = CouiExpandSpec,
@@ -502,12 +504,17 @@ internal fun TurnRow(
             }
         }
 
+        val cleanText = remember(turn.text) { stripNextTag(turn.text) }
+        // #241：错误判定只算一遍，正文区错误卡与下方快捷条共用这一份结果
+        val errorInfo = remember(cleanText, turn.running, turn.role) {
+            if (!turn.running && turn.role == Role.Agent && cleanText.isNotBlank() && ChatErrorPresenter.looksLikeError(cleanText)) {
+                ChatErrorPresenter.present(cleanText)
+            } else {
+                null
+            }
+        }
         if (turn.text.isNotEmpty()) {
             if (turn.role == Role.Agent) {
-                val cleanText = remember(turn.text) { stripNextTag(turn.text) }
-                val errorInfo = remember(cleanText, turn.running) {
-                    if (!turn.running && ChatErrorPresenter.looksLikeError(cleanText)) ChatErrorPresenter.present(cleanText) else null
-                }
                 if (errorInfo != null) {
                     // 失败轮次不当正文渲染：收成附注级错误卡片，带重试 / 换模型入口
                     ChatErrorCard(
@@ -542,7 +549,6 @@ internal fun TurnRow(
                 Text(text = turn.text, kind = CouiTextKind.ItemTitle, color = cs.onSurfaceVariant)
             }
         }
-
         if (turn.running && turn.role == Role.Agent) {
             StreamingPulseCursor(accent = cs.accent)
         }
@@ -671,14 +677,7 @@ internal fun TurnRow(
             }
         }
 
-        val structuredError = remember(turn.text, turn.running, turn.role) {
-            if (turn.running || turn.role != Role.Agent || turn.text.isBlank()) {
-                null
-            } else {
-                val clean = stripNextTag(turn.text)
-                if (ChatErrorPresenter.looksLikeError(clean)) ChatErrorPresenter.present(clean) else null
-            }
-        }
+        val structuredError = errorInfo
         val showQuotaOrAuthQuickBar = structuredError?.kind in quotaOrAuthKinds
         if (showQuotaOrAuthQuickBar) {
             Row(
@@ -778,10 +777,15 @@ private fun isAttachmentPlaceholder(text: String): Boolean {
 /** 流式期间把高频变化的文本按 [intervalMs] 采样；intervalMs<=0 时直接返回原值。 */
 @Composable
 internal fun rememberSampledText(text: String, intervalMs: Long): String {
-    if (intervalMs <= 0L) return text
+    // #242：remember/LaunchedEffect 不能写在 if 后面（intervalMs 在 0 与 500 之间切换会改变组合结构）
     var sampled by remember { mutableStateOf(text) }
     val latest = rememberUpdatedState(text)
     LaunchedEffect(intervalMs) {
+        if (intervalMs <= 0L) {
+            // 非流式：直接跟到最新
+            sampled = latest.value
+            return@LaunchedEffect
+        }
         while (true) {
             delay(intervalMs)
             val t = latest.value
@@ -791,6 +795,7 @@ internal fun rememberSampledText(text: String, intervalMs: Long): String {
     // 非追加式变化（切会话 / 重试 / 编辑）立即跟进，避免显示旧内容
     LaunchedEffect(text) {
         if (!text.startsWith(sampled)) sampled = text
+        if (intervalMs <= 0L) sampled = text
     }
-    return sampled
+    return if (intervalMs <= 0L) text else sampled
 }

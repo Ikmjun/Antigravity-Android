@@ -126,6 +126,12 @@ private fun isSqlCaseInsensitive(family: String): Boolean = family == "sql"
  * 未知语言 / 空 lang 一律返回按行的 Plain token；不抛异常。
  */
 internal fun highlightCode(code: String, lang: String): List<List<CodeToken>> {
+    // #258：超长代码直接按行 Plain，避免一次完整扫描把主线程拖住
+    if (code.length > 60_000) {
+        return code.split('\n').map { line ->
+            if (line.isEmpty()) emptyList() else listOf(CodeToken(line, CodeTokenKind.Plain))
+        }
+    }
     val family = familyOf(normalizeLang(lang))
     if (family == "plain") {
         return code.split('\n').map { line ->
@@ -188,8 +194,8 @@ internal fun highlightCode(code: String, lang: String): List<List<CodeToken>> {
                 emit(CodeTokenKind.Comment, code.substring(i, end))
                 i = end
             }
-            // 字符串字面量
-            c == '"' || c == '\'' || (c == '`' && supportsBacktick(family)) -> {
+            // #257：字符串字面量 —— markup 家族不走引号状态机；未闭合字符串在行尾终止（行尾反斜杠续行除外）
+            family != "markup" && (c == '"' || c == '\'' || (c == '`' && supportsBacktick(family))) -> {
                 val quote = c
                 var j = i + 1
                 while (j < n) {
@@ -202,7 +208,7 @@ internal fun highlightCode(code: String, lang: String): List<List<CodeToken>> {
                         j++
                         break
                     }
-                    if (ch == '\n' && quote != '`') break
+                    if (ch == '\n') break
                     j++
                 }
                 emit(CodeTokenKind.String, code.substring(i, j))

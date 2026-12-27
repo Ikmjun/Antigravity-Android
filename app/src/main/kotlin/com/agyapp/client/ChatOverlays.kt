@@ -1,5 +1,8 @@
 package com.agyapp.client
 
+import android.util.Log
+import androidx.compose.runtime.key
+
 import com.itos.coui.messageinput.CouiMessageInputAction
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -177,10 +180,9 @@ internal fun ChatOverlayHost(
     modelPickerState: MutableState<Boolean>,
     copy: (String) -> Unit,
     onToast: (String) -> Unit,
-    onDismissDrawer: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenFavorites: () -> Unit,
     onJumpToTurn: (Int) -> Unit,
+    /** #231：顶栏搜索框带进来的关键词。 */
+    searchQuery: String = "",
 ) {
     val cs = CouiTheme.colorScheme
     val ctx = LocalContext.current
@@ -189,6 +191,7 @@ internal fun ChatOverlayHost(
                 visible = searchVisible,
                 session = s.sessions.firstOrNull { it.id == s.currentId },
                 onJump = { idx -> onJumpToTurn(idx) },
+                initialQuery = searchQuery,
             )
 
             if (actions.showAllFilesHint) {
@@ -211,10 +214,21 @@ internal fun ChatOverlayHost(
                 )
             }
 
-            androidx.compose.runtime.LaunchedEffect(modelPickerState.value) {
+            val overlayScope = rememberCoroutineScope()
+            // #211：loadModels 走 IO 协程而不是裸 Thread，失败写日志
+            val loadModelsAsync: (Boolean) -> Unit = { force ->
+                overlayScope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching { s.loadModels(force) }.onFailure {
+                            Log.w("AgyOverlays", "loadModels failed", it)
+                        }
+                    }
+                }
+            }
+            LaunchedEffect(modelPickerState.value) {
                 // 模型表兜底（antigravity models）只对 agy 有效；其它后端的模型表来自 session/new
                 if (modelPickerState.value && s.models.size <= 1 && s.backendId == Backends.DEFAULT_ID) {
-                    Thread { runCatching { s.loadModels() } }.start()
+                    loadModelsAsync(false)
                 }
             }
             ModelPickerSheet(
@@ -228,7 +242,7 @@ internal fun ChatOverlayHost(
                 agyExtras = s.backendId == Backends.DEFAULT_ID,
                 onRefresh = {
                     if (s.backendId == Backends.DEFAULT_ID) {
-                        Thread { runCatching { s.loadModels(force = true) } }.start()
+                        loadModelsAsync(true)
                     } else {
                         // 非 agy 后端：重连一次并刷新当前会话的模型表（session/new 会带回 availableModels）
                         s.warmupAcp()
@@ -239,9 +253,13 @@ internal fun ChatOverlayHost(
                         orchestratorPlanner = plannerId,
                         orchestratorExecutor = executorId,
                     )
+                    // #212：不再硬编码兜底模型 id，模型表里没有就提示
                     val orchModel = s.models.firstOrNull { it.contains("orchestrator", ignoreCase = true) }
-                        ?: "gemini-pro-orchestrator-neon"
-                    s.pickModel(orchModel)
+                    if (orchModel == null) {
+                        onToast("模型表里还没有 orchestrator 模型，先刷新模型列表")
+                    } else {
+                        s.pickModel(orchModel)
+                    }
                     modelPickerState.value = false
                 },
                 onSelect = { id ->
@@ -275,31 +293,34 @@ internal fun ChatOverlayHost(
             }
 
             state.renameTarget?.let { target ->
-                val renameState = rememberTextFieldState(target.customTitle ?: target.title)
-                InputDialog(
-                    state = renameState,
-                    onDismissRequest = { state.renameTarget = null },
-                    title = "重命名会话",
-                    placeholder = "输入新标题",
-                    dismissAction = CouiDialogAction("取消", onClick = { state.renameTarget = null }),
-                    confirmAction = CouiDialogAction(
-                        text = "确定",
-                        style = CouiButtonStyle.Primary,
-                        onClick = {
-                            val title = renameState.text.toString().trim()
-                            // 空标题表示恢复自动标题（清除 customTitle）
-                            s.renameSession(target.id, title)
-                            state.renameTarget = null
-                        },
-                    ),
-                )
+                // #213：按会话 id 记忆输入框状态，换一个会话改名不会残留上一个的草稿
+                key(target.id) {
+                    val renameState = rememberTextFieldState(target.customTitle ?: target.title)
+                    InputDialog(
+                        state = renameState,
+                        onDismissRequest = { state.renameTarget = null },
+                        title = "重命名会话",
+                        placeholder = "输入新标题",
+                        dismissAction = CouiDialogAction("取消", onClick = { state.renameTarget = null }),
+                        confirmAction = CouiDialogAction(
+                            text = "确定",
+                            style = CouiButtonStyle.Primary,
+                            onClick = {
+                                val title = renameState.text.toString().trim()
+                                // 空标题表示恢复自动标题（清除 customTitle）
+                                s.renameSession(target.id, title)
+                                state.renameTarget = null
+                            },
+                        ),
+                    )
+                }
             }
 
             state.deleteTarget?.let { target ->
                 Dialog(
                     onDismissRequest = { state.deleteTarget = null },
                     title = "删除会话",
-                    message = "确定删除「${target.title.ifBlank { "无标题会话" }}」？删除后无法恢复。",
+                    message = "确定删除「${target.displayTitle().ifBlank { "无标题会话" }}」？删除后无法恢复。",
                     dismissAction = CouiDialogAction("取消", onClick = { state.deleteTarget = null }),
                     confirmAction = dangerAction(text = "删除") {
                         s.deleteSession(target.id)
@@ -351,6 +372,12 @@ internal fun ChatOverlayHost(
                 )
             }
 
+            // #215：虚拟屏条件不满足（已退出/ID 归零）时清掉卡片开关，否则一直挂在 true
+            LaunchedEffect(state.showVdispCard, s.virtualDisplayMode, s.virtualDisplayId) {
+                if (state.showVdispCard && !(s.virtualDisplayMode && s.virtualDisplayId > 0)) {
+                    state.showVdispCard = false
+                }
+            }
             AnimatedVisibility(
                 visible = state.showVdispCard && s.virtualDisplayMode && s.virtualDisplayId > 0,
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
@@ -391,7 +418,8 @@ internal fun ChatOverlayHost(
                             .padding(horizontal = 20.dp, vertical = 8.dp),
                     ) {
                         androidx.compose.material3.Text(
-                            text = diffText.take(6000),
+                            // #216：截断处给出提示，别让用户以为 Diff 就这么点
+                            text = if (diffText.length > 6000) diffText.take(6000) + "\n…（已截断）" else diffText,
                             color = cs.onSurface,
                             fontSize = 12.sp,
                             lineHeight = 17.sp,

@@ -6,6 +6,7 @@ package com.agyapp.client
  */
 internal fun buildMultiCopyText(items: List<Pair<String, String>>): String =
     items.mapNotNull { (role, text) ->
-        val t = text.trim()
-        if (t.isEmpty()) null else "$role：$t"
+        // #244：只去掉尾部空白，保留正文自身的首行缩进
+        val t = text.trimEnd()
+        if (t.isBlank()) null else "$role：$t"
     }.joinToString("\n\n")

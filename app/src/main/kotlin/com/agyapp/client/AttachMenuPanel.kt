@@ -8,6 +8,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +45,9 @@ import com.itos.coui.theme.CouiTheme
  * COUI Menu 只支持纯文本 headerText，没有自定义 header 槽，所以这里自绘 Popup 面板；
  * 锚定在「+」按钮上方，点外部 / 返回键走 Popup 自己的 dismiss（同步把 showAttachMenu 置 false）。
  */
+/** #237：「工作模式」分段标签只算一次，别在每次重组里 map。 */
+private val WORK_MODE_LABELS = WorkMode.entries.map { it.label }
+
 @Composable
 internal fun AttachMenuPopup(
     expanded: Boolean,
@@ -85,6 +93,9 @@ internal fun AttachMenuPopup(
         Column(
             modifier = Modifier
                 .width(300.dp)
+                // #235：小屏/横屏面板高度上限 520dp，超出可滚动
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState())
                 .clip(panelShape)
                 .background(cs.menuSurface)
                 .border(1.dp, cs.outlineVariant, panelShape)
@@ -101,7 +112,7 @@ internal fun AttachMenuPopup(
             }
             Spacer(Modifier.height(8.dp))
             SegmentedControl(
-                labels = WorkMode.entries.map { it.label },
+                labels = WORK_MODE_LABELS,
                 selectedIndex = WorkMode.entries.indexOf(workMode).coerceAtLeast(0),
                 onSelected = { idx -> WorkMode.entries.getOrNull(idx)?.let(onWorkModeChange) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -114,7 +125,13 @@ internal fun AttachMenuPopup(
                     .padding(horizontal = 12.dp)
                     .clip(CouiShape(14.dp, 3f))
                     .background(cs.accent.copy(alpha = if (orchestratorSupported) 0.10f else 0.05f))
-                    .clickable(enabled = orchestratorSupported) { onOrchestratorChange(!orchestrator) }
+                    // #236：整行是唯一开关入口（Switch 自身不再命中，避免重复回调）
+                    .toggleable(
+                        value = orchestrator,
+                        enabled = orchestratorSupported,
+                        role = Role.Switch,
+                        onValueChange = onOrchestratorChange,
+                    )
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -140,7 +157,7 @@ internal fun AttachMenuPopup(
                 Spacer(Modifier.width(8.dp))
                 Switch(
                     checked = orchestrator,
-                    onCheckedChange = onOrchestratorChange,
+                    onCheckedChange = null,
                     enabled = orchestratorSupported,
                 )
             }

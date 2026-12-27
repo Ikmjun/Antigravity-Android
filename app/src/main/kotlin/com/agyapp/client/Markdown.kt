@@ -111,6 +111,10 @@ private val vizFenceRe = Regex("^(webview|htmlview)(?:[\\s:=]*(?:height\\s*=\\s*
 private val mdLinkStripRe = Regex("\\[([^\\]]+)\\]\\([^)]*\\)")
 private val numericCellRe = Regex("^[¥$€￥+-]?[0-9][0-9,]*(\\.[0-9]+)?%?$")
 
+// #245：标题必须 "# " 形式；#246：表格分隔行严格判定
+private val headingRe = Regex("""^#{1,6}[ \t]+""")
+private val tableSepRe = Regex("""^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$""")
+
 private val mdBlocksCache = LruCache<String, List<MdBlock>>(64)
 private val inlineMdCache = LruCache<String, AnnotatedString>(256)
 private val highlightCodeCache = LruCache<String, AnnotatedString>(128)
@@ -162,7 +166,8 @@ internal fun isFenceClose(line: String, fence: FenceOpen): Boolean {
  * 或把闭合 ``` 粘在正文行尾。这里把行内的 ``` 拆成独立行，避免围栏奇偶错位。
  */
 internal fun normalizeFences(src: String): String {
-    if (!src.contains("```")) return src
+    // #256：``` 与 ~~~ 两种围栏都支持
+    if (!src.contains("```") && !src.contains("~~~")) return src
     val langRe = fenceLangRe
     val sb = StringBuilder()
     val lines = src.lines()
@@ -175,13 +180,14 @@ internal fun normalizeFences(src: String): String {
                 sb.append(raw).append('\n')
                 continue
             }
-            val idx = raw.indexOf("```")
+            val marker = if (curFence.char == '~') "~~~" else "```"
+            val idx = raw.indexOf(marker)
             if (idx > 0) {
-                val after = raw.substring(idx + 3).trim()
+                val after = raw.substring(idx + marker.length).trim()
                 if (after.isEmpty()) {
-                    // 围栏内「内容```」→ 拆成 内容 行 + ``` 行（闭围栏）
+                    // 围栏内「内容```」→ 拆成 内容 行 + 闭围栏行
                     sb.append(raw.substring(0, idx)).append('\n')
-                    sb.append("```\n")
+                    sb.append(marker).append('\n')
                     fence = null
                     continue
                 }
@@ -195,18 +201,26 @@ internal fun normalizeFences(src: String): String {
             sb.append(raw).append('\n')
             continue
         }
-        val idx = raw.indexOf("```")
-        if (idx <= 0) {
-            sb.append(raw).append('\n')
-            continue
+        // 行内围栏：取本行最早出现的 ``` 或 ~~~（位置 0 不算，那是正常开围栏）
+        val btIdx = raw.indexOf("```")
+        val tlIdx = raw.indexOf("~~~")
+        val marker: String
+        val idx: Int
+        when {
+            btIdx > 0 && (tlIdx <= 0 || btIdx < tlIdx) -> { marker = "```"; idx = btIdx }
+            tlIdx > 0 -> { marker = "~~~"; idx = tlIdx }
+            else -> {
+                sb.append(raw).append('\n')
+                continue
+            }
         }
         val before = raw.substring(0, idx)
         val after = raw.substring(idx + 3).trim()
         if (langRe.matches(after)) {
             // 「正文。```lang」→ 拆成 正文 行 + ```lang 行（开围栏）
             sb.append(before.trimEnd()).append('\n')
-            sb.append("```").append(after).append('\n')
-            fence = FenceOpen('`', 3, after)
+            sb.append(marker).append(after).append('\n')
+            fence = FenceOpen(marker[0], 3, after)
         } else {
             sb.append(raw).append('\n')
         }
@@ -216,9 +230,19 @@ internal fun normalizeFences(src: String): String {
 }
 
 /** 把正文里「围栏外」的裸 HTML 文档自动包上 webview 围栏（围栏感知：只处理不在 ``` 内的 HTML）。 */
+/** #254：裸 HTML 只认行首的 <!doctype html / <html，散文里提到的 "<html" 不误伤。返回非空白起点，-1 表示不是。 */
+private fun looseHtmlOpenIndex(line: String): Int {
+    val idx = line.indexOfFirst { !it.isWhitespace() }
+    if (idx < 0) return -1
+    val rest = line.substring(idx)
+    if (!rest.startsWith("<!doctype html", ignoreCase = true) && !rest.startsWith("<html", ignoreCase = true)) return -1
+    val m = looseHtmlOpenRe.find(rest) ?: return -1
+    return if (m.range.first == 0) idx else -1
+}
+
 internal fun wrapLooseHtml(src: String): String {
     val openRe = looseHtmlOpenRe
-    if (!openRe.containsMatchIn(src)) return src
+    if (src.lineSequence().none { looseHtmlOpenIndex(it) >= 0 }) return src
     val closeRe = looseHtmlCloseRe
     val sb = StringBuilder()
     var pos = 0
@@ -244,7 +268,8 @@ internal fun wrapLooseHtml(src: String): String {
             pos = nextPos
             continue
         }
-        val m = openRe.find(line)
+        val openIdx = looseHtmlOpenIndex(line)
+        val m = if (openIdx >= 0) openRe.find(line, openIdx) else null
         if (m != null) {
             val start = pos + m.range.first
             val prefix = src.substring(pos, start)
@@ -281,11 +306,16 @@ private fun parseMarkdownUncached(srcRaw: String): List<MdBlock> {
         }
     }
 
-    fun cells(line: String): List<String> =
-        line.trim().trim('|').split('|').map { it.trim() }
+    // #246：单元格支持 \| 转义（先占位再 split，最后还原成 |）
+    fun cells(line: String): List<String> {
+        val placeholder = '\u0001'
+        val escaped = line.replace("\\|", placeholder.toString())
+        return escaped.trim().trim('|').split('|').map { it.replace(placeholder, '|').trim() }
+    }
 
     fun isTableRow(line: String) = line.trim().startsWith("|") && line.count { it == '|' } >= 2
-    fun isTableSep(line: String) = isTableRow(line) && line.replace(tableSepStripRe, "").isEmpty()
+    // #246：分隔行严格判定（每列至少 3 个 -，列间必须有 |）
+    fun isTableSep(line: String) = tableSepRe.matches(line.trim())
 
     while (i < lines.size) {
         val line = lines[i]
@@ -377,16 +407,26 @@ private fun parseMarkdownUncached(srcRaw: String): List<MdBlock> {
                 blocks.add(MdBlock.Table(header, rows))
             }
 
-            line.trimStart().startsWith("> ") -> {
+            line.trimStart().startsWith(">") -> {
                 flushPara()
-                blocks.add(MdBlock.Quote(line.trimStart().removePrefix("> ").trim()))
+                // #247：连续 > 行合并成一个引用块；">" 后没有空格也识别
+                val quoted = mutableListOf<String>()
+                while (i < lines.size && lines[i].trimStart().startsWith(">")) {
+                    val body = lines[i].trimStart().removePrefix(">")
+                    quoted.add((if (body.startsWith(" ")) body.substring(1) else body).trimEnd())
+                    i++
+                }
+                i--
+                blocks.add(MdBlock.Quote(quoted.joinToString("\n").trim()))
             }
 
-            line.trimStart().startsWith("#") -> {
+            // #245：必须 "# "（# 后跟空白）才算标题，"#话题" 按普通段落；只去掉匹配到的 # 数量
+            headingRe.containsMatchIn(line.trimStart()) -> {
                 flushPara()
                 val trimmed = line.trimStart()
-                val level = trimmed.takeWhile { it == '#' }.length.coerceIn(1, 4)
-                blocks.add(MdBlock.Heading(trimmed.trimStart('#').trim(), level))
+                val hashes = trimmed.takeWhile { it == '#' }.length
+                val level = hashes.coerceIn(1, 4)
+                blocks.add(MdBlock.Heading(trimmed.drop(hashes).trim(), level))
             }
 
             taskRe.matches(line.trimStart()) -> {
@@ -395,9 +435,15 @@ private fun parseMarkdownUncached(srcRaw: String): List<MdBlock> {
                 blocks.add(MdBlock.Task(m.groupValues[1].equals("x", ignoreCase = true), m.groupValues[2].trim()))
             }
 
-            line.trimStart().startsWith("- ") || line.trimStart().startsWith("* ") -> {
+            // #248：无序列表支持 "+ " 标记
+            line.trimStart().startsWith("- ") || line.trimStart().startsWith("* ") ||
+                line.trimStart().startsWith("+ ") -> {
                 flushPara()
-                blocks.add(MdBlock.Bullet(line.trimStart().removePrefix("- ").removePrefix("* ").trim()))
+                blocks.add(
+                    MdBlock.Bullet(
+                        line.trimStart().removePrefix("- ").removePrefix("* ").removePrefix("+ ").trim(),
+                    ),
+                )
             }
 
             orderedRe.matches(line.trimStart()) -> {
@@ -585,7 +631,12 @@ private fun mathArgNeedsParens(arg: String): Boolean {
 }
 
 /** 把一个 LaTeX 片段写进 AnnotatedString：上下标用 baselineShift，符号查表。 */
-private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?) {
+private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?, depth: Int = 0) {
+    // #255：递归深度上限 32，畸形 LaTeX 不会把调用栈打爆
+    if (depth >= 32) {
+        append(src)
+        return
+    }
     var i = 0
     val n = src.length
     while (i < n) {
@@ -602,7 +653,7 @@ private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?
                             fontSize = 0.78f.em,
                         ),
                     )
-                    withStyle(style) { appendMathText(inner, base) }
+                    withStyle(style) { appendMathText(inner, base, depth + 1) }
                 }
             }
             c == '\\' -> {
@@ -630,11 +681,11 @@ private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?
                         val pa = mathArgNeedsParens(a)
                         val pb = mathArgNeedsParens(b)
                         if (pa) append('(')
-                        appendMathText(a, base)
+                        appendMathText(a, base, depth + 1)
                         if (pa) append(')')
                         append('/')
                         if (pb) append('(')
-                        appendMathText(b, base)
+                        appendMathText(b, base, depth + 1)
                         if (pb) append(')')
                     }
                     "sqrt" -> {
@@ -652,13 +703,13 @@ private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?
                         i = j2
                         if (!index.isNullOrBlank()) {
                             withStyle(SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = 0.7f.em)) {
-                                appendMathText(index, base)
+                                appendMathText(index, base, depth + 1)
                             }
                         }
                         append('√')
                         val pb = mathArgNeedsParens(body)
                         if (pb) append('(')
-                        appendMathText(body, base)
+                        appendMathText(body, base, depth + 1)
                         if (pb) append(')')
                     }
                     "text", "textrm", "mathrm", "operatorname", "mathbf", "mathit",
@@ -673,7 +724,7 @@ private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?
                         // 装饰类/包裹类命令：去掉命令本身，内容照常递归渲染（\boxed{\frac{1}{2}} 之类丢不了）
                         val (body, j2) = readMathGroup(src, i)
                         i = j2
-                        appendMathText(body, base)
+                        appendMathText(body, base, depth + 1)
                     }
                     "mathbb" -> {
                         val (body, j2) = readMathGroup(src, i)
@@ -684,13 +735,13 @@ private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?
                                 else -> ch
                             })
                         }
-                        appendMathText(mapped, base)
+                        appendMathText(mapped, base, depth + 1)
                     }
                     "textcolor" -> {
                         val (_, j1) = readMathGroup(src, i)
                         val (body, j2) = readMathGroup(src, j1)
                         i = j2
-                        appendMathText(body, base)
+                        appendMathText(body, base, depth + 1)
                     }
                     "color" -> {
                         val (_, j2) = readMathGroup(src, i)
@@ -700,29 +751,29 @@ private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?
                         val (a, j1) = readMathGroup(src, i)
                         val (b, j2) = readMathGroup(src, j1)
                         i = j2
-                        append("C("); appendMathText(a, base); append(","); appendMathText(b, base); append(")")
+                        append("C("); appendMathText(a, base, depth + 1); append(","); appendMathText(b, base, depth + 1); append(")")
                     }
                     "pmod" -> {
                         val (g, j2) = readMathGroup(src, i)
                         i = j2
-                        append(" (mod "); appendMathText(g, base); append(")")
+                        append(" (mod "); appendMathText(g, base, depth + 1); append(")")
                     }
                     "bmod", "mod" -> append(" mod ")
                     "overset", "stackrel" -> {
                         val (top, j1) = readMathGroup(src, i)
                         val (baseArg, j2) = readMathGroup(src, j1)
                         i = j2
-                        appendMathText(baseArg, base)
+                        appendMathText(baseArg, base, depth + 1)
                         val st = (base ?: SpanStyle()).merge(SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = 0.78f.em))
-                        withStyle(st) { appendMathText(top, base) }
+                        withStyle(st) { appendMathText(top, base, depth + 1) }
                     }
                     "underset" -> {
                         val (below, j1) = readMathGroup(src, i)
                         val (baseArg, j2) = readMathGroup(src, j1)
                         i = j2
-                        appendMathText(baseArg, base)
+                        appendMathText(baseArg, base, depth + 1)
                         val st = (base ?: SpanStyle()).merge(SpanStyle(baselineShift = BaselineShift.Subscript, fontSize = 0.78f.em))
-                        withStyle(st) { appendMathText(below, base) }
+                        withStyle(st) { appendMathText(below, base, depth + 1) }
                     }
                     "xrightarrow", "xleftarrow" -> {
                         var j = i
@@ -737,11 +788,11 @@ private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?
                         append(if (cmd == "xrightarrow") "→" else "←")
                         if (!above.isNullOrBlank()) {
                             val st = (base ?: SpanStyle()).merge(SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = 0.7f.em))
-                            withStyle(st) { appendMathText(above, base) }
+                            withStyle(st) { appendMathText(above, base, depth + 1) }
                         }
                         if (!below.isNullOrBlank()) {
                             val st = (base ?: SpanStyle()).merge(SpanStyle(baselineShift = BaselineShift.Subscript, fontSize = 0.7f.em))
-                            withStyle(st) { appendMathText(below, base) }
+                            withStyle(st) { appendMathText(below, base, depth + 1) }
                         }
                     }
                     "left", "right", "big", "Big", "bigg", "Bigg",
@@ -778,7 +829,7 @@ private fun AnnotatedString.Builder.appendMathText(src: String, base: SpanStyle?
             c == '{' -> {
                 val (inner, next) = readMathGroup(src, i)
                 i = next
-                appendMathText(inner, base)
+                appendMathText(inner, base, depth + 1)
             }
             c == '}' -> i++
             c == '&' -> { append('\u2003'); i++ }
@@ -1044,7 +1095,8 @@ private fun inlineMarkdownUncached(text: String, codeBg: Color, link: Color): An
 
             text.startsWith("$$", i) -> {
                 val end = text.indexOf("$$", i + 2)
-                if (end > i + 2) {
+                // #249：闭合符不跨换行
+                if (end > i + 2 && !text.substring(i + 2, end).contains('\n')) {
                     withStyle(SpanStyle(fontFamily = FontFamily.Serif)) {
                         append(mathAnnotated(text.substring(i + 2, end)))
                     }
@@ -1084,7 +1136,8 @@ private fun inlineMarkdownUncached(text: String, codeBg: Color, link: Color): An
 
             text.startsWith("**", i) -> {
                 val end = text.indexOf("**", i + 2)
-                if (end > i + 2) {
+                // #249：闭合符不跨换行
+                if (end > i + 2 && !text.substring(i + 2, end).contains('\n')) {
                     withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(text.substring(i + 2, end)) }
                     i = end + 2
                 } else { append(text[i]); i++ }
@@ -1147,7 +1200,8 @@ private fun inlineMarkdownUncached(text: String, codeBg: Color, link: Color): An
 }
 
 fun highlightCode(code: String, lang: String, isDark: Boolean): AnnotatedString {
-    val key = "${isDark}_${lang}_$code"
+    // #250：语言名归一化后再做缓存键（"Kotlin " 与 "kotlin" 同一条）
+    val key = "${isDark}_${lang.trim().lowercase()}_$code"
     highlightCodeCache.get(key)?.let { return it }
     val built = highlightCodeUncached(code, lang, isDark)
     if (code.length <= 12_000) highlightCodeCache.put(key, built)
@@ -1213,10 +1267,20 @@ private fun rememberStreamStableText(text: String): String {
     val active = text.length > STREAM_PARSE_HEAVY_CHARS
     val interval = streamSampleMs(text.length)
     if (active) {
-        LaunchedEffect(interval) {
-            while (true) {
+        // #252：采样循环在文本连续 3 个周期没变化后自行退出，不再永久 while(true) 空转；
+        // 有新内容（长度与已渲染值不一致）时 key 翻转，循环重新挂起。
+        LaunchedEffect(interval, text.length == stable.length) {
+            var idle = 0
+            var last = latest.value
+            while (idle < 3) {
                 delay(interval)
                 val t = latest.value
+                if (t != last) {
+                    last = t
+                    idle = 0
+                } else {
+                    idle++
+                }
                 if (t != stable) stable = t
             }
         }
