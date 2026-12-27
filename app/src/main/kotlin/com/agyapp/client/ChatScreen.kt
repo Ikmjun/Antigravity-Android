@@ -92,6 +92,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalView
@@ -589,12 +590,12 @@ fun AgyScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                // 侧滑打开抽屉：只在抽屉关闭时、从左边缘 24dp 内向右滑才接管；页面其它位置与纵向滑动一律放给列表
+                // 侧滑打开抽屉：只在抽屉关闭时、从左边缘 56dp 内向右滑才接管；页面其它位置与纵向滑动一律放给列表
                 .pointerInput(drawerOpen, drawerPanelWidthPx) {
                     if (drawerOpen) return@pointerInput
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val edgePx = 24.dp.toPx()
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val edgePx = 56.dp.toPx()
                         if (down.position.x > edgePx) return@awaitEachGesture
                         var totalDx = 0f
                         var maxDy = 0f
@@ -603,7 +604,7 @@ fun AgyScreen(
                         // 本手势内的拖动进度：snapTo 是异步的，直接读 drawerProgress.value 会拿到旧值导致不累积
                         var dragProgress = 0f
                         while (true) {
-                            val ev = awaitPointerEvent()
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
                             val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
                             val dx = change.positionChange().x
@@ -611,10 +612,11 @@ fun AgyScreen(
                             if (!dragging) {
                                 totalDx += dx
                                 maxDy += kotlin.math.abs(dy)
-                                if (totalDx > touchSlop && totalDx > maxDy * 1.2f) {
+                                if (totalDx > touchSlop && totalDx > maxDy) {
                                     dragging = true
                                     dragProgress = drawerProgress.value.coerceIn(0f, 1f)
-                                } else if (maxDy > touchSlop && maxDy > totalDx) {
+                                    android.util.Log.i("ChatScreen", "drawer drag start")
+                                } else if (maxDy > touchSlop && maxDy >= totalDx) {
                                     // 纵向滑动 → 放给列表，不消费
                                     break
                                 }
