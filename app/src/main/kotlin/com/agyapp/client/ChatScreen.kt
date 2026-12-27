@@ -66,6 +66,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -90,6 +92,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.compose.runtime.snapshotFlow
@@ -583,7 +587,61 @@ fun AgyScreen(
 
         CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
         Box(
-            Modifier.fillMaxSize(),
+            Modifier
+                .fillMaxSize()
+                // 侧滑打开抽屉：只在抽屉关闭时、从左边缘 24dp 内向右滑才接管；页面其它位置与纵向滑动一律放给列表
+                .pointerInput(drawerOpen, drawerPanelWidthPx) {
+                    if (drawerOpen) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val edgePx = 24.dp.toPx()
+                        if (down.position.x > edgePx) return@awaitEachGesture
+                        var totalDx = 0f
+                        var maxDy = 0f
+                        val touchSlop = viewConfiguration.touchSlop
+                        var dragging = false
+                        // 本手势内的拖动进度：snapTo 是异步的，直接读 drawerProgress.value 会拿到旧值导致不累积
+                        var dragProgress = 0f
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val dx = change.positionChange().x
+                            val dy = change.positionChange().y
+                            if (!dragging) {
+                                totalDx += dx
+                                maxDy += kotlin.math.abs(dy)
+                                if (totalDx > touchSlop && totalDx > maxDy * 1.2f) {
+                                    dragging = true
+                                    dragProgress = drawerProgress.value.coerceIn(0f, 1f)
+                                } else if (maxDy > touchSlop && maxDy > totalDx) {
+                                    // 纵向滑动 → 放给列表，不消费
+                                    break
+                                }
+                            }
+                            if (dragging) {
+                                change.consume()
+                                dragProgress = (dragProgress + dx / drawerPanelWidthPx).coerceIn(0f, 1f)
+                                val snapshot = dragProgress
+                                scope.launch { drawerProgress.snapTo(snapshot) }
+                            }
+                        }
+                        if (dragging) {
+                            val targetOpen = dragProgress > 0.35f
+                            if (targetOpen != drawerOpen) {
+                                drawerOpen = targetOpen
+                            } else {
+                                // drawerOpen 未变时 LaunchedEffect 不会重启，手动回弹/吸附
+                                scope.launch {
+                                    drawerProgress.animateTo(
+                                        targetValue = if (targetOpen) 1f else 0f,
+                                        animationSpec = CouiMotion.SheetSpring,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
         ) {
             // 页面整体的采样源：给「回到最新」按钮和顶部 toast 胶囊采背景
             val pageBackdrop = rememberCouiBackdrop()
