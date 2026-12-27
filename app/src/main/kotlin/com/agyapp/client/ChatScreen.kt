@@ -655,8 +655,6 @@ fun AgyScreen(
             val pageBackdrop = rememberCouiBackdrop()
             // 抽屉可见性：控制底层抽屉面板与页面压暗层是否组合
             val drawerVisible by remember { derivedStateOf { drawerValue > 0.005f } }
-            // 抽屉显示/拖动期间（drawerValue > 0.001f）顶栏不采 backdrop，改纯色顶栏
-            val topBarBackdropEnabled by remember { derivedStateOf { drawerValue <= 0.001f } }
             // 抽屉开着时按返回键应该先收起抽屉，而不是直接退出整个应用
             BackHandler(enabled = drawerVisible) { drawerOpen = false }
             // 底层：抽屉面板（不含遮罩），页面层压在它上面
@@ -713,7 +711,6 @@ fun AgyScreen(
                             modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
                             count = multiSelected.size,
                             dark = dark,
-                            backdropEnabled = topBarBackdropEnabled,
                             onCancel = {
                                 multiSelect = false
                                 multiSelected.clear()
@@ -737,7 +734,6 @@ fun AgyScreen(
                     } else {
                         ChatTopBarSection(
                             modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
-                            backdropEnabled = topBarBackdropEnabled,
                             title = currentTitle,
                             modelName = modelLabel,
                             quotaText = s.quota,

@@ -77,8 +77,6 @@ internal fun ChatTopBarSection(
     onOpenTerminal: () -> Unit,
     onOpenQuotaSheet: () -> Unit,
     onOpenSearch: (String) -> Unit,
-    /** 抽屉显示/拖动期间传 false：顶栏不采 backdrop、不画渐进模糊，退回纯色底。 */
-    backdropEnabled: Boolean = true,
 ) {
     val cs = CouiTheme.colorScheme
     val titleStyle = CouiTopAppBarDefaults.titleTextStyle()
@@ -126,8 +124,8 @@ internal fun ChatTopBarSection(
                 }
             }
             // COUI 搜索/按钮组依赖 TopAppBarSurface 提供的 LocalCouiToolbarOverlay 作用域；
-            // 抽屉打开/拖动时（backdropEnabled=false）走纯 Box 分支没有该作用域，组合即抛 IllegalStateException。
-            if (backdropEnabled && Build.VERSION.SDK_INT >= 34) {
+            // 顶栏始终由 TopAppBarSurface 承载（抽屉拖动/打开时也不再降级布局），该作用域恒存在。
+            if (Build.VERSION.SDK_INT >= 34) {
                 var searchExpanded by remember { mutableStateOf(false) }
                 var searchQuery by remember { mutableStateOf("") }
                 var focusPending by remember { mutableStateOf(false) }
@@ -211,23 +209,14 @@ internal fun ChatTopBarSection(
             }
         }
     }
-    if (backdropEnabled) {
-        TopAppBarSurface(
-            modifier = modifier.fillMaxWidth(),
-            gradientColor = cs.background,
-            fadeHeight = 120.dp,
-            bottomExtension = 16.dp,
-            useCouiBlur = true,
-            dark = dark,
-        ) { barContent() }
-    } else {
-        // 抽屉显示/拖动时：不采 backdrop，避免顶栏区域每帧重录 + 渐进模糊；纯色底承载原内容。
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .background(cs.background),
-        ) { barContent() }
-    }
+    TopAppBarSurface(
+        modifier = modifier.fillMaxWidth(),
+        gradientColor = cs.background,
+        fadeHeight = 120.dp,
+        bottomExtension = 16.dp,
+        useCouiBlur = true,
+        dark = dark,
+    ) { barContent() }
 }
 
 /** 多选模式顶栏：左「取消」、中「已选 N 条」、右「复制」。与 [ChatTopBarSection] 同一套 COUI 面材质。 */
@@ -236,7 +225,6 @@ internal fun MultiSelectTopBarSection(
     modifier: Modifier = Modifier,
     count: Int,
     dark: Boolean,
-    backdropEnabled: Boolean = true,
     onCopy: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -292,22 +280,14 @@ internal fun MultiSelectTopBarSection(
             }
         }
     }
-    if (backdropEnabled) {
-        TopAppBarSurface(
-            modifier = modifier.fillMaxWidth(),
-            gradientColor = cs.background,
-            fadeHeight = 120.dp,
-            bottomExtension = 16.dp,
-            useCouiBlur = true,
-            dark = dark,
-        ) { barContent() }
-    } else {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .background(cs.background),
-        ) { barContent() }
-    }
+    TopAppBarSurface(
+        modifier = modifier.fillMaxWidth(),
+        gradientColor = cs.background,
+        fadeHeight = 120.dp,
+        bottomExtension = 16.dp,
+        useCouiBlur = true,
+        dark = dark,
+    ) { barContent() }
 }
 
 /**
