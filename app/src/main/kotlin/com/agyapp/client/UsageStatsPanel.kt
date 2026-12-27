@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import com.itos.coui.theme.CouiTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 /** 设置 → 用量统计：近 7 天调用次数 / 耗时 / 按后端·模型聚合 / 每日柱状图 / 预算告警。 */
 @Composable
@@ -52,6 +54,12 @@ internal fun UsageStatsPanel(pad: PaddingValues) {
     var showBudget by remember { mutableStateOf(false) }
     var budgetText by remember { mutableStateOf("") }
 
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            refresh++
+        }
+    }
     val now = remember(refresh) { System.currentTimeMillis() }
     val records = remember(refresh) { UsageStats.list(ctx) }
     val since = now - 7 * 86_400_000L
@@ -233,11 +241,14 @@ internal fun UsageStatsPanel(pad: PaddingValues) {
             confirmAction = CouiDialogAction(
                 text = "保存",
                 style = CouiButtonStyle.Primary,
+                enabled = budgetText.trim().toIntOrNull() != null,
                 onClick = {
-                    val n = budgetText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
-                    UsageStats.setUsageBudget(ctx, n)
-                    showBudget = false
-                    refresh++
+                    val n = budgetText.trim().toIntOrNull()
+                    if (n != null) {
+                        UsageStats.setUsageBudget(ctx, n.coerceAtLeast(0))
+                        showBudget = false
+                        refresh++
+                    }
                 },
             ),
         ) {
@@ -252,7 +263,7 @@ internal fun UsageStatsPanel(pad: PaddingValues) {
                 )
                 TextField(
                     value = budgetText,
-                    onValueChange = { budgetText = it },
+                    onValueChange = { budgetText = it.filter(Char::isDigit).take(6) },
                     title = "每日上限（0 = 关闭）",
                     placeholder = "例如 100",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

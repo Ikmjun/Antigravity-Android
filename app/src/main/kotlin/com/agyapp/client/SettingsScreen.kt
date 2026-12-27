@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -149,7 +150,7 @@ internal fun SettingsScreen(
         var pageStack by remember(initialPage) { mutableStateOf(listOf(initialPage)) }
         val page = pageStack.lastOrNull() ?: SettingsPage.Home
         // 每页自己的滚动位置：返回/再次进入时恢复，不再跳回顶部
-        val pageListStates = remember { mutableMapOf<SettingsPage, LazyListState>() }
+        val pageListStates = remember { mutableStateMapOf<SettingsPage, LazyListState>() }
         var navForward by remember { mutableStateOf(true) }
         // 对话框开关统一收进 SettingsDialogState，渲染搬到 SettingsDialogs.kt
         val dlg = remember { SettingsDialogState() }
@@ -198,7 +199,7 @@ internal fun SettingsScreen(
         }
 
         // 版本号启动时从缓存先填，后台再刷新；实在拿不到就显示「未知」，不再一直停在「读取中…」
-        val cleanVer = run {
+        val cleanVer = remember(s.version) {
             val lines = s.version.lines().map { it.trim() }.filter {
                 it.isNotEmpty() && !it.startsWith("ERROR:") && !it.contains("logging before")
             }
@@ -208,9 +209,10 @@ internal fun SettingsScreen(
         }
 
         val batteryOk by rememberBatteryWhitelisted()
+        val overlayOk by rememberOverlayGranted()
         val healthChecks = listOf(
             s.a11yReady,
-            AndroidSettings.canDrawOverlays(ctx),
+            overlayOk,
             batteryOk,
             s.suReady,
             s.bridgePort > 0,

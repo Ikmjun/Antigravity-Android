@@ -123,7 +123,7 @@ internal fun ExtensionsPanel(
                                     title = { Text(text = "浏览插件市场", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                                     summary = {
                                         Text(
-                                            text = "119 个可安装插件，点一下即装；装完点卡片可授权",
+                                            text = "浏览可安装的插件，点一下即装；装完点卡片可授权",
                                             kind = CouiTextKind.ItemSummary,
                                             color = cs.onSurfaceVariant,
                                         )
@@ -258,9 +258,14 @@ internal fun McpPanel(
                                             checking = true
                                             val list = s.mcpServers.toList()
                                             scope.launch {
-                                                val r = withContext(Dispatchers.IO) { McpHealthStore.checkAll(ctx, list) }
-                                                health = r
-                                                checking = false
+                                                try {
+                                                    val r = runCatching {
+                                                        withContext(Dispatchers.IO) { McpHealthStore.checkAll(ctx, list) }
+                                                    }.getOrNull()
+                                                    if (r != null) health = r
+                                                } finally {
+                                                    checking = false
+                                                }
                                             }
                                         }
                                     },

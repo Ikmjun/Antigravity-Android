@@ -75,7 +75,8 @@ internal fun ChatSearchSheet(
         }
         searching = true
         delay(150)
-        val found = withContext(Dispatchers.Default) { searchTurns(session?.turns.orEmpty(), q) }
+        val turnsSnapshot = session?.turns?.toList().orEmpty()
+        val found = withContext(Dispatchers.Default) { searchTurns(turnsSnapshot, q) }
         hits = found
         searching = false
     }
@@ -151,11 +152,20 @@ internal fun ChatSearchSheet(
     }
 }
 
+private fun cleanSearchText(src: String): String = src
+    .replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "$1")
+    .replace("**", "")
+    .replace("`", "")
+    .replace('\r', ' ')
+
+/** 命中检测与片段定位统一用压掉 markdown 标记后的文本，保证高亮位置准确。 */
 private fun searchTurns(turns: List<Turn>, q: String): List<SearchHit> = buildList {
     turns.forEachIndexed { idx, turn ->
+        val cleanText = cleanSearchText(turn.text)
+        val cleanThought = cleanSearchText(turn.thoughtText)
         val src = when {
-            turn.text.contains(q, ignoreCase = true) -> turn.text
-            turn.thoughtText.contains(q, ignoreCase = true) -> turn.thoughtText
+            cleanText.contains(q, ignoreCase = true) -> cleanText
+            cleanThought.contains(q, ignoreCase = true) -> cleanThought
             else -> null
         } ?: return@forEachIndexed
         if (size >= 100) return@forEachIndexed
@@ -166,10 +176,6 @@ private fun searchTurns(turns: List<Turn>, q: String): List<SearchHit> = buildLi
 /** 取关键词前后的片段，压掉换行和 markdown 标记，并记住命中位置用于高亮。 */
 private fun buildSearchHit(idx: Int, turn: Turn, src: String, q: String): SearchHit {
     val clean = src
-        .replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "$1")
-        .replace("**", "")
-        .replace("`", "")
-        .replace('\r', ' ')
     val at = clean.indexOf(q, ignoreCase = true).coerceAtLeast(0)
     val start = (at - 30).coerceAtLeast(0)
     val end = (at + q.length + 90).coerceAtMost(clean.length)

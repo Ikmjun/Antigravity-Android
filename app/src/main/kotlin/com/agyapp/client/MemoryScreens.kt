@@ -33,6 +33,7 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import kotlin.math.roundToInt
+import java.util.Locale
 import androidx.compose.ui.graphics.Color
 import com.itos.coui.button.CouiButtonColors
 
@@ -58,7 +59,7 @@ private fun formatApproxTokens(chars: Int): String {
     val approx = (chars / 2).coerceAtLeast(0)
     return if (approx >= 1_000) {
         val k = approx / 1_000.0
-        if (approx % 1_000 == 0) "${approx / 1_000}K" else String.format("%.1fK", k)
+        if (approx % 1_000 == 0) "${approx / 1_000}K" else String.format(Locale.US, "%.1fK", k)
     } else {
         "$approx"
     }
@@ -201,11 +202,15 @@ internal fun MemoryPanelContent(
                         )
                     }
                     Spacer(Modifier.height(10.dp))
+                    var budgetDraft by remember(s.memoryBudget) { mutableFloatStateOf(s.memoryBudget.toFloat()) }
                     Slider(
-                        value = s.memoryBudget.toFloat(),
+                        value = budgetDraft,
                         onValueChange = { raw ->
-                            val snapped = ((raw / 2000f).roundToInt() * 2000)
-                                .coerceIn(MemoryStore.MIN_BUDGET_CHARS, MemoryStore.MAX_BUDGET_CHARS)
+                            budgetDraft = ((raw / 2000f).roundToInt() * 2000)
+                                .coerceIn(MemoryStore.MIN_BUDGET_CHARS, MemoryStore.MAX_BUDGET_CHARS).toFloat()
+                        },
+                        onValueChangeFinished = {
+                            val snapped = budgetDraft.toInt()
                             if (snapped != s.memoryBudget) s.applyMemoryBudget(snapped)
                         },
                         valueRange = MemoryStore.MIN_BUDGET_CHARS.toFloat()..MemoryStore.MAX_BUDGET_CHARS.toFloat(),

@@ -33,7 +33,7 @@ import java.util.Locale
 fun AgySession.loadVersion() {
         val out = runCatching {
             val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE --version")
-            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+            drainProcess(p, 30_000L).second
         }.getOrNull()?.trim().orEmpty()
         // CLI 启动前会把一行日志（ERROR: logging before google.Init: ...）混进 stdout，
         // 直接取第一行会拿到日志行，界面就永远停在「读取中…」。这里跳过噪声行，取真正的版本号。
@@ -89,7 +89,7 @@ internal fun AgySession.loadModels(force: Boolean = false) {
         }
         val out = runCatching {
             val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE models")
-            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+            drainProcess(p, 30_000L).second
         }.getOrNull().orEmpty()
         val parsed = parseModelsOutput(out)
         if (parsed.isNotEmpty()) {
@@ -108,7 +108,13 @@ private fun AgySession.applyModelList(parsed: List<Pair<String, String>>) {
             parsed.forEach { (id, name) ->
                 if (name.isNotEmpty()) modelDisplayNames[id] = name
             }
-            if (models.isEmpty()) models.addAll(parsed.map { it.first })
+            val fresh = parsed.map { it.first }
+            if (fresh.isNotEmpty()) {
+                val current = models.firstOrNull { it.isNotBlank() }
+                models.clear()
+                models.addAll(fresh)
+                if (current != null && current !in models) models.add(current)
+            }
         }
     }
 
@@ -215,10 +221,26 @@ internal fun codexDetailFrom(result: JSONObject): QuotaDetail? {
         fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
         return fmt.format(Date(sec * 1000L))
     }
-    // primary 通常是短窗口（5 小时），secondary 是每周；用 windowDurationMins 判定，避免某版本顺序变化
-    val pShort = primary != null && window(primary, 300) <= window(secondary, 10080)
-    val shortWin = if (pShort) primary else secondary
-    val longWin = if (pShort) secondary else primary
+    // 按各自的 windowDurationMins 分别归类：< 24 小时算 5h 短窗，其余算周额度；
+    // 某一个缺失时只落在它自己对应的槽位，不会把周额度错放进 5h。
+    val shortThresholdMins = 24 * 60
+    val primaryShort = primary != null && window(primary, 300) < shortThresholdMins
+    val secondaryShort = secondary != null && window(secondary, 10080) < shortThresholdMins
+    val shortWin: JSONObject?
+    val longWin: JSONObject?
+    when {
+        primary != null && secondary == null -> {
+            shortWin = if (primaryShort) primary else null
+            longWin = if (primaryShort) null else primary
+        }
+        primary == null && secondary != null -> {
+            shortWin = if (secondaryShort) secondary else null
+            longWin = if (secondaryShort) null else secondary
+        }
+        primaryShort && !secondaryShort -> { shortWin = primary; longWin = secondary }
+        secondaryShort && !primaryShort -> { shortWin = secondary; longWin = primary }
+        else -> { shortWin = primary; longWin = secondary }
+    }
     val p5 = remain(shortWin)
     val pw = remain(longWin)
     if (p5 == null && pw == null) return null
@@ -361,12 +383,13 @@ internal fun AgySession.refreshBackendQuota(spec: BackendSpec) {
             if (!quotaDetail.hasAny()) main.post { quotaDetail = QuotaDetail(backend = spec.id) }
             return
         }
-        main.post { backendQuotaNote = "" }
+        main.post { if (Backends.activeId(context) == spec.id) backendQuotaNote = "" }
         val text = buildString {
             detail.cc5hPct?.let { append("5h ").append(it).append('%') }
             detail.ccWeeklyPct?.let { if (isNotEmpty()) append(" · "); append("周 ").append(it).append('%') }
         }
         main.post {
+            if (Backends.activeId(context) != spec.id) return@post
             quotaDetail = detail
             quota = text
         }
@@ -413,7 +436,7 @@ internal fun AgySession.refreshQuota() {
         }
         val out = runCatching {
             val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE usage")
-            p.inputStream.bufferedReader().readText().also { p.waitFor() }
+            drainProcess(p, 30_000L).second
         }.getOrNull() ?: return
 
         fun matchLine(group: String, kind: String): Pair<Int?, String> {
@@ -500,7 +523,7 @@ internal fun AgySession.detectTarCmd(): String? {
             }
             val out = runCatching {
                 val p = execSu(check)
-                p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                drainProcess(p, 30_000L).second
             }.getOrDefault("")
             if (out.contains("OK")) return cand
         }
@@ -800,7 +823,7 @@ fun AgySession.updateRuntime() {
         Thread {
             val out = runCatching {
                 val p = execSu("${proxyEnvPrefix()}HOME=$HOME_DIR PATH=/system/bin exec $NATIVE update")
-                p.inputStream.bufferedReader().readText().also { p.waitFor() }
+                drainProcess(p, 30_000L).second
             }.getOrElse { "失败：" + it.message }
             main.post {
                 initLog = out.trim().ifEmpty { "已是最新" }.take(400)

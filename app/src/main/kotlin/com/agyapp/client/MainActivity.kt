@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
         }, 5_000L)
         super.onCreate(savedInstanceState)
         registerShortcuts()
-        if (savedInstanceState == null && wantsNewChat(intent)) pendingNewChat = true
+        if (wantsNewChat(intent)) pendingNewChat = true
 
         // 请求屏幕支持的最高刷新率（如 120Hz），避免动画或非滑动场景掉回 60Hz
         runCatching {
@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        intent?.getStringExtra("sessionId")?.takeIf { it.isNotEmpty() }?.let { session.select(it) }
+        selectSessionIfExists(session, intent?.getStringExtra("sessionId"))
         setContent {
             LaunchedEffect(Unit) {
                 withFrameNanos { }
@@ -184,12 +184,17 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val session = (application as AgyApp).session
-        intent.getStringExtra("sessionId")?.takeIf { it.isNotEmpty() }?.let {
-            session.select(it)
-        }
+        if (!getSharedPreferences("agy", 0).getBoolean("onboarding_done", false)) return
+        selectSessionIfExists(session, intent.getStringExtra("sessionId"))
         if (wantsNewChat(intent)) {
             if (session.sessionsLoaded) session.newSession() else pendingNewChat = true
         }
+    }
+
+    /** 只切到确实存在的会话，避免外部 intent 带错 id 切出空会话。 */
+    private fun selectSessionIfExists(session: AgySession, id: String?) {
+        if (id.isNullOrEmpty()) return
+        if (session.sessions.any { it.id == id }) session.select(id)
     }
 
     companion object {

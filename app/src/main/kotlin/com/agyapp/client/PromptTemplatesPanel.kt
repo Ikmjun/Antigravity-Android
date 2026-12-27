@@ -24,6 +24,8 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 
+private val TEMPLATE_TRIGGER_RE = Regex("^[A-Za-z0-9_\u4e00-\u9fa5-]+$")
+
 /** 输入模板管理：查看现有 `/触发词` 模板、删除、添加新模板。 */
 @Composable
 internal fun PromptTemplatesPanel(
@@ -97,8 +99,16 @@ internal fun PromptTemplatesPanel(
                     val trigger = parts.getOrNull(0)?.trim().orEmpty().removePrefix("/")
                     val title = parts.getOrNull(1)?.trim().orEmpty()
                     val content = parts.getOrNull(2)?.trim().orEmpty()
-                    if (trigger.isEmpty() || title.isEmpty() || content.isEmpty()) {
-                        Toast.makeText(ctx, "格式：触发词|标题|内容", Toast.LENGTH_SHORT).show()
+                    val err = when {
+                        trigger.isEmpty() || title.isEmpty() || content.isEmpty() -> "格式：触发词|标题|内容"
+                        !TEMPLATE_TRIGGER_RE.matches(trigger) -> "触发词只能包含中英文、数字、下划线和连字符"
+                        trigger.length > 50 || title.length > 50 -> "触发词和标题不能超过 50 个字符"
+                        content.length > 2000 -> "内容不能超过 2000 个字符"
+                        templates.any { it.trigger.equals(trigger, ignoreCase = true) } -> "已存在同名触发词 /$trigger"
+                        else -> null
+                    }
+                    if (err != null) {
+                        Toast.makeText(ctx, err, Toast.LENGTH_SHORT).show()
                     } else {
                         val next = templates + PromptTemplate(trigger = trigger, title = title, content = content)
                         PromptTemplateStore.save(ctx, next)

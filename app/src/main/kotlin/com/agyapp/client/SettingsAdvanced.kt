@@ -117,7 +117,7 @@ internal fun AdvancedPanel(
                 Divider()
                 SettingItem(
                     title = "控机 Bridge",
-                    value = if (s.bridgePort > 0) "127.0.0.1:${s.bridgePort}" else "启动中…",
+                    value = if (s.bridgePort > 0) "127.0.0.1:${s.bridgePort}" else "未启动",
                     valueColor = cs.onSurfaceVariant,
                     summary = "phone-ctl 与本机通信的本地端口，点一下刷新",
                     icon = CouiIcons.Outlined.Send,
@@ -199,11 +199,11 @@ internal fun FlowsPanel(
 ) {
     val cs = CouiTheme.colorScheme
     val ctx = LocalContext.current
-    var expanded by remember { mutableStateOf<Int?>(null) }
-    var renameTarget by remember { mutableStateOf<Int?>(null) }
+    var expanded by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var renameTarget by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
-    var deleteTarget by remember { mutableStateOf<Int?>(null) }
-    var running by remember { mutableStateOf<Int?>(null) }
+    var deleteTarget by remember { mutableStateOf<String?>(null) }
+    var running by remember { mutableStateOf<String?>(null) }
     var runOutput by remember { mutableStateOf<String?>(null) }
 
     fun stepsOf(cmd: String): List<String> {
@@ -231,7 +231,7 @@ internal fun FlowsPanel(
                     s.savedFlows.forEachIndexed { idx, (title, cmd) ->
                         if (idx > 0) Divider()
                         val steps = remember(cmd) { stepsOf(cmd) }
-                        val open = expanded == idx
+                        val open = title in expanded
                         Item(
                             title = {
                                 Text(
@@ -258,7 +258,7 @@ internal fun FlowsPanel(
                                     color = cs.accent,
                                 )
                             },
-                            onClick = { expanded = if (open) null else idx },
+                            onClick = { expanded = if (open) expanded - title else expanded + title },
                         )
                         if (open) {
                             Column(
@@ -285,11 +285,11 @@ internal fun FlowsPanel(
                                 Spacer(Modifier.height(4.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FlowChip(
-                                        text = if (running == idx) "执行中…" else "试跑",
-                                        tint = if (running == idx) cs.onSurfaceVariant else cs.accent,
+                                        text = if (running == title) "执行中…" else "试跑",
+                                        tint = if (running == title) cs.onSurfaceVariant else cs.accent,
                                         onClick = {
                                             if (running == null) {
-                                                running = idx
+                                                running = title
                                                 runOutput = null
                                                 s.runSavedFlow(idx) { ok, msg ->
                                                     running = null
@@ -304,21 +304,19 @@ internal fun FlowsPanel(
                                         },
                                     )
                                     FlowChip(text = "改名", onClick = {
-                                        renameTarget = idx
+                                        renameTarget = title
                                         renameText = title
                                     })
                                     if (idx > 0) FlowChip(text = "上移", onClick = {
                                         s.moveFlow(idx, idx - 1)
-                                        expanded = idx - 1
                                     })
                                     if (idx < s.savedFlows.lastIndex) FlowChip(text = "下移", onClick = {
                                         s.moveFlow(idx, idx + 1)
-                                        expanded = idx + 1
                                     })
                                     FlowChip(
                                         text = "删除",
                                         tint = ThemeTokens.danger(CouiTheme.isDark),
-                                        onClick = { deleteTarget = idx },
+                                        onClick = { deleteTarget = title },
                                     )
                                 }
                                 if (runOutput != null) {
@@ -336,7 +334,7 @@ internal fun FlowsPanel(
         }
     }
 
-    renameTarget?.let { idx ->
+    renameTarget?.let { name ->
         Dialog(
             onDismissRequest = { renameTarget = null },
             title = "重命名脚本",
@@ -345,7 +343,8 @@ internal fun FlowsPanel(
                 text = "保存",
                 style = CouiButtonStyle.Primary,
                 onClick = {
-                    s.renameFlow(idx, renameText)
+                    val idx = s.savedFlows.indexOfFirst { it.first == name }
+                    if (idx >= 0) s.renameFlow(idx, renameText)
                     renameTarget = null
                 },
             ),
@@ -356,16 +355,16 @@ internal fun FlowsPanel(
         }
     }
 
-    deleteTarget?.let { idx ->
-        val title = s.savedFlows.getOrNull(idx)?.first ?: ""
+    deleteTarget?.let { name ->
+        val idx = s.savedFlows.indexOfFirst { it.first == name }
         Dialog(
             onDismissRequest = { deleteTarget = null },
             title = "删除脚本",
-            message = "确定删除「$title」吗？删除后无法恢复。",
+            message = "确定删除「$name」吗？删除后无法恢复。",
             dismissAction = CouiDialogAction("取消", onClick = { deleteTarget = null }),
             confirmAction = dangerAction(text = "删除") {
-                s.deleteSavedFlow(idx)
-                if (expanded == idx) expanded = null
+                if (idx >= 0) s.deleteSavedFlow(idx)
+                expanded = expanded - name
                 deleteTarget = null
             },
         )

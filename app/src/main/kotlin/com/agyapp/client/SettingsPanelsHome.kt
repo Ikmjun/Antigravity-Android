@@ -49,6 +49,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,22 +108,31 @@ private fun RuntimeModeCard(s: AgySession) {
     val cs = CouiTheme.colorScheme
     val ctx = LocalContext.current
     var rootMode by remember { mutableStateOf(RuntimeEnv.rootMode) }
+    var pendingMode by remember { mutableStateOf<Boolean?>(null) }
+    var switching by remember { mutableStateOf(false) }
 
     fun applyMode(target: Boolean) {
-        // 切换前先把当前环境的账号搬到目标环境，否则切过去就是「未登录」
-        val moved = runCatching { AccountSync.syncBeforeSwitch(ctx, target) }.getOrDefault(0)
-        RuntimeEnv.setRootMode(ctx, target)
-        rootMode = target
-        s.client?.stop(); s.client = null
-        s.refreshRuntime()
-        s.refreshAccounts()
-        val where = if (target) "Root 环境" else "免 Root 环境"
-        val msg = when {
-            moved > 0 -> "已切到$where，同步了 $moved 个账号"
-            AccountSync.countTargetAccounts() > 0 -> "已切到$where"
-            else -> "已切到$where（尚无账号，需登录一次）"
-        }
-        android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+        if (switching) return
+        switching = true
+        Thread {
+            // 切换前先把当前环境的账号搬到目标环境，否则切过去就是「未登录」
+            val moved = runCatching { AccountSync.syncBeforeSwitch(ctx, target) }.getOrDefault(0)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                RuntimeEnv.setRootMode(ctx, target)
+                rootMode = target
+                switching = false
+                s.client?.stop(); s.client = null
+                s.refreshRuntime()
+                s.refreshAccounts()
+                val where = if (target) "Root 环境" else "免 Root 环境"
+                val msg = when {
+                    moved > 0 -> "已切到$where，同步了 $moved 个账号"
+                    AccountSync.countTargetAccounts() > 0 -> "已切到$where"
+                    else -> "已切到$where（尚无账号，需登录一次）"
+                }
+                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }.start()
     }
 
     Group(
@@ -151,7 +161,8 @@ private fun RuntimeModeCard(s: AgySession) {
             trailing = {
                 com.itos.coui.switch.Switch(
                     checked = rootMode,
-                    onCheckedChange = { applyMode(it) },
+                    onCheckedChange = { pendingMode = it },
+                    enabled = !switching,
                 )
             },
         )
@@ -223,8 +234,10 @@ private fun RuntimeModeCard(s: AgySession) {
                                     p.waitFor()
                                     out.replace('\n', ' ')
                                 }.getOrElse { "失败：${it.message}" }
-                                probe = r.take(120)
-                                running = false
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    probe = r.take(120)
+                                    running = false
+                                }
                             }.start()
                         }
                     },
@@ -232,6 +245,25 @@ private fun RuntimeModeCard(s: AgySession) {
                 )
             }
         }
+    }
+
+    pendingMode?.let { target ->
+        Dialog(
+            onDismissRequest = { if (!switching) pendingMode = null },
+            title = "切换运行时环境",
+            message = if (target) "将切换到 Root 环境：会停止当前会话连接，并把账号数据同步到 /data/local/tmp。"
+            else "将切换到免 Root 环境：会停止当前会话连接，并把账号数据同步到应用沙箱。",
+            dismissAction = CouiDialogAction("取消", onClick = { if (!switching) pendingMode = null }),
+            confirmAction = CouiDialogAction(
+                text = "切换",
+                style = CouiButtonStyle.Primary,
+                enabled = !switching,
+                onClick = {
+                    pendingMode = null
+                    applyMode(target)
+                },
+            ),
+        )
     }
 }
 
@@ -259,31 +291,45 @@ internal fun HomePanel(
             searchQuery = ""
         }
     }
-    val toolCount = s.sessions.sumOf { sess -> sess.turns.sumOf { t -> t.tools.size } }
-    val searchEntries = listOf(
-        SettingsSearchEntry("外观与主题", "设置 · 通用", "主题、字号与界面缩放", "主题 深色 浅色 外观 字体 字号 缩放", { onNavigate(SettingsPage.Appearance) }),
-        SettingsSearchEntry("工作区", "设置 · 通用", "切换或管理自定义工作区", "工作区 目录 路径 workspace", { onNavigate(SettingsPage.Workspace) }),
-        SettingsSearchEntry("网络代理", "设置 · 通用", if (s.proxyUrl.isBlank()) "未配置" else "已配置", "代理 网络 proxy http https", { dlg.editProxy = true }),
-        SettingsSearchEntry("高级", "设置 · 通用", "分屏、录制脚本、Bridge、超级岛、账号工具", "高级 控机 bridge 录制 脚本 超级岛 日志 分屏", { onNavigate(SettingsPage.Advanced) }),
-        SettingsSearchEntry("角色预设", "设置 · 对话与记忆", s.currentPersona().name, "角色 persona 人设 提示词", { onNavigate(SettingsPage.Personas) }),
-        SettingsSearchEntry("长期记忆库", "设置 · 对话与记忆", "${s.memories.size} 条", "记忆 memory 长期", { onNavigate(SettingsPage.Memory) }),
-        SettingsSearchEntry("工具与开关", "设置 · 扩展与任务", if (toolCount == 0) "暂无调用记录" else "已调用 $toolCount 次", "工具 tools 调用 统计", { onNavigate(SettingsPage.Tools) }),
-        SettingsSearchEntry("扩展", "设置 · 扩展与任务", "Skill、插件与市场", "扩展 skill 插件 市场 plugin", { onNavigate(SettingsPage.Extensions) }),
-        SettingsSearchEntry("MCP 服务", "设置 · 扩展与任务", if (s.mcpServers.isEmpty()) "未配置" else "${s.mcpServers.size} 项", "mcp 服务 服务器", { onNavigate(SettingsPage.Mcp) }),
-        SettingsSearchEntry("定时任务", "设置 · 扩展与任务", "定时或周期执行的任务", "定时 任务 计划 cron 定时任务", {
-            onNavigate(SettingsPage.Cron)
-        }),
-        SettingsSearchEntry("AI 后端", "设置 · 扩展与任务", Backends.active(ctx).label, "后端 backend codex claude gemini opencode acp 模型", { onNavigate(SettingsPage.Backends) }),
-        SettingsSearchEntry("子代理", "设置 · 扩展与任务", SubagentTracker.snapshot().size.let { if (it == 0) "查看" else "$it 条记录" }, "子代理 subagent 任务 活动 记录", { onNavigate(SettingsPage.Subagents) }),
-        SettingsSearchEntry("后台虚拟屏执行", "设置 · 控机与虚拟屏", if (s.virtualDisplayMode) "已允许" else "未允许", "虚拟屏 后台 控机 vdisplay", { s.toggleVirtualDisplayMode() }),
-        SettingsSearchEntry("权限与安全", "设置 · 权限与安全", "$healthOkCount/6 就绪", "权限 安全 审批 模式 无障碍 悬浮窗 电池 白名单 权限模式", { onNavigate(SettingsPage.Permissions) }),
-        SettingsSearchEntry("模型编排（双模型）", "设置 · 权限与安全", "规划模型 + 执行模型", "模型 编排 orchestrator 规划 执行", { dlg.editOrchestrator = true }),
-        SettingsSearchEntry("运行环境与备份", "设置 · 运行环境与关于", "版本、更新运行时、备份与还原", "版本 更新 重装 运行时 备份 还原 linux", { onNavigate(SettingsPage.Runtime) }),
-        SettingsSearchEntry("Linux 独立环境", "设置 · 运行环境与关于", "Ubuntu 容器工具链", "linux ubuntu 容器 node python ffmpeg", { onNavigate(SettingsPage.LinuxEnv) }),
-        SettingsSearchEntry("关于应用", "设置 · 运行环境与关于", "版本、更新检查与开源许可", "关于 版本 更新 许可 致谢", { onNavigate(SettingsPage.About) }),
-        SettingsSearchEntry("诊断与崩溃日志", "设置 · 高级", "查看近期运行日志", "日志 崩溃 诊断 log", { openLogs() }),
-        SettingsSearchEntry("清理服务端会话", "设置 · 权限与安全", "删除服务端保存的会话记录", "清理 服务端 会话", { dlg.pendingCleanServer = true }),
-    )
+    val toolCount = remember(s.sessions) { s.sessions.sumOf { sess -> sess.turns.sumOf { t -> t.tools.size } } }
+    val subagentCount = SubagentTracker.snapshot().size
+    val navTo by rememberUpdatedState(onNavigate)
+    val latestOpenLogs by rememberUpdatedState(openLogs)
+    val searchEntries = remember(
+        toolCount, subagentCount, s.memories.size, s.mcpServers.size, s.proxyUrl,
+        s.virtualDisplayMode, healthOkCount, s.backendId, s.activePersonaId, s.savedFlows.size,
+    ) {
+        listOf(
+            SettingsSearchEntry("外观与主题", "设置 · 通用", "主题、字号与界面缩放", "主题 深色 浅色 外观 字体 字号 缩放", { navTo(SettingsPage.Appearance) }),
+            SettingsSearchEntry("工作区", "设置 · 通用", "切换或管理自定义工作区", "工作区 目录 路径 workspace", { navTo(SettingsPage.Workspace) }),
+            SettingsSearchEntry("网络代理", "设置 · 通用", if (s.proxyUrl.isBlank()) "未配置" else "已配置", "代理 网络 proxy http https", { dlg.editProxy = true }),
+            SettingsSearchEntry("高级", "设置 · 通用", "分屏、录制脚本、Bridge、超级岛、账号工具", "高级 控机 bridge 录制 脚本 超级岛 日志 分屏", { navTo(SettingsPage.Advanced) }),
+            SettingsSearchEntry("录制脚本", "设置 · 通用", if (s.savedFlows.isEmpty()) "暂无" else "${s.savedFlows.size} 条", "录制 脚本 flow 自动化 回放", { navTo(SettingsPage.Flows) }),
+            SettingsSearchEntry("角色预设", "设置 · 对话与记忆", s.currentPersona().name, "角色 persona 人设 提示词", { navTo(SettingsPage.Personas) }),
+            SettingsSearchEntry("长期记忆库", "设置 · 对话与记忆", "${s.memories.size} 条", "记忆 memory 长期", { navTo(SettingsPage.Memory) }),
+            SettingsSearchEntry("编辑记忆文件", "设置 · 对话与记忆", "全屏编辑 MEMORY.md", "记忆 编辑 memory 文件 原文", { navTo(SettingsPage.MemoryEditor) }),
+            SettingsSearchEntry("新增记忆", "设置 · 对话与记忆", "快速追加一条核心记忆", "记忆 新增 添加 memory 条目", { navTo(SettingsPage.MemoryAdd) }),
+            SettingsSearchEntry("输入模板", "设置 · 对话与记忆", "${PromptTemplateStore.load(ctx).size} 个", "输入 模板 prompt 快捷", { navTo(SettingsPage.PromptTemplates) }),
+            SettingsSearchEntry("工具与开关", "设置 · 扩展与任务", if (toolCount == 0) "暂无调用记录" else "已调用 $toolCount 次", "工具 tools 调用 统计", { navTo(SettingsPage.Tools) }),
+            SettingsSearchEntry("扩展", "设置 · 扩展与任务", "Skill、插件与市场", "扩展 skill 插件 市场 plugin", { navTo(SettingsPage.Extensions) }),
+            SettingsSearchEntry("插件市场", "设置 · 扩展与任务", "浏览可安装的插件", "插件 市场 plugin market 安装", { navTo(SettingsPage.PluginMarket) }),
+            SettingsSearchEntry("MCP 服务", "设置 · 扩展与任务", if (s.mcpServers.isEmpty()) "未配置" else "${s.mcpServers.size} 项", "mcp 服务 服务器", { navTo(SettingsPage.Mcp) }),
+            SettingsSearchEntry("定时任务", "设置 · 扩展与任务", "定时或周期执行的任务", "定时 任务 计划 cron 定时任务", { navTo(SettingsPage.Cron) }),
+            SettingsSearchEntry("AI 后端", "设置 · 扩展与任务", Backends.active(ctx).label, "后端 backend codex claude gemini opencode acp 模型", { navTo(SettingsPage.Backends) }),
+            SettingsSearchEntry("模型提供商", "设置 · 扩展与任务", "OpenAI 兼容接口", "openai 兼容 模型提供商 provider 接口", { navTo(SettingsPage.OpenAiCompat) }),
+            SettingsSearchEntry("子代理", "设置 · 扩展与任务", if (subagentCount == 0) "查看" else "$subagentCount 条记录", "子代理 subagent 任务 活动 记录", { navTo(SettingsPage.Subagents) }),
+            SettingsSearchEntry("后台虚拟屏执行", "设置 · 控机与虚拟屏", if (s.virtualDisplayMode) "已允许" else "未允许", "虚拟屏 后台 控机 vdisplay", { navTo(SettingsPage.Permissions) }),
+            SettingsSearchEntry("权限与安全", "设置 · 权限与安全", "$healthOkCount/6 就绪", "权限 安全 审批 模式 无障碍 悬浮窗 电池 白名单 权限模式", { navTo(SettingsPage.Permissions) }),
+            SettingsSearchEntry("模型编排（双模型）", "设置 · 权限与安全", "规划模型 + 执行模型", "模型 编排 orchestrator 规划 执行", { dlg.editOrchestrator = true }),
+            SettingsSearchEntry("运行环境与备份", "设置 · 运行环境与关于", "版本、更新运行时、备份与还原", "版本 更新 重装 运行时 备份 还原 linux", { navTo(SettingsPage.Runtime) }),
+            SettingsSearchEntry("Linux 独立环境", "设置 · 运行环境与关于", "Ubuntu 容器工具链", "linux ubuntu 容器 node python ffmpeg", { navTo(SettingsPage.LinuxEnv) }),
+            SettingsSearchEntry("关于应用", "设置 · 运行环境与关于", "版本、更新检查与开源许可", "关于 版本 更新 许可 致谢", { navTo(SettingsPage.About) }),
+            SettingsSearchEntry("用量统计", "设置 · 运行环境与关于", "近 7 天调用次数与耗时", "用量 统计 预算 tokens usage", { navTo(SettingsPage.UsageStats) }),
+            SettingsSearchEntry("CLI 更新日志", "设置 · 运行环境与关于", "查看运行时更新记录", "cli 更新 日志 changelog", { navTo(SettingsPage.CliChangelog) }),
+            SettingsSearchEntry("诊断与崩溃日志", "设置 · 高级", "查看近期运行日志", "日志 崩溃 诊断 log", { latestOpenLogs() }),
+            SettingsSearchEntry("清理服务端会话", "设置 · 权限与安全", "删除服务端保存的会话记录", "清理 服务端 会话", { dlg.pendingCleanServer = true }),
+        )
+    }
 
     SettingsLazyList(pad) {
         item {

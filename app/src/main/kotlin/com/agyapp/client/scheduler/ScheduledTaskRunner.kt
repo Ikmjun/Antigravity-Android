@@ -39,6 +39,9 @@ internal object ScheduledTaskRunner {
     private const val TAG = "AgyScheduledTask"
     private const val POLL_INTERVAL_MS = 500L
     private const val SUMMARY_MAX_CHARS = 160
+    private const val ISOLATED_SESSION_TAG = "scheduled-isolated"
+    private const val MAX_ISOLATED_SESSIONS = 50
+    private val storeLock = Any()
 
     private val titleTimeFormat: SimpleDateFormat
         get() = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
@@ -55,11 +58,18 @@ internal object ScheduledTaskRunner {
         val scheduledFor = task.nextRunAt ?: now
         val decision = ScheduledTaskScheduleCalculator.evaluateMisfire(task, scheduledFor, now)
 
+        if (decision is ScheduledTaskScheduleCalculator.MisfireDecision.Wait) {
+            // 闹钟提前唤醒：不提前执行，重新挂上下一次闹钟
+            ScheduledTaskAlarmScheduler.scheduleNext(ctx)
+            return
+        }
+
         if (decision is ScheduledTaskScheduleCalculator.MisfireDecision.Skip) {
             val next = ScheduledTaskScheduleCalculator.computeNextRunAt(
                 schedule = task.schedule,
                 afterMs = now,
                 quietHours = task.quietHours,
+                anchorMs = scheduledFor,
             )
             patch(ctx, taskId) {
                 it.copy(
@@ -81,6 +91,7 @@ internal object ScheduledTaskRunner {
             schedule = task.schedule,
             afterMs = now,
             quietHours = task.quietHours,
+            anchorMs = scheduledFor,
         )
         patch(ctx, taskId) {
             it.copy(
@@ -95,7 +106,22 @@ internal object ScheduledTaskRunner {
 
         // 广播里启动前台服务：exact alarm 触发的 receiver 属于 FGS 启动豁免场景，
         // 服务一起来进程就不会被回收，执行可以安心跑在后台线程上。
-        RunService.start(ctx)
+        val serviceStart = runCatching { RunService.start(ctx) }
+        if (serviceStart.isFailure) {
+            // 启动前台服务失败：回滚刚写入的 RUNNING/nextRunAt 状态，并按失败收尾
+            patch(ctx, taskId) {
+                it.copy(
+                    nextRunAt = task.nextRunAt,
+                    lastRunAt = task.lastRunAt,
+                    lastStatus = task.lastStatus,
+                    enabled = task.enabled,
+                )
+            }
+            val msg = serviceStart.exceptionOrNull()?.message ?: "启动前台服务失败"
+            finish(ctx, taskId, ScheduledTaskRunStatus.FAILED, msg, null)
+            ScheduledTaskAlarmScheduler.scheduleNext(ctx)
+            return
+        }
         Thread({ execute(ctx, task) }, "agy-scheduled-${task.id.take(8)}").start()
     }
 
@@ -119,55 +145,62 @@ internal object ScheduledTaskRunner {
 
         // 任务级能力边界：审批层按这个裁剪，任务跑完/中断时清掉
         session.sessionCapabilities[target.id] = task.capabilities
-        val started = runCatching { onMain { session.start(target, task.buildPrompt(), emptyList()) } }
-        if (started.isFailure) {
-            session.sessionCapabilities.remove(target.id)
-            val msg = started.exceptionOrNull()?.message ?: "启动失败"
-            finish(ctx, task.id, ScheduledTaskRunStatus.FAILED, msg, target.id)
-            return
-        }
-
-        val timeoutMs = task.timeoutSeconds
-            .coerceIn(ScheduledTask.MIN_TIMEOUT_SECONDS, ScheduledTask.MAX_TIMEOUT_SECONDS) * 1000L
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
-        var timedOut = false
-        while (true) {
-            runCatching { Thread.sleep(POLL_INTERVAL_MS) }
-            val active = runCatching { onMain { session.runningSessions.contains(target.id) } }
-                .getOrDefault(false)
-            if (!active) break
-            if (SystemClock.elapsedRealtime() >= deadline) {
-                timedOut = true
-                break
+        try {
+            val beforeCount = runCatching { session.sessionOf(target.id)?.turns?.size ?: 0 }.getOrDefault(0)
+            val started = runCatching { onMain { session.start(target, task.buildPrompt(), emptyList()) } }
+            if (started.isFailure) {
+                val msg = started.exceptionOrNull()?.message ?: "启动失败"
+                finish(ctx, task.id, ScheduledTaskRunStatus.FAILED, msg, target.id)
+                return
             }
-        }
-        if (timedOut) {
-            runCatching { onMain { session.cancel(target.id) } }
-            runCatching { Thread.sleep(800) }
-        }
 
-        val turn = runCatching {
-            session.sessionOf(target.id)?.turns?.lastOrNull { it.role == Role.Agent }
-        }.getOrNull()
+            val timeoutMs = task.timeoutSeconds
+                .coerceIn(ScheduledTask.MIN_TIMEOUT_SECONDS, ScheduledTask.MAX_TIMEOUT_SECONDS) * 1000L
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            var timedOut = false
+            while (true) {
+                runCatching { Thread.sleep(POLL_INTERVAL_MS) }
+                val active = runCatching { onMain { session.runningSessions.contains(target.id) } }
+                    .getOrDefault(false)
+                if (!active) break
+                if (SystemClock.elapsedRealtime() >= deadline) {
+                    timedOut = true
+                    break
+                }
+            }
+            if (timedOut) {
+                runCatching { onMain { session.cancel(target.id) } }
+                runCatching { Thread.sleep(800) }
+            }
 
-        val text = turn?.text.orEmpty().trim()
-        val status = when {
-            timedOut -> ScheduledTaskRunStatus.TIMEOUT
-            turn == null -> ScheduledTaskRunStatus.FAILED
-            turn.status == RunStatus.FAILED -> ScheduledTaskRunStatus.FAILED
-            turn.status == RunStatus.CANCELLED -> ScheduledTaskRunStatus.CANCELLED
-            turn.status == RunStatus.RUNNING -> ScheduledTaskRunStatus.TIMEOUT
-            else -> ScheduledTaskRunStatus.DELIVERED
+            // 只认本轮新追加的 turn：否则会话里上一轮的旧结论会被当成本次结果
+            val turn = runCatching {
+                session.sessionOf(target.id)?.turns
+                    ?.takeIf { it.size > beforeCount }
+                    ?.drop(beforeCount)
+                    ?.lastOrNull { it.role == Role.Agent }
+            }.getOrNull()
+
+            val text = turn?.text.orEmpty().trim()
+            val status = when {
+                timedOut -> ScheduledTaskRunStatus.TIMEOUT
+                turn == null -> ScheduledTaskRunStatus.FAILED
+                turn.status == RunStatus.FAILED -> ScheduledTaskRunStatus.FAILED
+                turn.status == RunStatus.CANCELLED -> ScheduledTaskRunStatus.CANCELLED
+                turn.status == RunStatus.RUNNING -> ScheduledTaskRunStatus.TIMEOUT
+                else -> ScheduledTaskRunStatus.DELIVERED
+            }
+            val summary = when (status) {
+                ScheduledTaskRunStatus.TIMEOUT -> "运行超过 ${task.timeoutSeconds} 秒，已中断"
+                ScheduledTaskRunStatus.FAILED ->
+                    turn?.meta?.takeIf { it.isNotBlank() && it != "agy · 完成" } ?: "运行失败"
+                ScheduledTaskRunStatus.CANCELLED -> "已取消"
+                else -> compact(text)
+            }
+            finish(ctx, task.id, status, summary, target.id)
+        } finally {
+            session.sessionCapabilities.remove(target.id)
         }
-        val summary = when (status) {
-            ScheduledTaskRunStatus.TIMEOUT -> "运行超过 ${task.timeoutSeconds} 秒，已中断"
-            ScheduledTaskRunStatus.FAILED ->
-                turn?.meta?.takeIf { it.isNotBlank() && it != "agy · 完成" } ?: "运行失败"
-            ScheduledTaskRunStatus.CANCELLED -> "已取消"
-            else -> compact(text)
-        }
-        session.sessionCapabilities.remove(target.id)
-        finish(ctx, task.id, status, summary, target.id)
     }
 
     // ── 收尾 ──────────────────────────────────────────────────────────────
@@ -258,10 +291,25 @@ internal object ScheduledTaskRunner {
             ScheduledTaskSessionMode.ISOLATED ->
                 "${task.name.ifBlank { "定时任务" }} · ${titleTimeFormat.format(Date())}"
         }
-        val created = session.newSessionObject(title = title, workspace = session.workIndex)
+        val base = session.newSessionObject(title = title, workspace = session.workIndex)
+        val created = if (task.sessionMode == ScheduledTaskSessionMode.ISOLATED) {
+            base.copy(tags = (base.tags + ISOLATED_SESSION_TAG).distinct())
+        } else {
+            base
+        }
         session.sessions.add(0, created)
         if (task.sessionMode == ScheduledTaskSessionMode.DEDICATED) {
             patch(ctx, task.id) { it.copy(dedicatedConversationKey = created.id) }
+        } else {
+            // ISOLATED 会话只保留最近 50 个，避免每次触发都无限堆积
+            val isolated = session.sessions
+                .filter { ISOLATED_SESSION_TAG in it.tags && it.id != created.id }
+                .sortedByDescending { it.createdAt }
+            if (isolated.size >= MAX_ISOLATED_SESSIONS) {
+                isolated.drop(MAX_ISOLATED_SESSIONS - 1).forEach { old ->
+                    runCatching { session.deleteSession(old.id) }
+                }
+            }
         }
         return created
     }
@@ -289,11 +337,14 @@ internal object ScheduledTaskRunner {
     /** 读 → 改 → 写回单个任务；找不到就静默忽略（可能已被用户删掉）。 */
     private inline fun patch(ctx: Context, taskId: String, block: (ScheduledTask) -> ScheduledTask) {
         runCatching {
-            val list = ScheduledTaskStore.load(ctx)
-            val idx = list.indexOfFirst { it.id == taskId }
-            if (idx < 0) return
-            val updated = list.toMutableList().apply { set(idx, block(list[idx])) }
-            ScheduledTaskStore.save(ctx, updated)
+            synchronized(storeLock) {
+                val list = ScheduledTaskStore.load(ctx)
+                val idx = list.indexOfFirst { it.id == taskId }
+                if (idx >= 0) {
+                    val updated = list.toMutableList().apply { set(idx, block(list[idx])) }
+                    ScheduledTaskStore.save(ctx, updated)
+                }
+            }
         }.onFailure { Log.w(TAG, "写回任务 $taskId 失败：${it.message}") }
     }
 

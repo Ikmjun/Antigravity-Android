@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import android.graphics.Bitmap
 import java.io.File
+import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -513,7 +514,7 @@ internal fun formatFileSize(bytes: Long): String = when {
     bytes < 0L -> ""
     bytes < 1024L -> "${bytes} B"
     bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
-    else -> String.format("%.1f MB", bytes / (1024f * 1024f))
+    else -> String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))
 }
 
 @Composable

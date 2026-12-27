@@ -170,10 +170,19 @@ internal fun RuntimePanel(
         if (uri != null) {
             Thread {
                 val r = BackupManager.restoreFrom(ctx, uri)
-                val msg = r.getOrElse { "还原失败：${it.message ?: it.javaClass.simpleName}" }
+                val failed = r.exceptionOrNull()?.let { "还原失败：${it.message ?: it.javaClass.simpleName}" }
                 Handler(Looper.getMainLooper()).post {
-                    backupMsg = msg
-                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                    if (failed == null) {
+                        val done = "还原完成，建议重启应用"
+                        backupMsg = done
+                        s.refreshMemoryState()
+                        s.refreshAccounts()
+                        s.refreshExtras()
+                        Toast.makeText(ctx, done, Toast.LENGTH_LONG).show()
+                    } else {
+                        backupMsg = failed
+                        Toast.makeText(ctx, failed, Toast.LENGTH_LONG).show()
+                    }
                 }
             }.start()
         }
@@ -235,10 +244,12 @@ internal fun RuntimePanel(
                     if (p.isAlive) p.destroyForcibly()
                 }
                 reader.join(800)
+                if (reader.isAlive) reader.interrupt()
                 if (!ok) {
-                    msg = synchronized(out) { out.toString().trim() }
-                        .lines().firstOrNull { it.isNotBlank() }?.take(60)
-                        ?: "退出码 ${runCatching { p.exitValue() }.getOrDefault(-1)}"
+                    val code = runCatching { p.exitValue() }.getOrDefault(-1)
+                    val first = synchronized(out) { out.toString().trim() }
+                        .lines().firstOrNull { it.isNotBlank() }?.take(50)
+                    msg = if (first != null) "$first（退出码 $code）" else "退出码 $code"
                 }
             }.onFailure {
                 ok = false

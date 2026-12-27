@@ -19,10 +19,17 @@ class ScheduledTaskReceiver : BroadcastReceiver() {
         if (intent?.action != ScheduledTaskAlarmScheduler.ACTION_FIRE) return
         val taskId = intent.getStringExtra(ScheduledTaskAlarmScheduler.EXTRA_TASK_ID)
         if (taskId.isNullOrBlank()) return
-        runCatching { ScheduledTaskRunner.fire(ctx.applicationContext, taskId) }
-            .onFailure {
+        val appCtx = ctx.applicationContext
+        val pending = goAsync()
+        Thread({
+            try {
+                ScheduledTaskRunner.fire(appCtx, taskId)
+            } catch (t: Throwable) {
                 // 兜底：至少把下一个任务重新挂上，避免整条链路因为一次异常彻底停摆
-                runCatching { ScheduledTaskAlarmScheduler.scheduleNext(ctx.applicationContext) }
+                runCatching { ScheduledTaskAlarmScheduler.scheduleNext(appCtx) }
+            } finally {
+                runCatching { pending.finish() }
             }
+        }, "agy-scheduled-receiver").start()
     }
 }

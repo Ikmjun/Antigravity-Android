@@ -49,6 +49,8 @@ internal object ScheduledTaskScheduleCalculator {
     sealed interface MisfireDecision {
         data object RunNow : MisfireDecision
         data object RunCatchUp : MisfireDecision
+        /** 尚未到预定时间（闹钟提前唤醒）：什么都不做，等下一个闹钟。 */
+        data object Wait : MisfireDecision
         data class Skip(val reason: String) : MisfireDecision
     }
 
@@ -64,6 +66,7 @@ internal object ScheduledTaskScheduleCalculator {
         afterMs: Long,
         quietHours: ScheduledTaskQuietHours = ScheduledTaskQuietHours(),
         defaultZone: ZoneId = ZoneId.systemDefault(),
+        anchorMs: Long? = null,
     ): Long? {
         val zone = resolveZone(schedule, defaultZone)
         return when (schedule.kind) {
@@ -93,7 +96,18 @@ internal object ScheduledTaskScheduleCalculator {
             ScheduledTaskTriggerKind.INTERVAL -> {
                 val intervalMinutes = schedule.intervalMinutes.coerceIn(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES)
                 val stepMs = intervalMinutes * 60_000L
-                var candidate = afterMs + stepMs
+                // 已知上一次预定时间时按它对齐（anchor + k * step），避免每次触发漂移累加
+                var candidate = if (anchorMs != null && anchorMs <= afterMs) {
+                    var t = anchorMs + stepMs
+                    var guard = 0
+                    while (t <= afterMs && guard < 100_000) {
+                        t += stepMs
+                        guard++
+                    }
+                    if (t <= afterMs) afterMs + stepMs else t
+                } else {
+                    afterMs + stepMs
+                }
                 // 若命中安静时段，则按步长顺延出安静时段，避免无意义空转。
                 if (quietHours.enabled) {
                     var guard = 0
@@ -114,6 +128,30 @@ internal object ScheduledTaskScheduleCalculator {
 
     /** 校验排期配置是否有效，返回面向用户的本地化错误提示或 null。 */
     fun validateSchedule(
+        schedule: ScheduledTaskSchedule,
+        nowMs: Long,
+        defaultZone: ZoneId = ZoneId.systemDefault(),
+        quietHours: ScheduledTaskQuietHours = ScheduledTaskQuietHours(),
+    ): String? {
+        val base = validateScheduleBase(schedule, nowMs, defaultZone)
+        if (base != null) return base
+        if (quietHours.enabled) {
+            val zone = resolveZone(schedule, defaultZone)
+            val withQuiet = computeNextRunAt(schedule, nowMs, quietHours, zone)
+            if (withQuiet == null) {
+                val plain = computeNextRunAt(schedule, nowMs, ScheduledTaskQuietHours(), zone)
+                if (plain != null) {
+                    return AppStrings.get(
+                        R.string.scheduled_error_quiet_hours_conflict,
+                        "所选触发时间总是落在免打扰时段内，请调整时间或关闭免打扰",
+                    )
+                }
+            }
+        }
+        return null
+    }
+
+    private fun validateScheduleBase(
         schedule: ScheduledTaskSchedule,
         nowMs: Long,
         defaultZone: ZoneId = ZoneId.systemDefault(),
@@ -197,14 +235,16 @@ internal object ScheduledTaskScheduleCalculator {
                 AppStrings.get(R.string.scheduled_skip_quiet_hours, "当前处于免打扰时段，已跳过本次执行"),
             )
         }
+        // 还没到预定时间：不提前跑，等下一个闹钟
+        if (nowMs < scheduledForAt) return MisfireDecision.Wait
         val delayMs = (nowMs - scheduledForAt).coerceAtLeast(0L)
-        // 2 分钟以内视为正常系统抖动（Android Doze / 精确闹钟唤醒耗时），按准点执行处理。
-        if (delayMs <= 2 * 60_000L) return MisfireDecision.RunNow
         return when (task.misfirePolicy) {
-            ScheduledTaskMisfirePolicy.SKIP -> MisfireDecision.Skip(
+            ScheduledTaskMisfirePolicy.SKIP -> if (delayMs > 0L) MisfireDecision.Skip(
                 AppStrings.get(R.string.scheduled_skip_misfire_policy, "已错过预定触发时间，按策略跳过"),
-            )
+            ) else MisfireDecision.RunNow
             ScheduledTaskMisfirePolicy.RUN_ONCE_WITHIN_WINDOW -> {
+                // 2 分钟以内视为正常系统抖动（Android Doze / 精确闹钟唤醒耗时），按准点执行处理。
+                if (delayMs <= 2 * 60_000L) return MisfireDecision.RunNow
                 val windowMs = task.misfireWindowMinutes.coerceIn(5, 24 * 60) * 60_000L
                 if (delayMs <= windowMs) {
                     MisfireDecision.RunCatchUp
@@ -255,8 +295,8 @@ internal object ScheduledTaskScheduleCalculator {
             daysOfMonth = dom,
             months = months,
             daysOfWeek = dow,
-            domWildcard = fields[2] == "*",
-            dowWildcard = fields[4] == "*",
+            domWildcard = fields[2] == "*" || dom == (1..31).toSet(),
+            dowWildcard = fields[4] == "*" || dow == (0..6).toSet(),
         )
     }
 

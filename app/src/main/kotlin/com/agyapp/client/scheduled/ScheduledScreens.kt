@@ -107,6 +107,21 @@ fun ScheduledTasksScreen(pad: PaddingValues = PaddingValues()) {
             }
         }
 
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val am = ctx.getSystemService(android.content.Context.ALARM_SERVICE) as? android.app.AlarmManager
+            if (am != null && !am.canScheduleExactAlarms()) {
+                item {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        Text(
+                            text = "系统未授予精确闹钟权限，定时任务可能会延迟几分钟触发。",
+                            kind = CouiTextKind.GroupFooter,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
         if (tasks.isEmpty()) {
             item {
                 Group(title = "还没有定时任务") {
@@ -285,9 +300,14 @@ fun ScheduledTaskEditor(
         daysOfWeek = days,
         timezoneId = draft.schedule.timezoneId,
     )
-    val validationError = remember(schedule) {
-        runCatching { ScheduledTaskScheduleCalculator.validateSchedule(schedule, System.currentTimeMillis()) }
-            .getOrNull()
+    val validationError = remember(schedule, draft.quietHours) {
+        runCatching {
+            ScheduledTaskScheduleCalculator.validateSchedule(
+                schedule,
+                System.currentTimeMillis(),
+                quietHours = draft.quietHours,
+            )
+        }.getOrNull()
     }
     val nextRun: Long? = remember(schedule, validationError) {
         if (validationError != null) null

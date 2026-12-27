@@ -64,6 +64,7 @@ internal object R {
         const val scheduled_weekday_short_thu = 48
         const val scheduled_weekday_short_tue = 49
         const val scheduled_weekday_short_wed = 50
+        const val scheduled_error_quiet_hours_conflict = 51
     }
 }
 
@@ -119,6 +120,7 @@ internal object AppStrings {
         48 to "周四",
         49 to "周二",
         50 to "周三",
+        51 to "所选触发时间总是落在免打扰时段内，请调整时间或关闭免打扰",
     )
 
     /** 与 Eta 的 AppStrings.get 同签名：优先本地资源表，缺失时回落到调用点给出的默认文案。 */

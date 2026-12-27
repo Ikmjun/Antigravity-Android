@@ -11,9 +11,14 @@ import com.agyapp.client.scheduler.ScheduledTaskAlarmScheduler
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
-            Log.i(TAG, "BOOT_COMPLETED received")
-            // 关机重启后把定时任务恢复到闹钟表上
+        val action = intent?.action ?: return
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED
+        ) {
+            Log.i(TAG, "$action received")
+            // 开机 / 升级 / 改系统时间或时区后，把定时任务恢复到闹钟表上
             runCatching { ScheduledTaskAlarmScheduler.rescheduleAll(context) }
         }
     }
