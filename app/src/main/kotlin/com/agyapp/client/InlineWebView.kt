@@ -47,6 +47,13 @@ private val measuredHeightCache = android.util.LruCache<String, Int>(16)
 /** 图表卡片折叠状态（进程内）：LazyColumn 回收 item 后 remember 会丢，这里按卡片内容键记住。 */
 private val chartCollapsedKeys = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
+/** 滚出视口的图表 WebView 不立刻销毁：按内容键留最近几个，滚回时直接复用，省掉重建 + 重载 HTML/JS。 */
+private val webViewPool = object : android.util.LruCache<String, WebView>(3) {
+    override fun entryRemoved(evicted: Boolean, key: String, oldValue: WebView, newValue: WebView?) {
+        if (evicted) runCatching { oldValue.stopLoading(); oldValue.loadUrl("about:blank"); oldValue.destroy() }
+    }
+}
+
 /** 只量内容高度（不改装样式）。 */
 internal const val MEASURE_HEIGHT_JS = """(function(){try{var h=Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);var b=document.body;if(b){var sy=(window.pageYOffset||0);for(var i=0;i<b.children.length;i++){var r=b.children[i].getBoundingClientRect();h=Math.max(h,Math.round(r.bottom+sy));}}return h;}catch(e){return 0;}})()"""
 
@@ -101,16 +108,15 @@ internal fun InlineWebViewBlock(
     // 内容实测高度比声明高时自动长到内容高度（上限 1600dp），避免底部被裁
     val targetH = if (contentHeightDp > 0) contentHeightDp.coerceIn(baseH, 1600) else baseH
 
-    DisposableEffect(html) {
+    val poolKey = heightCacheKey
+    DisposableEffect(poolKey) {
         onDispose {
-            runCatching {
-                wvRef.value?.let { w ->
-                    w.stopLoading()
-                    w.loadUrl("about:blank")
-                    w.destroy()
-                }
-            }
+            val w = wvRef.value
             wvRef.value = null
+            if (w != null) {
+                runCatching { w.stopLoading() }
+                webViewPool.put(poolKey, w) // 超容量的旧 WebView 由 entryRemoved 销毁
+            }
         }
     }
 
@@ -153,7 +159,10 @@ internal fun InlineWebViewBlock(
                         .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp)
                         .height(targetH.dp),
                     factory = { ctx ->
-                        WebView(ctx).apply {
+                        webViewPool.remove(poolKey)?.let { reused ->
+                            wvRef.value = reused
+                            reused
+                        } ?: WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = false
                             settings.allowFileAccess = false

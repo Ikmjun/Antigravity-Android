@@ -116,7 +116,10 @@ private val numericCellRe = Regex("^[¥$€￥+-]?[0-9][0-9,]*(\\.[0-9]+)?%?$")
 private val headingRe = Regex("""^#{1,6}[ \t]+""")
 private val tableSepRe = Regex("""^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$""")
 
-private val mdBlocksCache = LruCache<String, List<MdBlock>>(64)
+/** 按原文总字符数限容（约 1.5M 字符）：长会话按条数 64 会被挤出，滚回重进屏就要重解析、掉帧。 */
+private val mdBlocksCache = object : LruCache<String, List<MdBlock>>(1_500_000) {
+    override fun sizeOf(key: String, value: List<MdBlock>): Int = key.length.coerceAtLeast(1)
+}
 private val inlineMdCache = LruCache<String, AnnotatedString>(256)
 private val highlightCodeCache = LruCache<String, AnnotatedString>(128)
 
@@ -124,7 +127,7 @@ fun parseMarkdown(src: String, cacheable: Boolean = true): List<MdBlock> {
     mdBlocksCache.get(src)?.let { return it }
     val parsed = parseMarkdownUncached(src)
     // 流式中间态文本只会有一次生命期，不往 LRU 里塞垃圾（最终文本才缓存）
-    if (cacheable && src.length <= 24_000) mdBlocksCache.put(src, parsed)
+    if (cacheable) mdBlocksCache.put(src, parsed)
     return parsed
 }
 
