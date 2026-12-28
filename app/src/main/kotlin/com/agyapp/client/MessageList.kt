@@ -456,6 +456,7 @@ internal fun TurnRow(
                                     accent = cs.accent,
                                     fontScale = fontScale,
                                     webviewEnabled = false,
+                                    streaming = turn.running,
                                     onCopy = onCopyBlock,
                                 )
                             } else {
@@ -466,6 +467,7 @@ internal fun TurnRow(
                                         muted = cs.onSurfaceVariant,
                                         accent = cs.accent,
                                         fontScale = fontScale,
+                                        streaming = turn.running,
                                         onCopy = onCopyBlock,
                                     )
                                 }
@@ -577,6 +579,7 @@ internal fun TurnRow(
                         accent = cs.accent,
                         fontScale = fontScale,
                         webviewEnabled = false,
+                        streaming = turn.running,
                         onCopy = onCopyBlock,
                     )
                 } else {
@@ -587,6 +590,7 @@ internal fun TurnRow(
                             muted = cs.onSurfaceVariant,
                             accent = cs.accent,
                             fontScale = fontScale,
+                            streaming = turn.running,
                             onCopy = onCopyBlock,
                         )
                     }

@@ -48,8 +48,9 @@ internal fun SubagentActivityPanel(sessionId: String?) {
         }
         // #177 无 LocalLifecycleOwner 可用，保留 while(true) 轮询；随 LaunchedEffect 离开组合自动取消
         while (true) {
-            items = SubagentTracker.snapshot().filter { it.parentSessionId == sessionId }
-            delay(400)
+            val next = SubagentTracker.snapshot().filter { it.parentSessionId == sessionId }
+            if (next != items) items = next
+            delay(if (next.any { it.status == "running" }) 400 else 1500)
         }
     }
     if (items.isNotEmpty()) {

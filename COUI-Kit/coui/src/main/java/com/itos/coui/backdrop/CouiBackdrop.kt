@@ -67,6 +67,7 @@ class CouiBackdrop internal constructor(
     private var lastRecordMs = 0L
     private var isolateWhenIdle = true
     private var activeConsumers = 0
+    internal val isActive: Boolean get() = activeConsumers > 0
     private val redrawSignal = mutableStateOf(Unit, neverEqualPolicy())
     private val sourceToTarget = Matrix()
     // 首次采样可能先于源绘制, 就绪状态必须唤醒已等待的消费者。
@@ -156,7 +157,7 @@ class CouiBackdrop internal constructor(
             drawLayer(layer)
         }
         recorded = true
-        invalidate()
+        if (isActive) invalidate()
     }
 
     internal fun invalidate() {
@@ -248,7 +249,7 @@ private class BackdropNode(var backdrop: CouiBackdrop) : Modifier.Node(), DrawMo
     }
 
     override fun onPreDraw(): Boolean {
-        backdrop.invalidate()
+        if (backdrop.isActive) backdrop.invalidate()
         return true
     }
 

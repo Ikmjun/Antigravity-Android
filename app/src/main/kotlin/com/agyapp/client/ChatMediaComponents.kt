@@ -90,25 +90,58 @@ internal val previewCache = object : LruCache<String, Bitmap>(24 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = bitmapKb(value)
 }
 
+private val imageBoundsCache = object : android.util.LruCache<String, Pair<Int, Int>>(128) {
+    override fun sizeOf(key: String, value: Pair<Int, Int>) = 1
+}
+
+private fun readImageBounds(path: String): Pair<Int, Int>? = runCatching {
+    val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeFile(path, opts)
+    val w = opts.outWidth
+    val h = opts.outHeight
+    if (w > 0 && h > 0) w to h else null
+}.getOrNull()
+
 @Composable
 internal fun Thumb(path: String, onClick: () -> Unit) {
     val cs = CouiTheme.colorScheme
     val cached = remember(path) { thumbCache.get(path) }
+    var bounds by remember(path) { mutableStateOf(imageBoundsCache.get(path)) }
     val bmp by produceState(initialValue = cached, key1 = path) {
         if (value == null) {
-            val decoded = withContext(Dispatchers.IO) { decodeSampledBitmap(path, 720) }
-            if (decoded != null) thumbCache.put(path, decoded)
-            value = decoded
+            val decoded = withContext(Dispatchers.IO) {
+                val b = imageBoundsCache.get(path) ?: readImageBounds(path)?.also { imageBoundsCache.put(path, it) }
+                val d = decodeSampledBitmap(path, 720)
+                if (d != null) thumbCache.put(path, d)
+                b to d
+            }
+            bounds = decoded.first
+            value = decoded.second
         }
     }
-    val img = bmp ?: return
+    val dims = when {
+        bmp != null -> bmp!!.width to bmp!!.height
+        bounds != null -> bounds!!
+        else -> null
+    } ?: return
     // 按原图比例撑成大图：横图宽最多 240dp，竖图高最多 320dp（原来固定 120dp 高，横图只有一小条）
-    val ratio = (if (img.height > 0) img.width.toFloat() / img.height else 1f).coerceIn(0.2f, 5f)
+    val ratio = (if (dims.second > 0) dims.first.toFloat() / dims.second else 1f).coerceIn(0.2f, 5f)
     val maxW = 240.dp
     val maxH = 320.dp
     val boxRatio = maxW.value / maxH.value
     val boxW = if (ratio >= boxRatio) maxW else maxH * ratio
     val boxH = if (ratio >= boxRatio) maxW / ratio else maxH
+    val img = bmp
+    if (img == null) {
+        Box(
+            Modifier
+                .padding(top = 6.dp)
+                .size(boxW, boxH)
+                .clip(InlineMediaShape)
+                .background(cs.card),
+        )
+        return
+    }
     Image(
         bitmap = img.asImageBitmap(),
         contentDescription = null,

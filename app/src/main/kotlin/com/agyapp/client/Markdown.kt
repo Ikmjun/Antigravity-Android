@@ -1262,13 +1262,13 @@ private fun streamSampleMs(len: Int): Long = when {
  * - 文本停止增长后循环会把最新值追平，最终内容不会缺尾。
  */
 @Composable
-private fun rememberStreamStableText(text: String): String {
+private fun rememberStreamStableText(text: String, streaming: Boolean = false): String {
     val latest = rememberUpdatedState(text)
     var stable by remember { mutableStateOf(text) }
     LaunchedEffect(text) {
         if (!text.startsWith(stable)) stable = text
     }
-    val active = text.length > STREAM_PARSE_HEAVY_CHARS
+    val active = streaming && text.length > STREAM_PARSE_HEAVY_CHARS
     val interval = streamSampleMs(text.length)
     if (active) {
         // #252：采样循环在文本连续 3 个周期没变化后自行退出，不再永久 while(true) 空转；
@@ -1325,9 +1325,10 @@ fun MarkdownBody(
     fontScale: Float = 1.0f,
     /** 流式生成中传 false：```webview 围栏先显示占位，等这一轮结束再真正挂 WebView（避免每来一个字符重载一次） */
     webviewEnabled: Boolean = true,
+    streaming: Boolean = false,
     onCopy: (String) -> Unit = {},
 ) {
-    val renderText = rememberStreamStableText(text)
+    val renderText = rememberStreamStableText(text, streaming)
     // #14 Markdown 解析移出主线程：长回复/多代码块时每次采样都在主线程全量重解析，会卡一帧。
     //      小文本（≤2000 字）仍同步解析；长文本放到 Default 线程，结果回来再换。
     // 首帧优先吃内存缓存（mdBlocksCache，上限 64 条）：命中就同步显示，不闪空。
