@@ -183,6 +183,7 @@ internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
                     val toolArtifacts = old.tools.mapNotNull { it.imagePath }.distinct()
                     setTurn(sessionId, ctx.index, old.copy(
                         text = clampStreamText(ctx.acc.toString()),
+                        blocks = clampTurnBlocks(synchronized(ctx) { ctx.blocks.toList() }),
                         thoughtText = clampStreamText(ctx.thoughtAcc.toString().trim()),
                         meta = when {
                             err != null -> "失败 · $errMsg"
@@ -284,30 +285,36 @@ internal fun AgySession.scheduleStreamFlush(sessionId: String, ctx: RunCtx) {
             ctx.lastFlushAt = System.currentTimeMillis()
             // 只做 UI 状态刷新；写盘由 AgySession.save() 的 800ms 防抖统一负责。
             // 锁里只做长度判断 + 拷贝，clamp 放到锁外，尽量缩短与读线程 append 的争用。
-            val (textRaw, thoughtRaw) = synchronized(ctx) {
+            val (textRaw, thoughtRaw, blocksRaw) = synchronized(ctx) {
                 val textChanged = ctx.acc.length != ctx.lastFlushLen
                 val thoughtChanged = ctx.thoughtAcc.length != ctx.lastFlushThoughtLen
                 if (!textChanged && !thoughtChanged) {
-                    null to null
+                    Triple<String?, String?, List<TurnBlock>?>(null, null, null)
                 } else {
                     ctx.lastFlushLen = ctx.acc.length
                     ctx.lastFlushThoughtLen = ctx.thoughtAcc.length
-                    (if (textChanged) ctx.acc.toString() else null) to
-                        (if (thoughtChanged) ctx.thoughtAcc.toString() else null)
+                    Triple(
+                        if (textChanged) ctx.acc.toString() else null,
+                        if (thoughtChanged) ctx.thoughtAcc.toString() else null,
+                        ctx.blocks.toList(),
+                    )
                 }
             }
             if (textRaw == null && thoughtRaw == null) return@Runnable
             // #11 clampStreamText 未超上限本来就原样返回，这里只在超限时才走裁剪。
             val textSnap = textRaw?.let { if (it.length > MAX_STREAM_CHARS) clampStreamText(it) else it }
             val thoughtSnap = thoughtRaw?.let { if (it.length > MAX_STREAM_CHARS) clampStreamText(it) else it }
+            val blocksSnap = blocksRaw?.let { clampTurnBlocks(it) }
             getTurn(sessionId, ctx.index)?.let { old ->
                 val newText = textSnap ?: old.text
                 val newThought = thoughtSnap ?: old.thoughtText
+                val newBlocks = blocksSnap ?: old.blocks
                 // #11 先比长度（O(1)），长度相同才逐字符比；没变就不 setTurn
                 val textSame = old.text.length == newText.length && (textSnap == null || old.text == newText)
                 val thoughtSame = old.thoughtText.length == newThought.length && (thoughtSnap == null || old.thoughtText == newThought)
-                if (!textSame || !thoughtSame) {
-                    setTurn(sessionId, ctx.index, old.copy(text = newText, thoughtText = newThought))
+                val blocksSame = blocksSnap == null || old.blocks == newBlocks
+                if (!textSame || !thoughtSame || !blocksSame) {
+                    setTurn(sessionId, ctx.index, old.copy(text = newText, thoughtText = newThought, blocks = newBlocks))
                     // #113 流式刷新后顺带调度防抖落盘（800ms 防抖，不会频繁写）
                     save()
                 }
@@ -342,6 +349,7 @@ internal fun AgySession.retryRun(sessionId: String, prev: RunCtx, errMsg: String
             synchronized(prev) {
                 if (prev.acc.isNotEmpty()) acc.append(prev.acc)
                 if (prev.thoughtAcc.isNotEmpty()) thoughtAcc.append(prev.thoughtAcc)
+                if (prev.blocks.isNotEmpty()) blocks.addAll(prev.blocks)
             }
         }
         runs[sessionId] = retryCtx
@@ -350,7 +358,10 @@ internal fun AgySession.retryRun(sessionId: String, prev: RunCtx, errMsg: String
             LocalMcpServer.onCardsAccepted = { raw ->
                 if (runs[sessionId] === retryCtx) {
                     val text = "\n\n```ui\n" + raw.trim() + "\n```\n"
-                    synchronized(retryCtx) { retryCtx.acc.append(text) }
+                    synchronized(retryCtx) {
+                        retryCtx.acc.append(text)
+                        appendTextBlock(retryCtx.blocks, text)
+                    }
                     scheduleStreamFlush(sessionId, retryCtx)
                 }
             }
@@ -1249,7 +1260,10 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
             "agent_message_chunk" -> {
                 val text = update.optJSONObject("content")?.optString("text").orEmpty()
                 if (text.isNotEmpty()) {
-                    synchronized(ctx) { ctx.acc.append(text) }
+                    synchronized(ctx) {
+                        ctx.acc.append(text)
+                        appendTextBlock(ctx.blocks, text)
+                    }
                     scheduleStreamFlush(sessionId, ctx)
                 }
             }
@@ -1386,8 +1400,10 @@ internal fun AgySession.flushToolUpdates(sessionId: String) {
         for (u in list) {
             val idx = ctx.toolIds[u.tcId]
             if (idx == null) {
-                ctx.toolIds[u.tcId] = tools.size
+                val newIdx = tools.size
+                ctx.toolIds[u.tcId] = newIdx
                 tools.add(ToolCall(u.name, u.detail, u.output, !u.done, u.failed, imagePath = u.imagePath))
+                synchronized(ctx) { addToolRef(ctx.blocks, newIdx) }
                 changed = true
             } else if (idx < tools.size) {
                 val old = tools[idx]
@@ -1404,7 +1420,10 @@ internal fun AgySession.flushToolUpdates(sessionId: String) {
                 }
             }
         }
-        if (changed) setTurn(sessionId, ctx.index, cur.copy(tools = tools))
+        if (changed) {
+            val blocksSnap = synchronized(ctx) { clampTurnBlocks(ctx.blocks.toList()) }
+            setTurn(sessionId, ctx.index, cur.copy(tools = tools, blocks = blocksSnap))
+        }
     }
 }
 

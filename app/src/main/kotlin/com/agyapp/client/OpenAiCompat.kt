@@ -1165,7 +1165,10 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     }
                     var appended = false
                     if (d.content.isNotEmpty()) {
-                        synchronized(ctx) { ctx.acc.append(d.content) }
+                        synchronized(ctx) {
+                            ctx.acc.append(d.content)
+                            appendTextBlock(ctx.blocks, d.content)
+                        }
                         appended = true
                     }
                     if (d.reasoning.isNotEmpty()) {
@@ -1911,7 +1914,10 @@ internal fun AgySession.runProtocolCompat(
                 payload, toolsProto, round,
                 onContent = { d ->
                     roundText.append(d)
-                    synchronized(ctx) { ctx.acc.append(d) }
+                    synchronized(ctx) {
+                        ctx.acc.append(d)
+                        appendTextBlock(ctx.blocks, d)
+                    }
                 },
                 onReasoning = { r -> synchronized(ctx) { ctx.thoughtAcc.append(r) } },
             ) ?: break

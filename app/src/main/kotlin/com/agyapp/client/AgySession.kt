@@ -64,6 +64,41 @@ data class TurnFileAttachment(
     val path: String,
 )
 
+/** 一个 Turn 内按到达顺序排列的块：文字段 / 指向 turn.tools 的工具卡。 */
+@Immutable
+sealed interface TurnBlock {
+    @Immutable
+    data class Text(val text: String) : TurnBlock
+    @Immutable
+    data class ToolRef(val index: Int) : TurnBlock
+}
+
+/** 追加一段助手正文：与上一个块都是 Text 时合并，否则新开一段。 */
+internal fun appendTextBlock(blocks: MutableList<TurnBlock>, text: String) {
+    if (text.isEmpty()) return
+    val last = blocks.lastOrNull()
+    if (last is TurnBlock.Text) {
+        blocks[blocks.size - 1] = TurnBlock.Text(last.text + text)
+    } else {
+        blocks.add(TurnBlock.Text(text))
+    }
+}
+
+/** 登记一个新工具块；同一工具下标只登记一次。 */
+internal fun addToolRef(blocks: MutableList<TurnBlock>, index: Int) {
+    if (index < 0) return
+    if (blocks.any { it is TurnBlock.ToolRef && it.index == index }) return
+    blocks.add(TurnBlock.ToolRef(index))
+}
+
+/** 落盘/上屏前对块内文本做同样的流式裁剪。 */
+internal fun clampTurnBlocks(blocks: List<TurnBlock>): List<TurnBlock> = blocks.map { b ->
+    when (b) {
+        is TurnBlock.Text -> TurnBlock.Text(clampStreamText(b.text))
+        is TurnBlock.ToolRef -> b
+    }
+}
+
 @Immutable
 data class Turn(
     val role: Role,
@@ -84,6 +119,8 @@ data class Turn(
     val reverted: Boolean = false,
     /** 稳定 id：列表 key 和「跳到某条消息」都靠它，删除中间消息后其它项不会一起重建。 */
     val id: String = "",
+    /** 本回合内按到达顺序排列的块；空表示旧数据/旧路径，按「思考→全部工具→全文」渲染。 */
+    val blocks: List<TurnBlock> = emptyList(),
 ) {
     val running: Boolean get() = status == RunStatus.RUNNING
     val failed: Boolean get() = status == RunStatus.FAILED
@@ -126,6 +163,8 @@ internal class RunCtx(
     @Volatile var firstFlushDone: Boolean = false
     @Volatile var lastFlushAt: Long = 0L
     val toolIds = HashMap<String, Int>()
+    /** 按到达顺序记录正文段与工具卡引用（受 synchronized(ctx) 保护）。 */
+    val blocks = ArrayList<TurnBlock>()
     @Volatile var snapshotRef: String = ""
     @Volatile var snapshotHost: String = ""
     @Volatile var untrackedBefore: Set<String> = emptySet()

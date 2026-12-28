@@ -429,6 +429,58 @@ internal fun TurnRow(
 
         }
 
+        val cleanText = remember(turn.text) { stripNextTag(turn.text) }
+        // #241：错误判定只算一遍，正文区错误卡与下方快捷条共用这一份结果
+        val errorInfo = remember(cleanText, turn.running, turn.role) {
+            if (!turn.running && turn.role == Role.Agent && cleanText.isNotBlank() && ChatErrorPresenter.looksLikeError(cleanText)) {
+                ChatErrorPresenter.present(cleanText)
+            } else {
+                null
+            }
+        }
+        // 有序 blocks 路径：按到达顺序交错渲染「文字段 → 工具卡 → 文字段」；空 blocks（旧数据/其它路径）或错误卡场景走旧顺序
+        val useBlocks = turn.role == Role.Agent && turn.blocks.isNotEmpty() && errorInfo == null
+        if (useBlocks) {
+            turn.blocks.forEach { block ->
+                when (block) {
+                    is TurnBlock.Text -> {
+                        if (block.text.isNotEmpty()) {
+                            val segClean = remember(block.text) { stripNextTag(block.text) }
+                            if (turn.running) {
+                                MarkdownBody(
+                                    text = segClean,
+                                    color = cs.onSurface,
+                                    muted = cs.onSurfaceVariant,
+                                    accent = cs.accent,
+                                    fontScale = fontScale,
+                                    webviewEnabled = false,
+                                    onCopy = onCopyBlock,
+                                )
+                            } else {
+                                SelectionContainer {
+                                    MarkdownBody(
+                                        text = segClean,
+                                        color = cs.onSurface,
+                                        muted = cs.onSurfaceVariant,
+                                        accent = cs.accent,
+                                        fontScale = fontScale,
+                                        onCopy = onCopyBlock,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    is TurnBlock.ToolRef -> {
+                        val call = turn.tools.getOrNull(block.index)
+                        if (call != null) {
+                            ToolsGroupCard(Modifier.padding(vertical = 4.dp)) {
+                                ToolTimelineItems(listOf(call), onImageClick, onCopyBlock) { onToggleTool(block.index) }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
         // 运行中也收成「已执行 N 步」头卡（前缀 ● 表示仍在执行），不再平铺整个时间线
         val shouldCollapseTools = turn.tools.size >= 3
         LaunchedEffect(turn.running) {
@@ -504,15 +556,6 @@ internal fun TurnRow(
             }
         }
 
-        val cleanText = remember(turn.text) { stripNextTag(turn.text) }
-        // #241：错误判定只算一遍，正文区错误卡与下方快捷条共用这一份结果
-        val errorInfo = remember(cleanText, turn.running, turn.role) {
-            if (!turn.running && turn.role == Role.Agent && cleanText.isNotBlank() && ChatErrorPresenter.looksLikeError(cleanText)) {
-                ChatErrorPresenter.present(cleanText)
-            } else {
-                null
-            }
-        }
         if (turn.text.isNotEmpty()) {
             if (turn.role == Role.Agent) {
                 if (errorInfo != null) {
@@ -548,6 +591,7 @@ internal fun TurnRow(
             } else {
                 Text(text = turn.text, kind = CouiTextKind.ItemTitle, color = cs.onSurfaceVariant)
             }
+        }
         }
         if (turn.running && turn.role == Role.Agent) {
             StreamingPulseCursor(accent = cs.accent)

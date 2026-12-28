@@ -407,6 +407,7 @@ class SessionStore(private val legacyFile: File) {
         t.artifacts.forEach { arts.put(it) }
         return JSONObject()
             .put("id", t.id)
+            .put("blocks", encodeTurnBlocks(t.blocks))
             .put("role", t.role.name)
             // 落盘前再兜一次截断：防止旧数据 / 其他写入路径把超长流式文本写进会话文件
             .put("text", clampStreamText(t.text))
@@ -502,6 +503,7 @@ class SessionStore(private val legacyFile: File) {
             reverted = o.optBoolean("reverted"),
             // 老数据没有 id，这里补一个并随下次保存落盘；稳定 id 是列表 key 的前提
             id = o.str("id")?.takeIf { it.isNotEmpty() && it != "null" } ?: UUID.randomUUID().toString(),
+            blocks = decodeTurnBlocks(o.optJSONArray("blocks"), tools.size),
         )
     }
 
@@ -511,4 +513,36 @@ class SessionStore(private val legacyFile: File) {
     private companion object {
         const val TOOL_OUTPUT_LIMIT = 6000
     }
+}
+
+/** Turn.blocks → JSON 数组：text / tool 两种元素。 */
+internal fun encodeTurnBlocks(blocks: List<TurnBlock>): JSONArray {
+    val arr = JSONArray()
+    blocks.forEach { b ->
+        when (b) {
+            is TurnBlock.Text -> arr.put(JSONObject().put("type", "text").put("text", clampStreamText(b.text)))
+            is TurnBlock.ToolRef -> arr.put(JSONObject().put("type", "tool").put("index", b.index))
+        }
+    }
+    return arr
+}
+
+/** JSON 数组 → Turn.blocks：未知类型、越界工具下标一律跳过；缺失/坏数据返回空列表（走旧渲染）。 */
+internal fun decodeTurnBlocks(arr: JSONArray?, toolCount: Int): List<TurnBlock> {
+    if (arr == null) return emptyList()
+    val out = ArrayList<TurnBlock>()
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        when (o.str("type")) {
+            "text" -> {
+                val t = o.str("text") ?: continue
+                if (t.isNotEmpty()) out.add(TurnBlock.Text(t))
+            }
+            "tool" -> {
+                val idx = o.optInt("index", -1)
+                if (idx in 0 until toolCount) out.add(TurnBlock.ToolRef(idx))
+            }
+        }
+    }
+    return out
 }

@@ -56,7 +56,10 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
         // #103 只接受当前仍指向本次 run 的回调，多会话并发时不串台
         if (runs[session.id] === ctx) {
             val text = "\n\n```ui\n" + raw.trim() + "\n```\n"
-            synchronized(ctx) { (ctx.acc as? StringBuilder)?.append(text) }
+            synchronized(ctx) {
+                ctx.acc.append(text)
+                appendTextBlock(ctx.blocks, text)
+            }
             scheduleStreamFlush(session.id, ctx)
         }
     }
