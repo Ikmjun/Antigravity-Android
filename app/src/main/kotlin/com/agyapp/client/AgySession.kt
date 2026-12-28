@@ -130,6 +130,10 @@ internal class RunCtx(
     @Volatile var snapshotHost: String = ""
     @Volatile var untrackedBefore: Set<String> = emptySet()
     @Volatile var cancelRequested: Boolean = false
+    /** 本轮是否收到过服务端事件（session/update 或审批请求）：空闲看门狗选文案用。 */
+    @Volatile var hadEvent: Boolean = false
+    /** 上一次收到服务端事件的时刻（elapsedRealtime）：空闲看门狗按它判断「多久没有新输出」。 */
+    @Volatile var lastEventAt: Long = 0L
     /** 当前进行中的 HTTP 连接：取消时立即断开。 */
     @Volatile var activeConn: HttpURLConnection? = null
 }

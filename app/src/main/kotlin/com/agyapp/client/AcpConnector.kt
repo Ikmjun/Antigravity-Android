@@ -78,11 +78,63 @@ internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: 
             }
             val params = JSONObject().put("sessionId", sid).put("prompt", arr)
             // #110 单轮 10 分钟上限；超时/连接关闭时回调 null，由 finalizeTurn 按失败收尾
-            client?.request("session/prompt", params, 10 * 60_000L) { resp -> finalizeTurn(session.id, resp) }
+            val promptReqId = client?.request("session/prompt", params, 10 * 60_000L) { resp -> finalizeTurn(session.id, resp) }
+            // 空闲看门狗：120 秒内没有任何新事件（含图片工具完成后后端不再推进）就收尾
+            if (promptReqId != null) runCatching { schedulePromptIdleWatchdog(session.id, promptReqId) }
         } catch (t: Throwable) {
             fail(session, t.message ?: t.javaClass.simpleName)
         }
     }
+
+/** 空闲超时：本轮在最后一次服务端事件之后多久没有任何新事件，就判定后端停摆并收尾。 */
+private const val PROMPT_IDLE_TIMEOUT_MS = 120_000L
+
+private val promptWatchdog: java.util.concurrent.ScheduledExecutorService =
+    java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "acp-prompt-watchdog").apply { isDaemon = true }
+    }
+
+/**
+ * 空闲看门狗判定：距上一次服务端事件已达到阈值即收尾。
+ * lastEventAt <= 0 表示本轮从未收到过事件，等同「一直空闲」（兼容原首响应超时语义）。
+ */
+internal fun shouldIdleFinalize(lastEventAt: Long, now: Long, threshold: Long = PROMPT_IDLE_TIMEOUT_MS): Boolean =
+    lastEventAt <= 0L || now - lastEventAt >= threshold
+
+/**
+ * 空闲看门狗（原首响应看门狗的升级版）：本轮还在等 session/prompt 响应时按「最后一次服务端事件」计时——
+ *  - 120 秒没有任何新事件（哪怕之前收到过工具调用/文本，例如 codex 图片工具完成后不再推进）→
+ *    取消在途请求并按 FAILED 收尾（已累计正文保留）；
+ *  - 期间还有新事件 → 再排一次检查；
+ *  - 挂着用户审批不算空闲，再排一次检查。
+ */
+internal fun AgySession.schedulePromptIdleWatchdog(sessionId: String, requestId: Int) {
+    val ctx = runs[sessionId] ?: return
+    promptWatchdog.schedule({
+        runCatching {
+            // 会话已经收尾或换了新的一轮：旧看门狗直接退出
+            if (runs[sessionId] !== ctx) return@schedule
+            if (ctx.cancelRequested) return@schedule
+            // 还挂着用户审批不算无响应
+            if (pendingPerm != null) {
+                schedulePromptIdleWatchdog(sessionId, requestId)
+                return@schedule
+            }
+            if (!shouldIdleFinalize(ctx.lastEventAt, android.os.SystemClock.elapsedRealtime())) {
+                schedulePromptIdleWatchdog(sessionId, requestId)
+                return@schedule
+            }
+            // 先取消 pending 再收尾：迟到响应不会再触发一次 finalizeTurn
+            if (client?.cancelPending(requestId) != true) return@schedule
+            val msg = if (ctx.hadEvent) {
+                "后端无响应：120 秒内没有新的输出，已结束本轮（可能任务未完成，可继续发送）"
+            } else {
+                "请求超时：120 秒内没有收到后端任何响应，请检查网络、代理或后端登录状态"
+            }
+            finalizeTurn(sessionId, JSONObject().put("error", JSONObject().put("message", msg)))
+        }
+    }, PROMPT_IDLE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+}
 
 internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
         // #110 resp == null 表示超时或连接已断开：合成一条 error 走失败/重试路径，不能误标 FINISHED
@@ -281,6 +333,7 @@ internal fun AgySession.shouldAutoRetry(errMsg: String, attempt: Int = 0): Boole
 internal fun AgySession.retryRun(sessionId: String, prev: RunCtx, errMsg: String) {
         val session = sessionOf(sessionId) ?: return
         val retryCtx = RunCtx(sessionId, prev.index, prev.prompt, prev.imageFiles, retried = true).apply {
+            lastEventAt = android.os.SystemClock.elapsedRealtime()
             snapshotRef = prev.snapshotRef
             snapshotHost = prev.snapshotHost
             untrackedBefore = prev.untrackedBefore
@@ -1078,6 +1131,13 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
             val permSessionId = if (permAcpSid.isNotEmpty()) {
                 acpSessions.entries.firstOrNull { it.value == permAcpSid }?.key
             } else null
+            // 审批请求本身就是服务端事件：记 hadEvent / 刷新 lastEventAt，空闲看门狗不再把它当无响应
+            permSessionId?.let {
+                runs[it]?.let { c ->
+                    c.hadEvent = true
+                    c.lastEventAt = android.os.SystemClock.elapsedRealtime()
+                }
+            }
             val taskCaps = permSessionId?.let { sessionCapabilities[it] }
             if (taskCaps != null) {
                 val callDetail = buildString {
@@ -1152,6 +1212,8 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
         val update = params.optJSONObject("update") ?: return
         val acpSid = params.optString("sessionId")
         val sessionId = acpSessions.entries.firstOrNull { it.value == acpSid }?.key ?: return
+        // 任意 session/update 都算服务端有活动：刷新 lastEventAt（含 usage_update 提前 return 的情况）
+        runs[sessionId]?.lastEventAt = android.os.SystemClock.elapsedRealtime()
 
         if (update.optString("sessionUpdate") == "usage_update") {
             val u = update.optJSONObject("usage") ?: update
@@ -1173,6 +1235,7 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
         }
 
         val ctx = runs[sessionId] ?: return
+        ctx.hadEvent = true
 
         when (update.optString("sessionUpdate")) {
             "agent_thought_chunk" -> {

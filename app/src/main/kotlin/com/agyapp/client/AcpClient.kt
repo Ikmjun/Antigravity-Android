@@ -79,12 +79,12 @@ class AcpClient(
         }
     }
 
-    fun request(method: String, params: JSONObject, cb: (JSONObject?) -> Unit) {
-        request(method, params, 0L, cb)
+    fun request(method: String, params: JSONObject, cb: (JSONObject?) -> Unit): Int {
+        return request(method, params, 0L, cb)
     }
 
     /** 带超时的请求：timeoutMs > 0 时到期仍未收到响应，会移除 pending 并回调 null（#100/#110）。 */
-    fun request(method: String, params: JSONObject, timeoutMs: Long, cb: (JSONObject?) -> Unit) {
+    fun request(method: String, params: JSONObject, timeoutMs: Long, cb: (JSONObject?) -> Unit): Int {
         val id = nextId.getAndIncrement()
         synchronized(lock) { pending[id] = cb }
         if (timeoutMs > 0L) {
@@ -96,7 +96,14 @@ class AcpClient(
             }
         }
         write(JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params))
+        return id
     }
+
+    /**
+     * 取消一个尚未返回的请求（如首响应超时提前收尾）：移除 pending 并返回 true；
+     * 若响应已经到了/已被其他路径收尾则返回 false，由调用方避免重复收尾。
+     */
+    fun cancelPending(id: Int): Boolean = synchronized(lock) { pending.remove(id) != null }
 
     fun notify(method: String, params: JSONObject) {
         write(JSONObject().put("jsonrpc", "2.0").put("method", method).put("params", params))

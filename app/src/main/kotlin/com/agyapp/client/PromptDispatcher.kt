@@ -49,6 +49,7 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
     val idx = if (session.id == currentId) turns.lastIndex else session.turns.lastIndex
     val ctx = RunCtx(session.id, idx, prompt, emptyList(), retried = false)
     ctx.turnId = agentTurn.id
+    ctx.lastEventAt = android.os.SystemClock.elapsedRealtime()
     runs[session.id] = ctx
     // render_cards 工具校验通过后，把卡片围栏追加到当前回复的流式缓冲区（与 agent_message_chunk 同一路径，避免被下一次 flush 覆盖）
     LocalMcpServer.onCardsAccepted = { raw ->
