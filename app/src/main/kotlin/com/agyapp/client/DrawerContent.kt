@@ -141,17 +141,16 @@ fun DrawerContent(
 
     val isSearching = query.isNotBlank()
     // #219：过滤结果按 (query, sessions) 记忆，抽屉拖动重组不再每帧全量扫正文
-    val shown = remember(query, s.sessions) {
-        val sessions = s.sessions
-        if (query.isBlank()) sessions.filter { !it.archived }
-        else sessions.filter { !it.archived && sessionMatchesQuery(it, query) }
+    val sessionsSnapshot = s.sessions.toList()
+    val shown = remember(query, sessionsSnapshot) {
+        if (query.isBlank()) sessionsSnapshot.filter { !it.archived }
+        else sessionsSnapshot.filter { !it.archived && sessionMatchesQuery(it, query) }
     }
-    val archivedShown = remember(query, s.sessions) {
-        val sessions = s.sessions
-        if (query.isBlank()) sessions.filter { it.archived }
-        else sessions.filter { it.archived && sessionMatchesQuery(it, query) }
+    val archivedShown = remember(query, sessionsSnapshot) {
+        if (query.isBlank()) sessionsSnapshot.filter { it.archived }
+        else sessionsSnapshot.filter { it.archived && sessionMatchesQuery(it, query) }
     }
-    val archivedTotal = remember(s.sessions) { s.sessions.count { it.archived } }
+    val archivedTotal = remember(sessionsSnapshot) { sessionsSnapshot.count { it.archived } }
     val grouped = remember(shown) { groupSessionsByTime(shown) }
     // 搜索时命中归档会话也跟着展开；平时由用户点「已归档」展开
     val archivedVisible = showArchived ||
@@ -172,6 +171,7 @@ fun DrawerContent(
         var footerHeightPx by remember { mutableStateOf(0) }
         val overscroll = rememberCouiOverscrollEffect()
         val emptyText = when {
+            !s.sessionsLoaded -> null
             shown.isEmpty() && !archivedVisible && archivedTotal == 0 ->
                 if (isSearching) "没有匹配的会话" else "还没有会话"
             shown.isEmpty() && isSearching && !archivedVisible -> "没有匹配的会话"
