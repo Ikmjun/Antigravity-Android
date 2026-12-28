@@ -87,7 +87,12 @@ internal fun InlineWebViewBlock(
     var overflow by remember(html) { mutableStateOf(false) }
     var contentHeightDp by remember(html) { mutableStateOf(measuredHeightCache.get(heightCacheKey) ?: 0) }
     val collapseKey = remember(html) { "chart:" + html.hashCode() + ":" + html.length }
-    var collapsed by remember(collapseKey) { mutableStateOf(chartCollapsedKeys[collapseKey] == true) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("agy_ui_prefs", android.content.Context.MODE_PRIVATE) }
+    val collapsePrefKey = remember(collapseKey) { "chart_collapsed_" + collapseKey }
+    var collapsed by remember(collapseKey) {
+        mutableStateOf(chartCollapsedKeys[collapseKey] ?: prefs.getBoolean(collapsePrefKey, false))
+    }
     // 卡片标题：围栏里给的 title > HTML 的 <title> > 兜底「可视化图表」
     val displayTitle = remember(title, html) {
         title.trim().ifBlank {
@@ -133,6 +138,7 @@ internal fun InlineWebViewBlock(
                     InlineCardButton(text = if (collapsed) "展开" else "收起") {
                         collapsed = !collapsed
                         chartCollapsedKeys[collapseKey] = collapsed
+                        prefs.edit().putBoolean(collapsePrefKey, collapsed).apply()
                     }
                     val mdFence = "```webview $heightDp" + (if (title.isNotBlank()) " " + title else "") + "\n" + html + "\n```"
                     val zoom = openZoom
