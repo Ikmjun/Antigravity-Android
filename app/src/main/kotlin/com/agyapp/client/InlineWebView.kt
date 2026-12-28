@@ -44,6 +44,9 @@ private val ChartExpandSpecSize = spring<IntSize>(dampingRatio = 1f, stiffness =
 /** 实测内容高度缓存：收起→展开、滚回屏幕时直接复用，不再等 WebView 重新测高。 */
 private val measuredHeightCache = android.util.LruCache<String, Int>(16)
 
+/** 图表卡片折叠状态（进程内）：LazyColumn 回收 item 后 remember 会丢，这里按卡片内容键记住。 */
+private val chartCollapsedKeys = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
 /** 只量内容高度（不改装样式）。 */
 internal const val MEASURE_HEIGHT_JS = """(function(){try{var h=Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);var b=document.body;if(b){var sy=(window.pageYOffset||0);for(var i=0;i<b.children.length;i++){var r=b.children[i].getBoundingClientRect();h=Math.max(h,Math.round(r.bottom+sy));}}return h;}catch(e){return 0;}})()"""
 
@@ -76,7 +79,8 @@ internal fun InlineWebViewBlock(
     val heightCacheKey = remember(html, isDark) { "${isDark}_${html.hashCode()}_${html.length}" }
     var overflow by remember(html) { mutableStateOf(false) }
     var contentHeightDp by remember(html) { mutableStateOf(measuredHeightCache.get(heightCacheKey) ?: 0) }
-    var collapsed by remember(html) { mutableStateOf(false) }
+    val collapseKey = remember(html) { "chart:" + html.hashCode() + ":" + html.length }
+    var collapsed by remember(collapseKey) { mutableStateOf(chartCollapsedKeys[collapseKey] == true) }
     // 卡片标题：围栏里给的 title > HTML 的 <title> > 兜底「可视化图表」
     val displayTitle = remember(title, html) {
         title.trim().ifBlank {
@@ -120,7 +124,10 @@ internal fun InlineWebViewBlock(
                 title = displayTitle,
                 showDivider = !collapsed,
                 actions = {
-                    InlineCardButton(text = if (collapsed) "展开" else "收起") { collapsed = !collapsed }
+                    InlineCardButton(text = if (collapsed) "展开" else "收起") {
+                        collapsed = !collapsed
+                        chartCollapsedKeys[collapseKey] = collapsed
+                    }
                     val mdFence = "```webview $heightDp" + (if (title.isNotBlank()) " " + title else "") + "\n" + html + "\n```"
                     val zoom = openZoom
                     MdCardHeaderActions(
