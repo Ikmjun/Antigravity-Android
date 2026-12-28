@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -77,7 +78,6 @@ internal fun ChatTopBarSection(
     onOpenTerminal: () -> Unit,
     onOpenQuotaSheet: () -> Unit,
     onOpenSearch: (String) -> Unit,
-    blurEnabled: Boolean = true,
 ) {
     val cs = CouiTheme.colorScheme
     val titleStyle = CouiTopAppBarDefaults.titleTextStyle()
@@ -177,6 +177,7 @@ internal fun ChatTopBarSection(
                         title = title,
                         modelName = modelName,
                         titleStyle = titleStyle,
+                        dark = dark,
                         onClick = onOpenModelPicker,
                     )
                 }
@@ -203,6 +204,7 @@ internal fun ChatTopBarSection(
                         title = title,
                         modelName = modelName,
                         titleStyle = titleStyle,
+                        dark = dark,
                         onClick = onOpenModelPicker,
                     )
                 }
@@ -216,7 +218,6 @@ internal fun ChatTopBarSection(
         fadeHeight = 120.dp,
         bottomExtension = 16.dp,
         useCouiBlur = true,
-        blurEnabled = blurEnabled,
         dark = dark,
     ) { barContent() }
 }
@@ -229,7 +230,6 @@ internal fun MultiSelectTopBarSection(
     dark: Boolean,
     onCopy: () -> Unit,
     onCancel: () -> Unit,
-    blurEnabled: Boolean = true,
 ) {
     val cs = CouiTheme.colorScheme
     val barContent: @Composable () -> Unit = {
@@ -289,7 +289,6 @@ internal fun MultiSelectTopBarSection(
         fadeHeight = 120.dp,
         bottomExtension = 16.dp,
         useCouiBlur = true,
-        blurEnabled = blurEnabled,
         dark = dark,
     ) { barContent() }
 }
@@ -337,55 +336,78 @@ private fun ChatBarButton(
     }
 }
 
-/** 会话胶囊：标题走 COUI 顶栏排版 token（18sp），模型名走 GroupFooter（12sp）。 */
+/**
+ * 会话胶囊：标题走 COUI 顶栏排版 token（18sp），模型名走 GroupFooter（12sp）。
+ * API 34+ 直接用 COUI 顶栏胶囊按钮 `TopAppBarButton(text = true)`，与顶栏其他按钮同一材质；
+ * 低版本退到同形状的轻量胶囊，避免 `@RequiresApi(34)` 的崩溃。
+ */
 @Composable
 private fun SessionPill(
     title: String,
     modelName: String,
     titleStyle: androidx.compose.ui.text.TextStyle,
+    dark: Boolean,
     onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    Column(
-        modifier = Modifier
-            // 上限 260dp：标题再长也当"胶囊"，不能把整条顶栏撑成一块白板。
-            .widthIn(max = 260.dp)
-            .clip(CouiCapsuleShape)
-            .background(cs.surface.copy(alpha = 0.86f))
-            .clickable { onClick() }
-            // #234：合并子节点语义，读屏念「标题，模型，切换模型」
-            .semantics(mergeDescendants = true) {
-                contentDescription = "${title.ifBlank { "新对话" }}，${modelName.ifBlank { "选择模型" }}，切换模型"
-                role = Role.Button
-            }
-            .padding(horizontal = 18.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        BasicText(
-            text = title.ifBlank { "新对话" },
-            style = titleStyle.copy(color = cs.onSurface),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+    // #234：合并子节点语义，读屏念「标题，模型，切换模型」
+    val a11y = "${title.ifBlank { "新对话" }}，${modelName.ifBlank { "选择模型" }}，切换模型"
+    val pillContent: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.widthIn(max = 220.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = modelName.ifBlank { "选择模型" },
-                kind = CouiTextKind.GroupFooter,
-                color = cs.onSurfaceVariant,
+            BasicText(
+                text = title.ifBlank { "新对话" },
+                style = titleStyle.copy(color = cs.onSurface, lineHeight = 20.sp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Icon(
-                imageVector = CouiIcons.Outlined.Next,
-                contentDescription = null,
-                tint = cs.onSurfaceVariant.copy(alpha = 0.85f),
-                modifier = Modifier
-                    .size(12.dp)
-                    .graphicsLayer { rotationZ = 90f },
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = modelName.ifBlank { "选择模型" },
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    imageVector = CouiIcons.Outlined.Next,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .size(12.dp)
+                        .graphicsLayer { rotationZ = 90f },
+                )
+            }
         }
+    }
+    if (Build.VERSION.SDK_INT >= 34) {
+        TopAppBarButton(
+            modifier = Modifier
+                .widthIn(max = 260.dp)
+                .semantics(mergeDescendants = true) { contentDescription = a11y },
+            text = true,
+            style = CouiTopAppBarButtonDefaults.style(dark = dark),
+            onClick = onClick,
+        ) { pillContent() }
+    } else {
+        Column(
+            modifier = Modifier
+                // 上限 260dp：标题再长也当"胶囊"，不能把整条顶栏撑成一块白板。
+                .widthIn(max = 260.dp)
+                .clip(CouiCapsuleShape)
+                .background(cs.surface.copy(alpha = 0.86f))
+                .clickable { onClick() }
+                .semantics(mergeDescendants = true) {
+                    contentDescription = a11y
+                    role = Role.Button
+                }
+                .padding(horizontal = 18.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) { pillContent() }
     }
 }
