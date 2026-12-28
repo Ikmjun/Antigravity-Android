@@ -8,6 +8,12 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,8 +31,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+
+private val ChartExpandSpec = spring<Float>(dampingRatio = 1f, stiffness = 322.2728f)
+private val ChartExpandSpecSize = spring<IntSize>(dampingRatio = 1f, stiffness = 322.2728f)
 
 /** 只量内容高度（不改装样式）。 */
 internal const val MEASURE_HEIGHT_JS = """(function(){try{var h=Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);var b=document.body;if(b){var sy=(window.pageYOffset||0);for(var i=0;i<b.children.length;i++){var r=b.children[i].getBoundingClientRect();h=Math.max(h,Math.round(r.bottom+sy));}}return h;}catch(e){return 0;}})()"""
@@ -59,6 +69,7 @@ internal fun InlineWebViewBlock(
     val density = LocalDensity.current
     var overflow by remember(html) { mutableStateOf(false) }
     var contentHeightDp by remember(html) { mutableStateOf(0) }
+    var collapsed by remember(html) { mutableStateOf(false) }
     // 卡片标题：围栏里给的 title > HTML 的 <title> > 兜底「可视化图表」
     val displayTitle = remember(title, html) {
         title.trim().ifBlank {
@@ -95,7 +106,9 @@ internal fun InlineWebViewBlock(
         InlineCard {
             InlineCardHeader(
                 title = displayTitle,
+                showDivider = !collapsed,
                 actions = {
+                    InlineCardButton(text = if (collapsed) "展开" else "收起") { collapsed = !collapsed }
                     val mdFence = "```webview $heightDp" + (if (title.isNotBlank()) " " + title else "") + "\n" + html + "\n```"
                     val zoom = openZoom
                     MdCardHeaderActions(
@@ -109,103 +122,109 @@ internal fun InlineWebViewBlock(
                     )
                 },
             )
-            AndroidView(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 卡片头用 rowPadding 16dp，内容也要跟它对齐；底部留 16dp，内容就不贴卡片下沿（圆角不会切到内容）
-                    .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp)
-                    .height(targetH.dp),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = false
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = false
-                        settings.setSupportZoom(false)
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = false
-                        isHorizontalScrollBarEnabled = true
-                        settings.builtInZoomControls = false
-                        settings.displayZoomControls = false
-                        settings.mediaPlaybackRequiresUserGesture = true
-                        settings.cacheMode = WebSettings.LOAD_DEFAULT
-                        setBackgroundColor(AndroidColor.TRANSPARENT)
-                        isVerticalScrollBarEnabled = false
-                        overScrollMode = View.OVER_SCROLL_NEVER
-                        // AndroidView 不一定吃 Compose 的 clip：让 WebView 自己按「下两角圆 24dp」裁轮廓
-                        outlineProvider = object : android.view.ViewOutlineProvider() {
-                            override fun getOutline(view: View, outline: android.graphics.Outline) {
-                                val r = 24f * view.resources.displayMetrics.density
-                                val p = android.graphics.Path()
-                                p.addRoundRect(
-                                    android.graphics.RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()),
-                                    floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r),
-                                    android.graphics.Path.Direction.CW,
-                                )
-                                outline.setPath(p)
-                            }
-                        }
-                        clipToOutline = true
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
-                                serveLocalAsset(view, request?.url?.toString())
-                            // 页面里不许跳走：外链点和点自己都吞掉，卡片只负责展示
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
-                            @Deprecated("Deprecated in Java")
-                            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = true
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                val w = view ?: return
-                                fun probe(delayMs: Long) {
-                                    w.postDelayed({
-                                        if (!w.isAttachedToWindow) return@postDelayed
-                                        w.evaluateJavascript(if (isDark) DARK_LIFT_JS else LIGHT_DIM_JS, null)
-                                        w.evaluateJavascript(MEASURE_HEIGHT_JS) { raw ->
-                                            val px = raw?.trim('"')?.toFloatOrNull() ?: 0f
-                                            if (px > 0f) {
-                                                // getBoundingClientRect / scrollHeight 返回 CSS px；viewport 是 width=device-width，
-                                                // 1 CSS px 就是 1 dp，不能再除 density（除完只有真值 1/3，coerceIn 下限又被抬回 baseH，自动长高等于没开）
-                                                val dp = px
-                                                if (dp >= 60f) {
-                                                    contentHeightDp = dp.toInt()
-                                                    overflow = dp > 1600f
-                                                }
-                                            }
-                                        }
-                                    }, delayMs)
-                                }
-                                probe(120)
-                                probe(500)
-                                probe(1200)
-                            }
-                        }
-                        wvRef.value = this
-                    }
-                },
-                update = { w ->
-                    val key = "$reloadKey#$htmlKey"
-                    if (w.tag != key) {
-                        w.tag = key
-                        overflow = false
-                        contentHeightDp = 0
-                        w.loadDataWithBaseURL(null, htmlWithViewport, "text/html", "utf-8", null)
-                    }
-                },
-            )
-            if (overflow && openZoom != null) {
-                Row(
+            AnimatedVisibility(
+                visible = !collapsed,
+                enter = expandVertically(ChartExpandSpecSize) + fadeIn(ChartExpandSpec),
+                exit = shrinkVertically(ChartExpandSpecSize) + fadeOut(ChartExpandSpec),
+            ) {
+                AndroidView(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { openZoom(WebViewZoomRequest(html, displayTitle)) }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    com.itos.coui.text.Text(
-                        text = "内容没显示全 · 点这里放大查看",
-                        kind = com.itos.coui.text.CouiTextKind.GroupFooter,
-                        color = com.itos.coui.theme.CouiTheme.colorScheme.accent,
-                    )
+                        // 卡片头用 rowPadding 16dp，内容也要跟它对齐；底部留 16dp，内容就不贴卡片下沿（圆角不会切到内容）
+                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp)
+                        .height(targetH.dp),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = false
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.setSupportZoom(false)
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = false
+                            isHorizontalScrollBarEnabled = true
+                            settings.builtInZoomControls = false
+                            settings.displayZoomControls = false
+                            settings.mediaPlaybackRequiresUserGesture = true
+                            settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            setBackgroundColor(AndroidColor.TRANSPARENT)
+                            isVerticalScrollBarEnabled = false
+                            overScrollMode = View.OVER_SCROLL_NEVER
+                            // AndroidView 不一定吃 Compose 的 clip：让 WebView 自己按「下两角圆 24dp」裁轮廓
+                            outlineProvider = object : android.view.ViewOutlineProvider() {
+                                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                                    val r = 24f * view.resources.displayMetrics.density
+                                    val p = android.graphics.Path()
+                                    p.addRoundRect(
+                                        android.graphics.RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()),
+                                        floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r),
+                                        android.graphics.Path.Direction.CW,
+                                    )
+                                    outline.setPath(p)
+                                }
+                            }
+                            clipToOutline = true
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+                                    serveLocalAsset(view, request?.url?.toString())
+                                // 页面里不许跳走：外链点和点自己都吞掉，卡片只负责展示
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+                                @Deprecated("Deprecated in Java")
+                                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = true
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    val w = view ?: return
+                                    fun probe(delayMs: Long) {
+                                        w.postDelayed({
+                                            if (!w.isAttachedToWindow) return@postDelayed
+                                            w.evaluateJavascript(if (isDark) DARK_LIFT_JS else LIGHT_DIM_JS, null)
+                                            w.evaluateJavascript(MEASURE_HEIGHT_JS) { raw ->
+                                                val px = raw?.trim('"')?.toFloatOrNull() ?: 0f
+                                                if (px > 0f) {
+                                                    // getBoundingClientRect / scrollHeight 返回 CSS px；viewport 是 width=device-width，
+                                                    // 1 CSS px 就是 1 dp，不能再除 density（除完只有真值 1/3，coerceIn 下限又被抬回 baseH，自动长高等于没开）
+                                                    val dp = px
+                                                    if (dp >= 60f) {
+                                                        contentHeightDp = dp.toInt()
+                                                        overflow = dp > 1600f
+                                                    }
+                                                }
+                                            }
+                                        }, delayMs)
+                                    }
+                                    probe(120)
+                                    probe(500)
+                                    probe(1200)
+                                }
+                            }
+                            wvRef.value = this
+                        }
+                    },
+                    update = { w ->
+                        val key = "$reloadKey#$htmlKey"
+                        if (w.tag != key) {
+                            w.tag = key
+                            overflow = false
+                            contentHeightDp = 0
+                            w.loadDataWithBaseURL(null, htmlWithViewport, "text/html", "utf-8", null)
+                        }
+                    },
+                )
+                if (overflow && openZoom != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { openZoom(WebViewZoomRequest(html, displayTitle)) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        com.itos.coui.text.Text(
+                            text = "内容没显示全 · 点这里放大查看",
+                            kind = com.itos.coui.text.CouiTextKind.GroupFooter,
+                            color = com.itos.coui.theme.CouiTheme.colorScheme.accent,
+                        )
+                    }
                 }
             }
         }
