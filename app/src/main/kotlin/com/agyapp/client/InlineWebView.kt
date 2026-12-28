@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,9 +35,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val ChartExpandSpec = spring<Float>(dampingRatio = 1f, stiffness = 322.2728f)
 private val ChartExpandSpecSize = spring<IntSize>(dampingRatio = 1f, stiffness = 322.2728f)
+
+/** 实测内容高度缓存：收起→展开、滚回屏幕时直接复用，不再等 WebView 重新测高。 */
+private val measuredHeightCache = android.util.LruCache<String, Int>(16)
 
 /** 只量内容高度（不改装样式）。 */
 internal const val MEASURE_HEIGHT_JS = """(function(){try{var h=Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);var b=document.body;if(b){var sy=(window.pageYOffset||0);for(var i=0;i<b.children.length;i++){var r=b.children[i].getBoundingClientRect();h=Math.max(h,Math.round(r.bottom+sy));}}return h;}catch(e){return 0;}})()"""
@@ -67,8 +73,9 @@ internal fun InlineWebViewBlock(
     val openZoom = LocalWebViewZoom.current
     val isDark = com.itos.coui.theme.CouiTheme.isDark
     val density = LocalDensity.current
+    val heightCacheKey = remember(html, isDark) { "${isDark}_${html.hashCode()}_${html.length}" }
     var overflow by remember(html) { mutableStateOf(false) }
-    var contentHeightDp by remember(html) { mutableStateOf(0) }
+    var contentHeightDp by remember(html) { mutableStateOf(measuredHeightCache.get(heightCacheKey) ?: 0) }
     var collapsed by remember(html) { mutableStateOf(false) }
     // 卡片标题：围栏里给的 title > HTML 的 <title> > 兜底「可视化图表」
     val displayTitle = remember(title, html) {
@@ -77,9 +84,14 @@ internal fun InlineWebViewBlock(
                 .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
         }.ifBlank { "可视化图表" }
     }
-    // update lambda 每次重组都会跑：把 hash 和 viewport 包装结果记住，别每次重算正则/哈希
+    // update lambda 每次重组都会跑：把 hash 记住，别每次重算正则/哈希
     val htmlKey = remember(html, isDark) { html.hashCode() }
-    val htmlWithViewport = remember(html, isDark) { ensureViewport(rewriteCdnToLocal(adaptHtmlForTheme(html, isDark))) }
+    // HTML 预处理（正则改写）移出主线程，结果为空前不加载，等后台算完再 load
+    val htmlWithViewport by produceState(initialValue = "", html, isDark) {
+        value = withContext(Dispatchers.Default) {
+            ensureViewport(rewriteCdnToLocal(adaptHtmlForTheme(html, isDark)))
+        }
+    }
 
     val baseH = heightDp.coerceIn(120, 900)
     // 内容实测高度比声明高时自动长到内容高度（上限 1600dp），避免底部被裁
@@ -175,10 +187,11 @@ internal fun InlineWebViewBlock(
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     val w = view ?: return
-                                    fun probe(delayMs: Long) {
+                                    fun probe(delayMs: Long, applyColor: Boolean = false) {
                                         w.postDelayed({
                                             if (!w.isAttachedToWindow) return@postDelayed
-                                            w.evaluateJavascript(if (isDark) DARK_LIFT_JS else LIGHT_DIM_JS, null)
+                                            // 色彩矫正只需第一次探测跑一遍（全元素 getComputedStyle 很贵）
+                                            if (applyColor) w.evaluateJavascript(if (isDark) DARK_LIFT_JS else LIGHT_DIM_JS, null)
                                             w.evaluateJavascript(MEASURE_HEIGHT_JS) { raw ->
                                                 val px = raw?.trim('"')?.toFloatOrNull() ?: 0f
                                                 if (px > 0f) {
@@ -188,12 +201,13 @@ internal fun InlineWebViewBlock(
                                                     if (dp >= 60f) {
                                                         contentHeightDp = dp.toInt()
                                                         overflow = dp > 1600f
+                                                        measuredHeightCache.put(heightCacheKey, dp.toInt())
                                                     }
                                                 }
                                             }
                                         }, delayMs)
                                     }
-                                    probe(120)
+                                    probe(120, applyColor = true)
                                     probe(500)
                                     probe(1200)
                                 }
@@ -202,12 +216,14 @@ internal fun InlineWebViewBlock(
                         }
                     },
                     update = { w ->
-                        val key = "$reloadKey#$htmlKey"
-                        if (w.tag != key) {
-                            w.tag = key
-                            overflow = false
-                            contentHeightDp = 0
-                            w.loadDataWithBaseURL(null, htmlWithViewport, "text/html", "utf-8", null)
+                        if (htmlWithViewport.isNotEmpty()) {
+                            val key = "$reloadKey#$htmlKey"
+                            if (w.tag != key) {
+                                w.tag = key
+                                overflow = false
+                                contentHeightDp = 0
+                                w.loadDataWithBaseURL(null, htmlWithViewport, "text/html", "utf-8", null)
+                            }
                         }
                     },
                 )

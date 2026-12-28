@@ -598,7 +598,7 @@ fun AgyScreen(
                 .pointerInput(drawerPanelWidthPx) {
                     val touchSlop = viewConfiguration.touchSlop
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
                         val baseProgress = drawerValue.coerceIn(0f, 1f)
                         var dragAcc = 0f
                         var dragAccY = 0f
@@ -606,9 +606,11 @@ fun AgyScreen(
                         var decided = false
                         var dragging = false
                         while (true) {
-                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val ev = awaitPointerEvent(PointerEventPass.Main)
                             val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
+                            // Main 阶段子级（如底部附件条横向滚动）先消费；已消费就不抢
+                            if (change.isConsumed) break
                             val pc = change.positionChange()
                             dragAcc += pc.x
                             dragAccY += pc.y

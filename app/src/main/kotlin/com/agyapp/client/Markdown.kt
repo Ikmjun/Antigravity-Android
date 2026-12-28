@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
@@ -1204,7 +1205,7 @@ fun highlightCode(code: String, lang: String, isDark: Boolean): AnnotatedString 
     val key = "${isDark}_${lang.trim().lowercase()}_$code"
     highlightCodeCache.get(key)?.let { return it }
     val built = highlightCodeUncached(code, lang, isDark)
-    if (code.length <= 12_000) highlightCodeCache.put(key, built)
+    if (code.length <= 24_000) highlightCodeCache.put(key, built)
     return built
 }
 
@@ -1343,7 +1344,6 @@ fun MarkdownBody(
         val cached = mdBlocksCache.get(renderText)
         val parsed = when {
             cached != null -> cached
-            renderText.length <= 2000 -> parseMarkdown(renderText, cacheable)
             else -> withContext(Dispatchers.Default) { parseMarkdown(renderText, cacheable) }
         }
         parsedFor = renderText
@@ -1360,6 +1360,7 @@ fun MarkdownBody(
 
     Column(Modifier.fillMaxWidth()) {
         blocks.forEachIndexed { idx, block ->
+            key(idx, block) {
             val isFirst = idx == 0
             val isLast = idx == blocks.lastIndex
             when (block) {
@@ -1685,7 +1686,7 @@ fun MarkdownBody(
                         else -> (22f * fontScale).sp
                     }
                     Text(
-                        text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                        text = remember(block.text, inlineCodeBg, accent) { inlineMarkdown(block.text, inlineCodeBg, accent) },
                         color = color,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = headingSize,
@@ -1718,7 +1719,7 @@ fun MarkdownBody(
                         )
                     }
                     Text(
-                        text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                        text = remember(block.text, inlineCodeBg, accent) { inlineMarkdown(block.text, inlineCodeBg, accent) },
                         color = color,
                         fontWeight = FontWeight.Normal,
                         fontSize = bodySize,
@@ -1761,7 +1762,7 @@ fun MarkdownBody(
                     }
                     Spacer(Modifier.width(9.dp))
                     Text(
-                        text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                        text = remember(block.text, inlineCodeBg, accent) { inlineMarkdown(block.text, inlineCodeBg, accent) },
                         color = if (block.checked) muted else color,
                         fontWeight = FontWeight.Normal,
                         fontSize = bodySize,
@@ -1788,7 +1789,7 @@ fun MarkdownBody(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                        text = remember(block.text, inlineCodeBg, accent) { inlineMarkdown(block.text, inlineCodeBg, accent) },
                         color = color,
                         fontWeight = FontWeight.Normal,
                         fontSize = bodySize,
@@ -1825,7 +1826,7 @@ fun MarkdownBody(
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                                text = remember(block.text, inlineCodeBg, accent) { inlineMarkdown(block.text, inlineCodeBg, accent) },
                                 color = muted,
                                 fontWeight = FontWeight.Normal,
                                 fontSize = (14.5f * fontScale).sp,
@@ -1899,7 +1900,7 @@ fun MarkdownBody(
                             // 单元格：带左右 8dp 内距、表头 9dp / 数据行 8dp 上下内距；竖线在 Row 内 fillMaxHeight 贯穿整行
                             val cell: @Composable RowScope.(String, Int, Boolean) -> Unit = { text, ci, isHeader ->
                                 Text(
-                                    text = inlineMarkdown(text, inlineCodeBg, accent),
+                                    text = remember(text, inlineCodeBg, accent) { inlineMarkdown(text, inlineCodeBg, accent) },
                                     color = color,
                                     fontSize = (13.5f * fontScale).sp,
                                     lineHeight = (20f * fontScale).sp,
@@ -1977,7 +1978,7 @@ fun MarkdownBody(
                 )
 
                 is MdBlock.Paragraph -> Text(
-                    text = inlineMarkdown(block.text, inlineCodeBg, accent),
+                    text = remember(block.text, inlineCodeBg, accent) { inlineMarkdown(block.text, inlineCodeBg, accent) },
                     color = color,
                     fontWeight = FontWeight.Normal,
                     fontSize = bodySize,
@@ -1985,6 +1986,7 @@ fun MarkdownBody(
                     letterSpacing = bodyLetterSpacing,
                     modifier = Modifier.padding(bottom = if (isLast) 0.dp else 8.dp),
                 )
+            }
             }
         }
     }

@@ -105,6 +105,7 @@ object AppPrefs {
 
 object PromptTemplateStore {
     private const val FILE_NAME = "prompt_templates.json"
+    private val lock = Any()
 
     private val defaults = listOf(
         PromptTemplate("tpl_sum", "summary", "总结要点", "请用精炼的条目总结以上内容的核心结论与待办："),
@@ -140,18 +141,20 @@ object PromptTemplateStore {
     }
 
     fun save(ctx: Context, list: List<PromptTemplate>) {
-        runCatching {
-            val arr = JSONArray()
-            list.forEach { t ->
-                arr.put(
-                    JSONObject()
-                        .put("id", t.id)
-                        .put("trigger", t.trigger)
-                        .put("title", t.title)
-                        .put("content", t.content),
-                )
+        synchronized(lock) {
+            runCatching {
+                val arr = JSONArray()
+                list.forEach { t ->
+                    arr.put(
+                        JSONObject()
+                            .put("id", t.id)
+                            .put("trigger", t.trigger)
+                            .put("title", t.title)
+                            .put("content", t.content),
+                    )
+                }
+                AtomicFileWriter.writeText(File(ctx.filesDir, FILE_NAME), arr.toString())
             }
-            File(ctx.filesDir, FILE_NAME).writeText(arr.toString())
         }
     }
 }
@@ -160,11 +163,13 @@ object CronHistoryStore {
     private const val FILE_NAME = "cron_history.json"
     private const val MAX_ITEMS = 200
     private const val MAX_PER_TASK = 20
+    private val lock = Any()
 
     fun forTask(ctx: Context, taskId: String): List<CronHistoryEntry> =
         load(ctx).filter { it.taskId == taskId }
 
     fun record(ctx: Context, taskId: String, taskName: String, success: Boolean, summary: String) {
+        synchronized(lock) {
         runCatching {
             val list = load(ctx).toMutableList()
             list.add(0, CronHistoryEntry(System.currentTimeMillis(), taskId, taskName, success, summary.take(200)))
@@ -188,7 +193,8 @@ object CronHistoryStore {
                         .put("summary", e.summary),
                 )
             }
-            File(ctx.filesDir, FILE_NAME).writeText(arr.toString())
+            AtomicFileWriter.writeText(File(ctx.filesDir, FILE_NAME), arr.toString())
+        }
         }
     }
 

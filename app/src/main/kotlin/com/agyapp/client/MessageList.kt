@@ -46,6 +46,7 @@ import com.itos.coui.icon.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -130,7 +131,7 @@ internal fun TurnRow(
     val hapticCtx = LocalContext.current
     val errColor = CouiDestructive
     val density = LocalDensity.current
-    var showActions by remember(rowKey, turn.text) { mutableStateOf(false) }
+    var showActions by remember(rowKey) { mutableStateOf(false) }
     if (turn.role == Role.User) {
         // 气泡跟 COUI 卡片一致：连续圆角 + 单色填充，不加渐变和描边（渐变+发丝描边看着像"塑料膜"）
         val userBubbleShape = CouiShape(18.dp, 3f)
@@ -441,7 +442,8 @@ internal fun TurnRow(
         // 有序 blocks 路径：按到达顺序交错渲染「文字段 → 工具卡 → 文字段」；空 blocks（旧数据/其它路径）或错误卡场景走旧顺序
         val useBlocks = turn.role == Role.Agent && turn.blocks.isNotEmpty() && errorInfo == null
         if (useBlocks) {
-            turn.blocks.forEach { block ->
+            turn.blocks.forEachIndexed { idx, block ->
+                key(idx, block) {
                 when (block) {
                     is TurnBlock.Text -> {
                         if (block.text.isNotEmpty()) {
@@ -479,6 +481,7 @@ internal fun TurnRow(
                         }
                     }
                 }
+                }
             }
         } else {
         // 运行中也收成「已执行 N 步」头卡（前缀 ● 表示仍在执行），不再平铺整个时间线
@@ -492,8 +495,8 @@ internal fun TurnRow(
                 animationSpec = CouiExpandSpec,
                 label = "toolsChevron",
             )
-            val anyToolFailed = turn.tools.any { it.failed }
-            val anyToolRunning = turn.tools.any { it.running }
+            val anyToolFailed = remember(turn.tools) { turn.tools.any { it.failed } }
+            val anyToolRunning = remember(turn.tools) { turn.tools.any { it.running } }
             ToolsGroupCard {
                 com.itos.coui.layout.Item(
                     title = {
@@ -617,6 +620,7 @@ internal fun TurnRow(
         }
 
         if (turn.artifacts.isNotEmpty() && !turn.running) {
+            val artifactNames = remember(turn.artifacts) { turn.artifacts.take(6).map { File(it).name } }
             Spacer(Modifier.height(6.dp))
             Column(
                 Modifier
@@ -644,8 +648,8 @@ internal fun TurnRow(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                turn.artifacts.take(6).forEach { path ->
-                    val name = File(path).name
+                turn.artifacts.take(6).forEachIndexed { i, path ->
+                    val name = artifactNames.getOrElse(i) { File(path).name }
                     val isImg = name.endsWith(".png", true) || name.endsWith(".jpg", true) || name.endsWith(".jpeg", true) || name.endsWith(".webp", true)
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 3.dp),
