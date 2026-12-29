@@ -366,7 +366,7 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
     val cs = CouiTheme.colorScheme
     call.planItems?.let { items ->
         val done = items.count { it.status == "completed" }
-        Column(Modifier.fillMaxWidth().clip(CouiShape(16.dp, 3f))) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CouiShape(16.dp, 3f)).background(cs.card)) {
             Item(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
