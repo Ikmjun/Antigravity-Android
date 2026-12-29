@@ -804,6 +804,7 @@ fun AgyScreen(
                         Box(
                             Modifier
                                 .fillMaxWidth()
+                                .background(cs.background)
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             ToolCard(
