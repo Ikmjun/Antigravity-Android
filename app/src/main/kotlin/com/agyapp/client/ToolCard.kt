@@ -77,6 +77,7 @@ internal fun toolIcon(name: String): ImageVector {
             CouiIcons.Filled.Phone
         "search" in low || "web" in low || "fetch" in low || "http" in low ->
             CouiIcons.Outlined.Search
+        "planner" in low -> CouiIcons.Filled.WandSpark
         "subagent" in low -> CouiIcons.Filled.Users
         else -> CouiIcons.Filled.Setting
     }
@@ -96,6 +97,7 @@ internal fun toolDisplayName(name: String): String {
         low == "list_dir" || low == "list_directory" || low == "ls" -> "列出目录"
         "grep" in low || "find_files" in low || "file_search" in low || "code_search" in low -> "检索文件"
         low == "search_web" || low == "web_search" || "fetch_url" in low || low == "web_fetch" -> "联网搜索"
+        low == "planner" -> "规划阶段"
         "subagent" in low -> "子代理"
         "phone" in low || "tap" in low || "click" in low || "swipe" in low || "screen" in low -> "控机操作"
         low == "delete_file" || low == "remove_file" -> "删除文件"

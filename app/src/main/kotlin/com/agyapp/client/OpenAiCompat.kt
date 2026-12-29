@@ -912,13 +912,20 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
     try {
         var plan = ""
         if (orchOn) {
-            // 规划阶段：只读工具 + handoff_to_executor，最多 minOf(6, orchestratorCycles) 轮
+            // 规划阶段：独立「规划阶段」折叠卡（不混入主模型的深度思考思维链）
+            val planCardId = "oa-plan-${compatToolSeq.incrementAndGet()}"
+            val planNotes = StringBuilder()
+            val planReasoning = StringBuilder()
+            var lastPlanPushAt = 0L
+            fun pushPlanCard(detail: String, output: String, done: Boolean, failed: Boolean) {
+                enqueueToolUpdate(session.id, ctx, planCardId, "planner", detail, output, done, failed, null, null)
+            }
+            pushPlanCard("只读调研 · 制定计划", "", false, false)
             val plannerToolList = plannerTools(filterSubagentTool(OPENAI_TOOLS_JSON, subSettings.enabled))
             val planMsgs = JSONArray()
             for (i in 0 until histMsgs.length()) planMsgs.put(histMsgs.opt(i))
             planMsgs.put(chatUserMessage(effPrompt + PLANNING_INSTRUCTION))
             val maxPlanRounds = minOf(6, subSettings.orchestratorCycles.coerceIn(1, 20))
-            synchronized(ctx) { ctx.thoughtAcc.append("[规划] ") }
             var pr = 0
             while (pr < maxPlanRounds) {
                 if (ctx.cancelRequested) {
@@ -926,6 +933,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     break
                 }
                 pr++
+                pushPlanCard("只读调研 · 第 $pr 轮", planNotes.toString().trim(), false, false)
                 val planBody = JSONObject()
                     .put("model", cfg.model)
                     .put("stream", true)
@@ -952,6 +960,7 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                         val e = o.optJSONObject("error")
                         e?.optStringOrEmpty("message").orEmpty().ifEmpty { o.optStringOrEmpty("message") }
                     }.getOrNull().orEmpty().ifEmpty { err.trim() }
+                    pushPlanCard("规划失败 · HTTP $pcode", errText.take(400), true, true)
                     // fail() 已统一处理 runs.remove/save/turn 失败态，这里直接返回不再走正常收尾
                     fail(session, "OpenAI 接口失败：HTTP $pcode ${errText.take(200)}")
                     return
@@ -990,13 +999,21 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                         var appended = false
                         if (d.content.isNotEmpty()) {
                             roundText.append(d.content)
-                            synchronized(ctx) { ctx.thoughtAcc.append(d.content) }
+                            planNotes.append(d.content)
                             appended = true
                         }
                         if (d.reasoning.isNotEmpty()) {
                             pRoundReasoning.append(d.reasoning)
-                            synchronized(ctx) { ctx.thoughtAcc.append(d.reasoning) }
+                            planReasoning.append(d.reasoning)
                             appended = true
+                        }
+                        if (appended && now - lastPlanPushAt >= 180L) {
+                            lastPlanPushAt = now
+                            val liveOut = buildString {
+                                if (planNotes.isNotBlank()) append(planNotes.toString().trim())
+                                else if (planReasoning.isNotBlank()) append(planReasoning.toString().trim())
+                            }
+                            pushPlanCard("只读调研 · 第 $pr 轮", liveOut, false, false)
                         }
                         for (tc in d.toolCalls) {
                             val acc = pToolAcc.getOrPut(tc.index) { OpenAiToolAcc() }
@@ -1088,9 +1105,23 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                 }
                 scheduleStreamFlush(session.id, ctx)
             }
-            if (!cancelled && !ctx.cancelRequested && plan.isBlank() && pr >= maxPlanRounds) {
-                synchronized(ctx) { ctx.thoughtAcc.append("\n[规划阶段达到轮数上限，未收到执行计划，直接进入执行]") }
+            val finalPlanOut = when {
+                cancelled || ctx.cancelRequested -> "[CANCELLED] 已停止规划"
+                plan.isNotBlank() -> buildString {
+                    append("[执行计划]\n").append(plan)
+                    val notes = planReasoning.toString().trim()
+                    if (notes.isNotEmpty() && !plan.contains(notes.take(30))) {
+                        append("\n\n[规划思考]\n").append(notes.take(1500))
+                    }
+                }
+                else -> "规划阶段达到轮数上限（$maxPlanRounds 轮），未收到执行计划，直接进入执行。"
             }
+            val finalPlanDetail = when {
+                cancelled || ctx.cancelRequested -> "规划已停止"
+                plan.isNotBlank() -> "规划完成 · $pr 轮"
+                else -> "未产出计划 · 直接执行"
+            }
+            pushPlanCard(finalPlanDetail, finalPlanOut, true, cancelled || ctx.cancelRequested)
             if (!cancelled && !ctx.cancelRequested && plan.isNotBlank()) {
                 // 把执行计划附在本轮用户输入末尾（重建最后一条 user，保留图片）
                 messages.remove(messages.length() - 1)
@@ -1844,10 +1875,17 @@ internal fun AgySession.runProtocolCompat(
     try {
         var plan = ""
         if (orchOn) {
-            // 规划阶段：只读工具 + handoff_to_executor
+            // 规划阶段：独立「规划阶段」折叠卡（不混入主模型的深度思考思维链）
+            val planCardId = "oa-plan-${compatToolSeq.incrementAndGet()}"
+            val planNotes = StringBuilder()
+            val planReasoning = StringBuilder()
+            var lastPlanPushAt = 0L
+            fun pushPlanCard(detail: String, output: String, done: Boolean, failed: Boolean) {
+                enqueueToolUpdate(session.id, ctx, planCardId, "planner", detail, output, done, failed, null, null)
+            }
+            pushPlanCard("只读调研 · 制定计划", "", false, false)
             val planPayload = buildPayload(effPrompt + PLANNING_INSTRUCTION)
             val maxPlanRounds = minOf(6, subSettings.orchestratorCycles.coerceIn(1, 20))
-            synchronized(ctx) { ctx.thoughtAcc.append("[规划] ") }
             var pr = 0
             while (pr < maxPlanRounds && !failed) {
                 if (ctx.cancelRequested) {
@@ -1855,14 +1893,27 @@ internal fun AgySession.runProtocolCompat(
                     break
                 }
                 pr++
+                pushPlanCard("只读调研 · 第 $pr 轮", planNotes.toString().trim(), false, false)
                 val roundText = StringBuilder()
                 val res = protoRound(
                     planPayload, plannerProto, pr,
                     onContent = { d ->
                         roundText.append(d)
-                        synchronized(ctx) { ctx.thoughtAcc.append(d) }
+                        planNotes.append(d)
+                        val now = System.currentTimeMillis()
+                        if (now - lastPlanPushAt >= 180L) {
+                            lastPlanPushAt = now
+                            pushPlanCard("只读调研 · 第 $pr 轮", planNotes.toString().trim(), false, false)
+                        }
                     },
-                    onReasoning = { r -> synchronized(ctx) { ctx.thoughtAcc.append(r) } },
+                    onReasoning = { r ->
+                        planReasoning.append(r)
+                        val now = System.currentTimeMillis()
+                        if (planNotes.isEmpty() && now - lastPlanPushAt >= 180L) {
+                            lastPlanPushAt = now
+                            pushPlanCard("只读调研 · 第 $pr 轮", planReasoning.toString().trim(), false, false)
+                        }
+                    },
                 ) ?: break
                 val prepared = res.prepared
                 val handoff = prepared.firstOrNull { it.second == HANDOFF_TOOL_NAME }
@@ -1909,9 +1960,25 @@ internal fun AgySession.runProtocolCompat(
                 appendToolOutputs(planPayload, outputs)
                 scheduleStreamFlush(session.id, ctx)
             }
-            if (!cancelled && !ctx.cancelRequested && !failed && plan.isBlank() && pr >= maxPlanRounds) {
-                synchronized(ctx) { ctx.thoughtAcc.append("\n[规划阶段达到轮数上限，未收到执行计划，直接进入执行]") }
+            val finalPlanOut = when {
+                cancelled || ctx.cancelRequested -> "[CANCELLED] 已停止规划"
+                failed -> "规划阶段请求失败"
+                plan.isNotBlank() -> buildString {
+                    append("[执行计划]\n").append(plan)
+                    val notes = planReasoning.toString().trim()
+                    if (notes.isNotEmpty() && !plan.contains(notes.take(30))) {
+                        append("\n\n[规划思考]\n").append(notes.take(1500))
+                    }
+                }
+                else -> "规划阶段达到轮数上限（$maxPlanRounds 轮），未收到执行计划，直接进入执行。"
             }
+            val finalPlanDetail = when {
+                cancelled || ctx.cancelRequested -> "规划已停止"
+                failed -> "规划失败"
+                plan.isNotBlank() -> "规划完成 · $pr 轮"
+                else -> "未产出计划 · 直接执行"
+            }
+            pushPlanCard(finalPlanDetail, finalPlanOut, true, cancelled || ctx.cancelRequested || failed)
             if (!cancelled && !ctx.cancelRequested && plan.isNotBlank()) {
                 // 把执行计划附在本轮用户输入末尾（重建最后一条 user，保留图片）
                 payload = buildPayload(effPrompt + "\n\n[执行计划]\n" + plan)
