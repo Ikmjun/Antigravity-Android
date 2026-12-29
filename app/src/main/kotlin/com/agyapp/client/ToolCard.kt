@@ -1,6 +1,15 @@
 package com.agyapp.client
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.itos.coui.checkbox.Checkbox
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
@@ -366,33 +375,31 @@ internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (S
     val cs = CouiTheme.colorScheme
     call.planItems?.let { items ->
         val done = items.count { it.status == "completed" }
-        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CouiShape(16.dp, 3f)).background(cs.card)) {
+        val angle by animateFloatAsState(
+            if (call.expanded) 90f else 0f, ToolExpandSpec, label = "planChevron",
+        )
+        Column(Modifier.fillMaxWidth().clip(CouiShape(16.dp, 3f)).background(cs.card)) {
             Item(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = "任务清单 · $done/${items.size}", kind = CouiTextKind.ItemTitle,
-                            color = cs.onSurface, modifier = Modifier.weight(1f))
-                        Text(text = if (call.expanded) "⌃" else "⌄", kind = CouiTextKind.ItemTitle,
-                            color = cs.onSurfaceVariant)
-                    }
+                    Text(text = "任务清单 · $done/${items.size}", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                },
+                trailing = {
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Next,
+                        contentDescription = if (call.expanded) "收起任务清单" else "展开任务清单",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = angle },
+                    )
                 },
                 onClick = onToggle,
             )
-            if (call.expanded) {
+            AnimatedVisibility(
+                visible = call.expanded,
+                enter = expandVertically(ToolExpandSizeSpec) + fadeIn(ToolExpandSpec),
+                exit = shrinkVertically(ToolExpandSizeSpec) + fadeOut(ToolExpandSpec),
+            ) {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                    items.forEach { task ->
-                        val mark = when (task.status) {
-                            "completed" -> "✅"
-                            "in_progress" -> "◐"
-                            else -> "○"
-                        }
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                            Text(text = mark, kind = CouiTextKind.ItemTitle, modifier = Modifier.width(28.dp),
-                                color = if (task.status == "in_progress") cs.accent else cs.onSurfaceVariant)
-                            Text(text = task.text, kind = CouiTextKind.ItemTitle,
-                                color = if (task.status == "completed") cs.onSurface.copy(alpha = 0.55f) else cs.onSurface)
-                        }
-                    }
+                    items.forEach { task -> PlanTaskRow(task) }
                 }
             }
         }
@@ -671,3 +678,44 @@ private val ToolExpandSizeSpec = spring<IntSize>(dampingRatio = 1f, stiffness = 
 
 private const val OUTPUT_PREVIEW_LINES = 8
 private const val OUTPUT_BLOCK_MAX_DP = 260
+
+@Composable
+private fun PlanTaskRow(task: TaskItem) {
+    val cs = CouiTheme.colorScheme
+    val done = task.status == "completed"
+    val active = task.status == "in_progress"
+    val label = when {
+        done -> "已完成"
+        active -> "进行中"
+        else -> "未开始"
+    }
+    val color by animateColorAsState(
+        when {
+            done -> cs.onSurface.copy(alpha = 0.55f)
+            active -> cs.accent
+            else -> cs.onSurface
+        },
+        label = "planText",
+    )
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(24.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+            // 保持复选框在组合中，进行中转为完成时才能播放勾选动画。
+            Checkbox(checked = done, modifier = Modifier.graphicsLayer { alpha = if (active) 0f else 1f })
+            if (active) {
+                val pulse = rememberInfiniteTransition(label = "planPulse")
+                val intensity by pulse.animateFloat(
+                    initialValue = 0.45f, targetValue = 1f,
+                    animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+                    label = "planDot",
+                )
+                Spacer(Modifier.size(10.dp).graphicsLayer {
+                    alpha = intensity
+                    scaleX = 0.75f + intensity * 0.25f
+                    scaleY = scaleX
+                }.background(cs.accent, CircleShape))
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(text = task.text, kind = CouiTextKind.ItemTitle, color = color)
+    }
+}

@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.itos.coui.text.CouiTextKind
@@ -73,12 +74,13 @@ class ComposeUiSmokeTest {
                 }
             }
         }
-        rule.onNodeWithText("◐").assertIsDisplayed()
+        rule.onNodeWithContentDescription("进行中").assertIsDisplayed()
         rule.onNodeWithText("任务清单 · 0/1").performClick()
         rule.runOnIdle { call.value = call.value.copy(planItems = snapshot("completed")) }
+        rule.waitForIdle()
         rule.onNodeWithText("验收").assertDoesNotExist()
         rule.onNodeWithText("任务清单 · 1/1").performClick()
-        rule.onNodeWithText("✅").assertIsDisplayed()
+        rule.onNodeWithContentDescription("已完成").assertIsDisplayed()
         rule.onNodeWithText("验收").assertIsDisplayed()
     }
 
