@@ -1,14 +1,17 @@
 package com.agyapp.client
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -54,9 +58,13 @@ import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.chip.Chip
+import com.itos.coui.chip.ChipTabRow
 import com.itos.coui.chip.CouiChipDefaults
+import com.itos.coui.chip.CouiChipTabItem
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
+import com.itos.coui.icon.Icon
+import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
@@ -64,6 +72,8 @@ import com.itos.coui.radiobutton.CouiRadioButtonDefaults
 import com.itos.coui.radiobutton.RadioButton
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.shape.CouiShape
+import com.itos.coui.slider.Slider
+import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.textfield.TextField
@@ -750,8 +760,27 @@ private fun ProviderConfigDialog(
     var showKey by remember(p.id) { mutableStateOf(false) }
     val initCfg = remember(p.id) { Backends.openAiConfig(ctx) }
     var systemPrompt by remember(p.id) { mutableStateOf(initCfg.systemPrompt) }
-    var temperatureText by remember(p.id) { mutableStateOf(if (initCfg.temperature < 0) "" else initCfg.temperature.toString()) }
-    var maxTokensText by remember(p.id) { mutableStateOf(if (initCfg.maxTokens <= 0) "" else initCfg.maxTokens.toString()) }
+    var useCustomTemp by remember(p.id) { mutableStateOf(initCfg.temperature >= 0) }
+    var tempValue by remember(p.id) {
+        mutableStateOf(if (initCfg.temperature in 0.0..2.0) initCfg.temperature.toFloat() else 0.7f)
+    }
+    val tokenPresets = remember {
+        listOf(
+            "默认" to 0,
+            "2K" to 2048,
+            "4K" to 4096,
+            "8K" to 8192,
+            "16K" to 16384,
+            "自定义" to -1,
+        )
+    }
+    var selectedTokenPreset by remember(p.id) {
+        val exact = tokenPresets.indexOfFirst { it.second == initCfg.maxTokens }
+        mutableStateOf(if (exact >= 0) exact else if (initCfg.maxTokens > 0) tokenPresets.lastIndex else 0)
+    }
+    var customMaxTokensText by remember(p.id) {
+        mutableStateOf(if (initCfg.maxTokens > 0) initCfg.maxTokens.toString() else "")
+    }
     var showAdvanced by remember(p.id) {
         mutableStateOf(initCfg.systemPrompt.isNotBlank() || initCfg.temperature >= 0 || initCfg.maxTokens > 0)
     }
@@ -761,12 +790,21 @@ private fun ProviderConfigDialog(
     var statusOk by remember(p.id) { mutableStateOf(true) }
     fun toast(msg: String, long: Boolean = false) =
         Toast.makeText(ctx, msg, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
-    val parsedTemp = temperatureText.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
-    val tempInvalid = temperatureText.trim().isNotEmpty() && (parsedTemp == null || parsedTemp !in 0.0..2.0)
+    val effectiveTemp = if (useCustomTemp) ((tempValue * 10f).toInt() / 10.0).coerceIn(0.0, 2.0) else -1.0
+    val effectiveMaxTokens = when (val presetVal = tokenPresets.getOrNull(selectedTokenPreset)?.second ?: 0) {
+        -1 -> customMaxTokensText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+        else -> presetVal
+    }
+    val tempLabel = when {
+        effectiveTemp < 0.0 -> "默认"
+        effectiveTemp <= 0.3 -> "${String.format("%.1f", effectiveTemp)} · 严谨"
+        effectiveTemp <= 1.0 -> "${String.format("%.1f", effectiveTemp)} · 均衡"
+        else -> "${String.format("%.1f", effectiveTemp)} · 发散"
+    }
     val advancedSummary = buildList {
         if (systemPrompt.trim().isNotEmpty()) add("含提示词")
-        if (temperatureText.trim().isNotEmpty()) add("温度 ${temperatureText.trim()}")
-        if (maxTokensText.trim().isNotEmpty()) add("上限 ${maxTokensText.trim()}")
+        if (useCustomTemp) add("温度 ${String.format("%.1f", effectiveTemp)}")
+        if (effectiveMaxTokens > 0) add("上限 $effectiveMaxTokens")
     }.joinToString(" · ")
     val accentChipColors = CouiChipDefaults.colors(isDark).copy(
         container = cs.controlAccent.copy(alpha = if (isDark) 0.20f else 0.10f),
@@ -783,10 +821,8 @@ private fun ProviderConfigDialog(
         confirmAction = CouiDialogAction(
             text = "保存并使用",
             style = CouiButtonStyle.Primary,
-            enabled = key.trim().isNotEmpty() && model.trim().isNotEmpty() && !tempInvalid,
+            enabled = key.trim().isNotEmpty() && model.trim().isNotEmpty(),
             onClick = {
-                val temp = temperatureText.trim().toDoubleOrNull()?.coerceIn(0.0, 2.0) ?: -1.0
-                val maxTok = maxTokensText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
                 Backends.saveOpenAiConfig(
                     ctx,
                     OpenAiConfig(
@@ -795,8 +831,8 @@ private fun ProviderConfigDialog(
                         model = model.trim(),
                         protocol = p.protocol,
                         systemPrompt = systemPrompt.trim(),
-                        temperature = temp,
-                        maxTokens = maxTok,
+                        temperature = effectiveTemp,
+                        maxTokens = effectiveMaxTokens,
                     ),
                 )
                 onSave(key.trim(), model.trim())
@@ -1096,122 +1132,217 @@ private fun ProviderConfigDialog(
                 )
             }
             Divider()
-            Row(
+            Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(CouiShape(10.dp, 3f))
-                    .clickable { showAdvanced = !showAdvanced }
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .animateContentSize(CouiMotion.ContentSizeSpring),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "高级参数",
-                        kind = CouiTextKind.ItemSummary,
-                        color = cs.onSurface,
-                    )
-                    Text(
-                        text = if (advancedSummary.isNotEmpty()) advancedSummary else "可选：系统提示词、温度、最大输出",
-                        kind = CouiTextKind.GroupFooter,
-                        color = if (advancedSummary.isNotEmpty()) cs.accent else cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    text = if (showAdvanced) "收起" else "展开",
-                    kind = CouiTextKind.GroupFooter,
-                    color = cs.accent,
-                )
-            }
-            if (showAdvanced) {
-                TextField(
-                    value = systemPrompt,
-                    onValueChange = { systemPrompt = it },
-                    title = "系统提示词（可选）",
-                    placeholder = "例如：你是一个严谨的助手",
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(CouiShape(12.dp, 3f))
+                        .clickable { showAdvanced = !showAdvanced }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextField(
-                        value = temperatureText,
-                        onValueChange = { temperatureText = it },
-                        title = "温度 (0–2)",
-                        placeholder = "0.7",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextField(
-                        value = maxTokensText,
-                        onValueChange = { maxTokensText = it },
-                        title = "最大 token",
-                        placeholder = "4096",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (tempInvalid) {
-                    Text(
-                        text = "温度需填写 0 到 2 之间的数字，或留空使用默认",
-                        kind = CouiTextKind.GroupFooter,
-                        color = CouiDestructive,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-                if (advancedSummary.isNotEmpty()) {
-                    Text(
-                        text = "重置高级参数",
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.onSurfaceVariant,
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "高级参数",
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurface,
+                        )
+                        Text(
+                            text = if (advancedSummary.isNotEmpty()) advancedSummary else "系统提示词、温度滑块、输出上限",
+                            kind = CouiTextKind.GroupFooter,
+                            color = if (advancedSummary.isNotEmpty()) cs.accent else cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = CouiIcons.Outlined.Next,
+                        contentDescription = if (showAdvanced) "收起" else "展开",
+                        tint = cs.onSurfaceVariant,
                         modifier = Modifier
-                            .clip(CouiShape(6.dp, 3f))
-                            .clickable {
-                                systemPrompt = ""
-                                temperatureText = ""
-                                maxTokensText = ""
-                            }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = if (showAdvanced) 270f else 90f },
                     )
+                }
+                if (showAdvanced) {
+                    TextField(
+                        value = systemPrompt,
+                        onValueChange = { systemPrompt = it },
+                        title = "系统提示词（可选）",
+                        placeholder = "例如：你是一个严谨的助手",
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(CouiShape(14.dp, 3f))
+                            .background(cs.onSurface.copy(alpha = if (isDark) 0.06f else 0.04f))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "自定义温度",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurface,
+                                )
+                                Text(
+                                    text = if (useCustomTemp) tempLabel else "跟随接口默认（不传）",
+                                    kind = CouiTextKind.GroupFooter,
+                                    color = if (useCustomTemp) cs.accent else cs.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = useCustomTemp,
+                                onCheckedChange = { useCustomTemp = it },
+                            )
+                        }
+                        if (useCustomTemp) {
+                            Slider(
+                                modifier = Modifier.fillMaxWidth(),
+                                value = tempValue,
+                                onValueChange = { v -> tempValue = ((v * 10f).toInt() / 10f).coerceIn(0f, 2f) },
+                                valueRange = 0f..2f,
+                                steps = 19,
+                            )
+                        }
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(CouiShape(14.dp, 3f))
+                            .background(cs.onSurface.copy(alpha = if (isDark) 0.06f else 0.04f))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "最大输出 token",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = if (effectiveMaxTokens > 0) "$effectiveMaxTokens" else "默认",
+                                kind = CouiTextKind.GroupFooter,
+                                color = if (effectiveMaxTokens > 0) cs.accent else cs.onSurfaceVariant,
+                            )
+                        }
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            ChipTabRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                items = tokenPresets.mapIndexed { idx, (label, _) -> CouiChipTabItem(idx, label) },
+                                selectedKey = selectedTokenPreset,
+                                onSelectedKeyChange = { selectedTokenPreset = it as Int },
+                                dark = isDark,
+                                selectedColor = cs.accent,
+                                selectedContentColor = Color.White,
+                            )
+                        } else {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                tokenPresets.forEachIndexed { idx, (label, _) ->
+                                    val active = selectedTokenPreset == idx
+                                    Chip(
+                                        colors = if (active) accentChipColors else CouiChipDefaults.colors(isDark),
+                                        onClick = { selectedTokenPreset = idx },
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            kind = CouiTextKind.Chip,
+                                            color = if (active) cs.accent else cs.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (tokenPresets.getOrNull(selectedTokenPreset)?.second == -1) {
+                            TextField(
+                                value = customMaxTokensText,
+                                onValueChange = { customMaxTokensText = it },
+                                title = "自定义上限",
+                                placeholder = "例如 32768",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    if (advancedSummary.isNotEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Button(
+                                style = CouiButtonStyle.Transparent,
+                                onClick = {
+                                    systemPrompt = ""
+                                    useCustomTemp = false
+                                    tempValue = 0.7f
+                                    selectedTokenPreset = 0
+                                    customMaxTokensText = ""
+                                },
+                            ) {
+                                Text(
+                                    text = "重置高级参数",
+                                    kind = CouiTextKind.Button,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             if (onRequestEdit != null || onRequestDelete != null) {
                 Divider()
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onRequestEdit != null) {
-                        Text(
-                            text = "编辑提供商",
-                            kind = CouiTextKind.ItemValue,
-                            color = cs.accent,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CouiShape(10.dp, 3f))
-                                .clickable { onRequestEdit() }
-                                .padding(vertical = 10.dp),
-                        )
+                        Button(
+                            modifier = Modifier.weight(1f),
+                            style = CouiButtonStyle.Secondary,
+                            onClick = { onRequestEdit() },
+                        ) {
+                            Text(
+                                text = "编辑提供商",
+                                kind = CouiTextKind.Button,
+                                color = cs.onSurface,
+                            )
+                        }
                     }
                     if (onRequestDelete != null) {
-                        Text(
-                            text = "删除提供商",
-                            kind = CouiTextKind.ItemValue,
-                            color = CouiDestructive,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CouiShape(10.dp, 3f))
-                                .clickable { onRequestDelete() }
-                                .padding(vertical = 10.dp),
-                        )
+                        Button(
+                            modifier = Modifier.weight(1f),
+                            style = CouiButtonStyle.Transparent,
+                            onClick = { onRequestDelete() },
+                        ) {
+                            Text(
+                                text = "删除提供商",
+                                kind = CouiTextKind.Button,
+                                color = CouiDestructive,
+                            )
+                        }
                     }
                 }
             }
