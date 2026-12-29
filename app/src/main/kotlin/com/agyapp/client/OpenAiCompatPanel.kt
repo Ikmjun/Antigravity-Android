@@ -986,11 +986,14 @@ private fun ProviderConfigDialog(
                 )
             }
             Divider()
-            TextField(
+            val flushInputPadding = PaddingValues(start = 0.dp, top = 8.dp, end = 0.dp, bottom = 10.dp)
+            UnderlinedTextField(
                 value = key,
                 onValueChange = { key = it },
                 title = "API Key",
                 placeholder = "sk-...",
+                clearable = true,
+                contentPadding = flushInputPadding,
                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                 trailing = {
                     Row(
@@ -1021,28 +1024,20 @@ private fun ProviderConfigDialog(
                                     .clickable { showKey = !showKey }
                                     .padding(horizontal = 6.dp, vertical = 4.dp),
                             )
-                            Text(
-                                text = "清空",
-                                kind = CouiTextKind.GroupFooter,
-                                color = cs.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clip(CouiShape(6.dp, 3f))
-                                    .clickable { key = "" }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                            )
                         }
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
-            TextField(
+            UnderlinedTextField(
                 value = model,
                 onValueChange = { model = it },
                 title = "模型",
                 placeholder = "输入或从下方选择模型名",
+                clearable = true,
+                contentPadding = flushInputPadding,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Divider()
             val pullEnabled = p.baseUrl.trim().isNotEmpty() && !fetching
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1169,13 +1164,15 @@ private fun ProviderConfigDialog(
                     )
                 }
                 if (showAdvanced) {
-                    TextField(
+                    UnderlinedTextField(
                         value = systemPrompt,
                         onValueChange = { systemPrompt = it },
                         title = "系统提示词（可选）",
                         placeholder = "例如：你是一个严谨的助手",
                         minLines = 2,
                         maxLines = 4,
+                        clearable = true,
+                        contentPadding = flushInputPadding,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Column(
@@ -1241,34 +1238,44 @@ private fun ProviderConfigDialog(
                                 color = if (effectiveMaxTokens > 0) cs.accent else cs.onSurfaceVariant,
                             )
                         }
-                        // Dialog 内没有提供 LocalCouiBackdrop，不能直接放需要 backdrop 的 ChipTabRow（否则 checkNotNull 闪退）；
-                        // 这里直接用原生 COUI Chip 胶囊行，自带按压回弹与深浅色主题。
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        // COUI Chip 自带 consumeDrag = true 会拦截横向拖动，单行滚动会被截断（如 16K 被切边）；
+                        // 改为 2 行 × 3 列等宽网格，6 个预设一屏完整显示且无滑动冲突。
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            tokenPresets.forEachIndexed { idx, (label, _) ->
-                                val active = selectedTokenPreset == idx
-                                Chip(
-                                    colors = if (active) accentChipColors else CouiChipDefaults.colors(isDark),
-                                    onClick = { selectedTokenPreset = idx },
+                            tokenPresets.chunked(3).forEachIndexed { rowIdx, rowItems ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(
-                                        text = label,
-                                        kind = CouiTextKind.Chip,
-                                        color = if (active) cs.accent else cs.onSurface,
-                                    )
+                                    rowItems.forEachIndexed { colIdx, (label, _) ->
+                                        val idx = rowIdx * 3 + colIdx
+                                        val active = selectedTokenPreset == idx
+                                        Chip(
+                                            modifier = Modifier.weight(1f),
+                                            colors = if (active) accentChipColors else CouiChipDefaults.colors(isDark),
+                                            onClick = { selectedTokenPreset = idx },
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                kind = CouiTextKind.Chip,
+                                                color = if (active) cs.accent else cs.onSurface,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                         if (tokenPresets.getOrNull(selectedTokenPreset)?.second == -1) {
-                            TextField(
+                            UnderlinedTextField(
                                 value = customMaxTokensText,
                                 onValueChange = { customMaxTokensText = it },
                                 title = "自定义上限",
                                 placeholder = "例如 32768",
+                                clearable = true,
+                                contentPadding = flushInputPadding,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.fillMaxWidth(),
                             )
