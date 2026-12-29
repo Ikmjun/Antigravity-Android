@@ -45,6 +45,7 @@ data class ToolCall(
     val failed: Boolean = false,
     val expanded: Boolean = false,
     val imagePath: String? = null,
+    val planItems: List<TaskItem>? = null,
 )
 
 @Immutable

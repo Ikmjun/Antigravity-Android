@@ -386,6 +386,7 @@ class SessionStore(private val legacyFile: File) {
                     .put("output", clampText(c.output, TOOL_OUTPUT_LIMIT))
                     .put("failed", c.failed)
                     .put("expanded", c.expanded)
+                    .put("planItems", c.planItems?.toTaskArray())
                     .put("imagePath", c.imagePath ?: ""),
             )
         }
@@ -440,6 +441,7 @@ class SessionStore(private val legacyFile: File) {
                         running = false,
                         failed = c.optBoolean("failed"),
                         expanded = c.optBoolean("expanded"),
+                        planItems = readTaskItems(c.optJSONArray("planItems")),
                         imagePath = c.str("imagePath")?.takeIf { it.isNotEmpty() && it != "null" },
                     ),
                 )

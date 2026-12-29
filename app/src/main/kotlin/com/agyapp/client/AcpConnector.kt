@@ -1268,6 +1268,11 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                 }
             }
 
+            "plan" -> {
+                val items = readTaskItems(update.optJSONArray("entries")) ?: return
+                enqueueToolUpdate(sessionId, ctx, "acp-plan", "update_plan", "", "", true, false, null, items)
+            }
+
             "tool_call", "tool_call_update" -> {
                 // #12 工具事件批量合并：原来每个事件都在主线程 setTurn 一次，工具输出流式回传时
                 //     每 100ms 十几次整表拷贝+重组。现在先进 pending，按 80ms 合并成一次 setTurn。
@@ -1296,8 +1301,11 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                 val done = status == "completed" || status == "failed"
                 RunService.updateStatus(if (done) "agy · 生成中" else "agy · $name")
                 val outputNow = outText.toString().trimEnd()
+                val plan = listOf("rawInput", "args", "arguments", "input").firstNotNullOfOrNull {
+                    parseTaskPlan(name, update.opt(it)) ?: parseTaskPlan(title, update.opt(it))
+                }
                 fun applyToolUpdate(imgPath: String?) {
-                    enqueueToolUpdate(sessionId, ctx, tcId, name, detail, outputNow, done, status == "failed", imgPath)
+                    enqueueToolUpdate(sessionId, ctx, tcId, name, detail, outputNow, done, status == "failed", imgPath, plan)
                 }
                 val b64 = imgB64
                 if (b64 != null) {
@@ -1344,7 +1352,11 @@ private class PendingToolUpdate(
     var done: Boolean,
     var failed: Boolean,
     var imagePath: String?,
+    var planItems: List<TaskItem>?,
+    var order: Long = toolOrder.incrementAndGet(),
 )
+
+private val toolOrder = java.util.concurrent.atomic.AtomicLong()
 
 private val toolUpdatePending = java.util.concurrent.ConcurrentHashMap<String, PendingToolUpdate>()
 private val toolFlushScheduled = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -1359,13 +1371,14 @@ internal fun AgySession.enqueueToolUpdate(
     done: Boolean,
     failed: Boolean,
     imgPath: String?,
+    planItems: List<TaskItem>? = null,
 ) {
     val key = "$sessionId|$tcId"
     // #122 单个工具输出上限 200000 字，超出截断
     val cappedOutput = if (output.length > 200_000) output.take(200_000) + "…[已截断]" else output
     toolUpdatePending.compute(key) { _, prev ->
         if (prev == null) {
-            PendingToolUpdate(sessionId, ctx, tcId, name, detail, cappedOutput, done, failed, imgPath)
+            PendingToolUpdate(sessionId, ctx, tcId, name, detail, cappedOutput, done, failed, imgPath, planItems)
         } else {
             prev.apply {
                 if (name.isNotEmpty() && name != "tool") this.name = name
@@ -1373,6 +1386,10 @@ internal fun AgySession.enqueueToolUpdate(
                 if (cappedOutput.isNotEmpty()) this.output = cappedOutput
                 this.done = done
                 this.failed = failed
+                if (planItems != null) {
+                    this.planItems = planItems
+                    order = toolOrder.incrementAndGet()
+                }
                 if (imgPath != null) this.imagePath = imgPath
             }
         }
@@ -1397,12 +1414,17 @@ internal fun AgySession.flushToolUpdates(sessionId: String) {
         val cur = getTurn(sessionId, ctx.index) ?: return@forEach
         val tools = cur.tools.toMutableList()
         var changed = false
-        for (u in list) {
-            val idx = ctx.toolIds[u.tcId]
+        // Pending updates come from a hash map. Apply snapshots in arrival order.
+        for (u in list.sortedBy { it.order }) {
+            val plan = u.planItems
+            val idx = if (plan != null) {
+                tools.indexOfFirst { it.planItems != null }.takeIf { it >= 0 }
+                    ?.also { ctx.toolIds[u.tcId] = it } ?: ctx.toolIds[u.tcId]
+            } else ctx.toolIds[u.tcId]
             if (idx == null) {
                 val newIdx = tools.size
                 ctx.toolIds[u.tcId] = newIdx
-                tools.add(ToolCall(u.name, u.detail, u.output, !u.done, u.failed, imagePath = u.imagePath))
+                tools.add(ToolCall(u.name, u.detail, u.output, !u.done, u.failed, imagePath = u.imagePath, planItems = plan, expanded = plan != null))
                 synchronized(ctx) { addToolRef(ctx.blocks, newIdx) }
                 changed = true
             } else if (idx < tools.size) {
@@ -1413,6 +1435,8 @@ internal fun AgySession.flushToolUpdates(sessionId: String) {
                     detail = if (u.detail.isNotEmpty()) u.detail else old.detail,
                     output = if (u.output.isNotEmpty()) u.output else old.output,
                     imagePath = u.imagePath ?: old.imagePath,
+                    planItems = plan ?: old.planItems,
+                    expanded = old.expanded || (old.planItems == null && plan != null),
                 )
                 if (updated != old) {
                     tools[idx] = updated

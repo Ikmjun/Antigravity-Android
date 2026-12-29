@@ -487,7 +487,20 @@ internal fun TurnRow(
             }
         } else {
         // 运行中也收成「已执行 N 步」头卡（前缀 ● 表示仍在执行），不再平铺整个时间线
-        val shouldCollapseTools = turn.tools.size >= 3
+        // Legacy turns have no ToolRef blocks. Keep the plan outside the collapsed history.
+        val planIndex = remember(turn.tools) { turn.tools.indexOfFirst { it.planItems != null } }
+        if (planIndex >= 0) {
+            ToolsGroupCard(Modifier.padding(vertical = 4.dp)) {
+                ToolCard(turn.tools[planIndex], onImageClick, onCopyBlock) { onToggleTool(planIndex) }
+            }
+        }
+        val ordinary = remember(turn.tools) {
+            if (planIndex < 0) turn.tools else turn.tools.filterIndexed { i, _ -> i != planIndex }
+        }
+        val toggleOrdinary: (Int) -> Unit = { i ->
+            onToggleTool(if (planIndex in 0..i) i + 1 else i)
+        }
+        val shouldCollapseTools = ordinary.size >= 3
         LaunchedEffect(turn.running) {
             if (turn.running) toolsGroupExpanded = false
         }
@@ -497,8 +510,8 @@ internal fun TurnRow(
                 animationSpec = CouiExpandSpec,
                 label = "toolsChevron",
             )
-            val anyToolFailed = remember(turn.tools) { turn.tools.any { it.failed } }
-            val anyToolRunning = remember(turn.tools) { turn.tools.any { it.running } }
+            val anyToolFailed = remember(ordinary) { ordinary.any { it.failed } }
+            val anyToolRunning = remember(ordinary) { ordinary.any { it.running } }
             ToolsGroupCard {
                 com.itos.coui.layout.Item(
                     title = {
@@ -526,7 +539,7 @@ internal fun TurnRow(
                             }
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                text = "已执行 ${turn.tools.size} 步",
+                                text = "已执行 ${ordinary.size} 步",
                                 kind = CouiTextKind.ItemTitle,
                                 color = cs.onSurface,
                             )
@@ -551,13 +564,13 @@ internal fun TurnRow(
                 ) {
                     Column {
                         com.itos.coui.layout.Divider()
-                        ToolTimelineItems(turn.tools, onImageClick, onCopyBlock, onToggleTool)
+                        ToolTimelineItems(ordinary, onImageClick, onCopyBlock, toggleOrdinary)
                     }
                 }
             }
-        } else {
+        } else if (ordinary.isNotEmpty()) {
             ToolsGroupCard {
-                ToolTimelineItems(turn.tools, onImageClick, onCopyBlock, onToggleTool)
+                ToolTimelineItems(ordinary, onImageClick, onCopyBlock, toggleOrdinary)
             }
         }
 

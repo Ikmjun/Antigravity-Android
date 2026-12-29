@@ -79,7 +79,7 @@ internal fun toolDisplayName(name: String): String {
     return when {
         low == "invoke_subagent" || low == "call_subagent" || low == "spawn_subagent" -> "调用子代理"
         low == "manage_subagents" || low == "manage_subagent" || low == "subagents" -> "管理子代理"
-        low == "update_steps" || low == "todo_write" || low == "task_plan" -> "更新进度"
+        low == "update_plan" || low == "update_steps" || low == "todo_write" || low == "task_plan" -> "更新进度"
         low == "run_command" || low == "bash" || low == "shell" || low == "terminal" || "command" in low || "exec" in low -> "执行命令"
         low == "read_file" || low == "view_file" || low == "open_file" || low == "view_image" -> "读取文件"
         low == "write_file" || low == "write_to_file" || low == "create_file" -> "写入文件"
@@ -154,7 +154,7 @@ private fun buildToolTimelineEntries(tools: List<ToolCall>): List<ToolTimelineEn
     var i = 0
     while (i < tools.size) {
         val cur = tools[i]
-        val collapsible = !cur.running && !cur.failed && cur.imagePath == null && !cur.expanded
+        val collapsible = !cur.running && !cur.failed && cur.imagePath == null && !cur.expanded && cur.planItems == null
         if (!collapsible) {
             out.add(ToolTimelineEntry.Single(i, cur))
             i++
@@ -164,7 +164,7 @@ private fun buildToolTimelineEntries(tools: List<ToolCall>): List<ToolTimelineEn
         var j = i + 1
         while (j < tools.size) {
             val nxt = tools[j]
-            val nxtCollapsible = !nxt.running && !nxt.failed && nxt.imagePath == null && !nxt.expanded
+            val nxtCollapsible = !nxt.running && !nxt.failed && nxt.imagePath == null && !nxt.expanded && nxt.planItems == null
             if (nxtCollapsible && toolDisplayName(nxt.name) == title) j++ else break
         }
         val count = j - i
@@ -364,6 +364,40 @@ private fun CollapsedToolGroupRow(
 @Composable
 internal fun ToolCard(call: ToolCall, onImageClick: (String) -> Unit, onCopy: (String) -> Unit, onToggle: () -> Unit) {
     val cs = CouiTheme.colorScheme
+    call.planItems?.let { items ->
+        val done = items.count { it.status == "completed" }
+        Column(Modifier.fillMaxWidth().clip(CouiShape(16.dp, 3f))) {
+            Item(
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(text = "任务清单 · $done/${items.size}", kind = CouiTextKind.ItemTitle,
+                            color = cs.onSurface, modifier = Modifier.weight(1f))
+                        Text(text = if (call.expanded) "⌃" else "⌄", kind = CouiTextKind.ItemTitle,
+                            color = cs.onSurfaceVariant)
+                    }
+                },
+                onClick = onToggle,
+            )
+            if (call.expanded) {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                    items.forEach { task ->
+                        val mark = when (task.status) {
+                            "completed" -> "✅"
+                            "in_progress" -> "◐"
+                            else -> "○"
+                        }
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Text(text = mark, kind = CouiTextKind.ItemTitle, modifier = Modifier.width(28.dp),
+                                color = if (task.status == "in_progress") cs.accent else cs.onSurfaceVariant)
+                            Text(text = task.text, kind = CouiTextKind.ItemTitle,
+                                color = if (task.status == "completed") cs.onSurface.copy(alpha = 0.55f) else cs.onSurface)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     val expanded = call.expanded
     val errColor = CouiDestructive
     val icon = toolIcon(call.name)

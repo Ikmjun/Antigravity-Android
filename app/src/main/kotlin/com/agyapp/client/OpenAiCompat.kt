@@ -530,8 +530,8 @@ private fun AgySession.executeToolBatch(
         workspaces.getOrElse(sess?.workspace ?: 0) { workspaces[0] }.host
     }.getOrDefault("")
     // 先按模型给出的顺序登记整批卡片（running），再开始执行，保证卡片顺序与 tool_calls 一致
-    prepared.forEachIndexed { i, (_, name, _) ->
-        enqueueToolUpdate(sessionId, ctx, tcIds[i], name, details[i], "", false, false, null)
+    prepared.forEachIndexed { i, (_, name, args) ->
+        enqueueToolUpdate(sessionId, ctx, tcIds[i], name, details[i], "", false, false, null, parseTaskPlan(name, args))
     }
     val appCtx = context.applicationContext
     val threads = ArrayList<Thread>()
