@@ -62,6 +62,7 @@ import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
 import com.itos.coui.radiobutton.CouiRadioButtonDefaults
 import com.itos.coui.radiobutton.RadioButton
+import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -504,7 +505,7 @@ private fun ProviderRow(
         Box(
             Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(CouiShape(12.dp, 3f))
                 .background(brand.copy(alpha = if (dark) 0.22f else 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
@@ -522,7 +523,7 @@ private fun ProviderRow(
                     color = Color.White,
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CouiShape(12.dp, 3f))
                         .background(tint)
                         .wrapContentSize(Alignment.Center),
                 )
@@ -607,7 +608,7 @@ private fun ProviderDialogHeader(p: ProviderDef) {
         Box(
             Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(CouiShape(12.dp, 3f))
                 .background(brand.copy(alpha = if (dark) 0.22f else 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
@@ -625,7 +626,7 @@ private fun ProviderDialogHeader(p: ProviderDef) {
                     color = Color.White,
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CouiShape(12.dp, 3f))
                         .background(tint)
                         .wrapContentSize(Alignment.Center),
                 )
@@ -650,7 +651,7 @@ private fun ProviderDialogHeader(p: ProviderDef) {
                     color = cs.accent,
                     maxLines = 1,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(CouiCapsuleShape)
                         .background(cs.controlAccent.copy(alpha = if (CouiTheme.isDark) 0.18f else 0.10f))
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
@@ -713,7 +714,7 @@ private fun CouiRadioRow(
                         color = if (selected) cs.accent else cs.onSurfaceVariant,
                         maxLines = 1,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(CouiShape(6.dp, 3f))
                             .background(
                                 if (selected) cs.controlAccent.copy(alpha = if (isDark) 0.22f else 0.12f)
                                 else cs.onSurface.copy(alpha = if (isDark) 0.10f else 0.06f),
@@ -804,18 +805,25 @@ private fun ProviderConfigDialog(
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = 520.dp)
+                .heightIn(max = 540.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             ProviderDialogHeader(p)
+            val baseLow = p.baseUrl.trim().lowercase()
+            val isLocalEndpoint = baseLow.contains("localhost") ||
+                baseLow.contains("127.0.0.1") ||
+                baseLow.contains("192.168.") ||
+                baseLow.contains("10.") ||
+                baseLow.contains(".local")
+            val hasDiagAuth = key.trim().isNotEmpty() || isLocalEndpoint
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val canTest = !testing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty()
+                val canTest = !testing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty() && hasDiagAuth
                 Chip(
                     enabled = canTest,
                     colors = accentChipColors,
@@ -838,10 +846,10 @@ private fun ProviderConfigDialog(
                                 testing = false
                                 r.onSuccess { msg ->
                                     statusOk = true
-                                    statusMsg = "✓ $msg（${elapsedMs} ms）"
+                                    statusMsg = "连通正常 · $msg（${elapsedMs} ms）"
                                 }.onFailure { err ->
                                     statusOk = false
-                                    statusMsg = "✗ 测试失败：${err.message ?: "未知错误"}"
+                                    statusMsg = "测试失败：${err.message ?: "未知错误"}"
                                 }
                             }
                         }.apply { isDaemon = true }.start()
@@ -853,7 +861,7 @@ private fun ProviderConfigDialog(
                         color = if (canTest) cs.accent else cs.onSurfaceVariant,
                     )
                 }
-                val canProbe = !probing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty()
+                val canProbe = !probing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty() && hasDiagAuth
                 Chip(
                     enabled = canProbe,
                     onClick = {
@@ -866,8 +874,8 @@ private fun ProviderConfigDialog(
                         if (cached != null && isProbeCacheFresh(cached.savedAtMs, System.currentTimeMillis())) {
                             statusOk = cached.protocol == p.protocol
                             statusMsg = when (cached.protocol) {
-                                p.protocol -> "✓ 缓存：${cached.protocol.label} 可用"
-                                else -> "⚠ 缓存：${cached.protocol.label} 可用（当前为 ${p.protocol.label}，点下方「编辑提供商」可切换）"
+                                p.protocol -> "缓存结果：${cached.protocol.label} 可用"
+                                else -> "检测到可用协议：${cached.protocol.label}（当前为 ${p.protocol.label}，可在下方编辑切换）"
                             }
                         } else {
                             probing = true
@@ -891,19 +899,19 @@ private fun ProviderConfigDialog(
                                     when {
                                         res == null -> {
                                             statusOk = false
-                                            statusMsg = "✗ 探测失败：${r.exceptionOrNull()?.message ?: "未知错误"}"
+                                            statusMsg = "探测失败：${r.exceptionOrNull()?.message ?: "未知错误"}"
                                         }
                                         res.protocol == null -> {
                                             statusOk = false
-                                            statusMsg = "✗ 都不可用：${res.detail}"
+                                            statusMsg = "都不可用：${res.detail}"
                                         }
                                         res.protocol == p.protocol -> {
                                             statusOk = true
-                                            statusMsg = "✓ 探测结果：${res.protocol.label} 可用"
+                                            statusMsg = "探测结果：${res.protocol.label} 可用"
                                         }
                                         else -> {
                                             statusOk = false
-                                            statusMsg = "⚠ 探测结果：${res.protocol.label} 可用（当前为 ${p.protocol.label}，点下方「编辑提供商」可切换）"
+                                            statusMsg = "检测到可用协议：${res.protocol.label}（当前为 ${p.protocol.label}，可在下方编辑切换）"
                                         }
                                     }
                                 }
@@ -930,11 +938,13 @@ private fun ProviderConfigDialog(
                             if (statusOk) cs.controlAccent.copy(alpha = if (isDark) 0.14f else 0.08f)
                             else CouiDestructive.copy(alpha = if (isDark) 0.16f else 0.08f),
                         )
+                        .clickable { statusMsg = null }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             } else {
                 Text(
-                    text = "探测会发一次极小的真实请求（结果缓存 7 天）",
+                    text = if (hasDiagAuth) "探测会发一次极小的真实请求（结果缓存 7 天）"
+                    else "填写 API Key 后可测试连通性或探测协议",
                     kind = CouiTextKind.GroupFooter,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 2.dp),
@@ -997,6 +1007,7 @@ private fun ProviderConfigDialog(
                 placeholder = "输入或从下方选择模型名",
                 modifier = Modifier.fillMaxWidth(),
             )
+            Divider()
             val pullEnabled = p.baseUrl.trim().isNotEmpty() && !fetching
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1025,14 +1036,14 @@ private fun ProviderConfigDialog(
                                         models = list
                                         ProviderStore.setCachedModels(ctx, p.id, list)
                                         statusOk = true
-                                        statusMsg = "✓ 已拉取 ${list.size} 个模型"
+                                        statusMsg = "已拉取 ${list.size} 个模型"
                                     } else {
                                         statusOk = false
-                                        statusMsg = "⚠ 接口未返回可用模型"
+                                        statusMsg = "接口未返回可用模型"
                                     }
                                 }.onFailure {
                                     statusOk = false
-                                    statusMsg = "✗ 拉取失败：${it.message ?: "未知错误"}"
+                                    statusMsg = "拉取失败：${it.message ?: "未知错误"}"
                                 }
                             }
                         }.apply { isDaemon = true }.start()
