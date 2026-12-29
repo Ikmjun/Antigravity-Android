@@ -164,6 +164,7 @@ internal class RunCtx(
     @Volatile var firstFlushDone: Boolean = false
     @Volatile var lastFlushAt: Long = 0L
     val toolIds = HashMap<String, Int>()
+    val planCalls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** 按到达顺序记录正文段与工具卡引用（受 synchronized(ctx) 保护）。 */
     val blocks = ArrayList<TurnBlock>()
     @Volatile var snapshotRef: String = ""

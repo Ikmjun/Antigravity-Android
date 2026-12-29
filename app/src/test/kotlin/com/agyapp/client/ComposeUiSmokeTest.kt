@@ -34,6 +34,32 @@ class ComposeUiSmokeTest {
     val rule = createComposeRule()
 
     @Test
+    fun plan_updatesWhileCollapsed() {
+        fun snapshot(status: String) = acpPlanItems(org.json.JSONObject(
+            """{"sessionUpdate":"plan_update","plan":{"type":"items","entries":[{"content":"验收","status":"$status"}]}}"""
+        ))
+        val call = androidx.compose.runtime.mutableStateOf(
+            ToolCall("update_plan", "", expanded = true, planItems = snapshot("in_progress"))
+        )
+        rule.setContent {
+            CouiTheme(darkTheme = false) {
+                ToolsGroupCard {
+                    ToolCard(call.value, {}, {}) {
+                        call.value = call.value.copy(expanded = !call.value.expanded)
+                    }
+                }
+            }
+        }
+        rule.onNodeWithText("◐").assertIsDisplayed()
+        rule.onNodeWithText("任务清单 · 0/1").performClick()
+        rule.runOnIdle { call.value = call.value.copy(planItems = snapshot("completed")) }
+        rule.onNodeWithText("验收").assertDoesNotExist()
+        rule.onNodeWithText("任务清单 · 1/1").performClick()
+        rule.onNodeWithText("✅").assertIsDisplayed()
+        rule.onNodeWithText("验收").assertIsDisplayed()
+    }
+
+    @Test
     fun inlineCard_headerAndText_isDisplayed() {
         rule.setContent {
             CouiTheme(darkTheme = false) {

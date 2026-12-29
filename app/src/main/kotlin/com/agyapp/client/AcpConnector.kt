@@ -64,6 +64,10 @@ internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: 
                 }
             }
             val arr = JSONArray()
+            if (Backends.activeId(context) == "codex" && prompt.isNotEmpty()) {
+                arr.put(JSONObject().put("type", "text").put("text",
+                    "多步骤任务或用户要求任务清单时，请先调用 update_plan（可用 agy_plan 的同名工具），每步状态变化时重新提交完整 plan，结束时更新实际完成状态。简单问答无需清单。"))
+            }
             if (prompt.isNotEmpty()) arr.put(JSONObject().put("type", "text").put("text", prompt))
             for ((path, mimeType) in imageFiles) {
                 val f = File(path)
@@ -677,6 +681,11 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         // 我们传的 agyapp-cards（name/url/type）会被判 -32602 Invalid params，整个 session/new 失败
         //（连带模型表拿不到、只剩旧列表）。之前被判过不支持 mcpServers 的后端也不再注入。
         val injectMcp = backendSupportsMcpServers(spec.id) && spec.id !in mcpUnsupportedBackends
+        // Codex gets only the scoped plan endpoint, never the general phone/file tools.
+        if (spec.id == "codex" && spec.id !in mcpUnsupportedBackends) {
+            val port = LocalMcpServer.ensureStarted()
+            if (port > 0) mcpArray.put(LocalMcpServer.planServerConfig(port))
+        }
         if (injectMcp) {
             if (spec.cap(Backends.CAP_MCP)) {
                 val baseArr = McpPluginBridge.serversForPrompt(promptHint)
@@ -1268,8 +1277,8 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                 }
             }
 
-            "plan" -> {
-                val items = readTaskItems(update.optJSONArray("entries")) ?: return
+            "plan", "plan_update" -> {
+                val items = acpPlanItems(update) ?: return
                 enqueueToolUpdate(sessionId, ctx, "acp-plan", "update_plan", "", "", true, false, null, items)
             }
 
@@ -1301,11 +1310,11 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                 val done = status == "completed" || status == "failed"
                 RunService.updateStatus(if (done) "agy · 生成中" else "agy · $name")
                 val outputNow = outText.toString().trimEnd()
-                val plan = listOf("rawInput", "args", "arguments", "input").firstNotNullOfOrNull {
-                    parseTaskPlan(name, update.opt(it)) ?: parseTaskPlan(title, update.opt(it))
-                }
+                val plan = acpPlanItems(update)
+                // Codex repeats the original input on completion, possibly after a newer snapshot.
+                val repeatedResult = plan != null && tcId.isNotEmpty() && !ctx.planCalls.add(tcId) && done
                 fun applyToolUpdate(imgPath: String?) {
-                    enqueueToolUpdate(sessionId, ctx, tcId, name, detail, outputNow, done, status == "failed", imgPath, plan)
+                    enqueueToolUpdate(sessionId, ctx, tcId, name, detail, outputNow, done, status == "failed", imgPath, if (repeatedResult) null else plan)
                 }
                 val b64 = imgB64
                 if (b64 != null) {

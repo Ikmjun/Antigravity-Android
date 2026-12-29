@@ -16,8 +16,8 @@ class LocalMcpServerTest {
     @Before fun setUp() { port = LocalMcpServer.ensureStarted() }
     @After fun tearDown() { LocalMcpServer.onCardsAccepted = null }
 
-    private fun postWithToken(body: String, token: String?): Pair<Int, String> {
-        val c = URL("http://127.0.0.1:$port/mcp").openConnection() as HttpURLConnection
+    private fun postWithToken(body: String, token: String?, path: String = "mcp"): Pair<Int, String> {
+        val c = URL("http://127.0.0.1:$port/$path").openConnection() as HttpURLConnection
         c.requestMethod = "POST"
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
@@ -33,6 +33,22 @@ class LocalMcpServerTest {
     }
 
     private fun post(body: String): Pair<Int, String> = postWithToken(body, LocalMcpServer.token)
+
+    @Test fun planEndpointIsIsolated() {
+        val cfg = LocalMcpServer.planServerConfig(port)
+        val key = cfg.getJSONArray("headers").getJSONObject(0).getString("value")
+        val list = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""
+        assertEquals(403, postWithToken(list, key).first)
+        val tools = JSONObject(postWithToken(list, key, "plan").second).getJSONObject("result").getJSONArray("tools")
+        assertEquals(1, tools.length())
+        assertEquals("update_plan", tools.getJSONObject(0).getString("name"))
+        fun call(name: String): Boolean {
+            val body = """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"$name","arguments":{"plan":[{"step":"test","status":"pending"}]}}}"""
+            return JSONObject(postWithToken(body, key, "plan").second).getJSONObject("result").getBoolean("isError")
+        }
+        assertTrue(call("read_file"))
+        assertFalse(call("update_plan"))
+    }
 
     @Test fun requestWithoutToken_returns403() {
         val (code, body) = postWithToken(

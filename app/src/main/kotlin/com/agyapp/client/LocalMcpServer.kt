@@ -49,6 +49,12 @@ internal object LocalMcpServer {
     @Volatile var token: String = ""
         private set
 
+    private val planToken by lazy { newToken() }
+
+    fun planServerConfig(port: Int): JSONObject = selfServerConfig(port, planToken)
+        .put("name", "agy_plan")
+        .put("url", "http://127.0.0.1:$port/plan")
+
     private fun newToken(): String {
         val bytes = ByteArray(16)
         SecureRandom().nextBytes(bytes)
@@ -490,7 +496,8 @@ internal object LocalMcpServer {
         val method = reqParts[0].uppercase()
         val target = reqParts[1]
         val path = target.substringBefore('?')
-        if (path != "/mcp") {
+        val planOnly = path == "/plan"
+        if (!planOnly && path != "/mcp") {
             respond(out, 404, "{\"error\":\"not found\"}")
             return
         }
@@ -522,12 +529,12 @@ internal object LocalMcpServer {
                 }
             }
         }
-        if (duplicateToken || !mcpTokenOk(tokenHeader, token)) {
+        if (duplicateToken || !mcpTokenOk(tokenHeader, if (planOnly) planToken else token)) {
             respond(out, 403, "{\"error\":\"forbidden\"}")
             return
         }
         val body = if (contentLen > 0) String(readExact(ins, contentLen), Charsets.UTF_8) else ""
-        val resp = runCatching { handleRpc(body) }.getOrNull()
+        val resp = runCatching { handleRpc(body, planOnly) }.getOrNull()
         if (resp == null) {
             respond(out, 202, "")
         } else {
@@ -535,7 +542,7 @@ internal object LocalMcpServer {
         }
     }
 
-    private fun handleRpc(body: String): String? {
+    private fun handleRpc(body: String, planOnly: Boolean): String? {
         val req = runCatching { JSONObject(body) }.getOrNull()
             ?: return JSONObject().put("jsonrpc", "2.0").put("id", JSONObject.NULL)
                 .put("error", JSONObject().put("code", -32700).put("message", "parse error")).toString()
@@ -544,6 +551,24 @@ internal object LocalMcpServer {
         // 通知（无 id）：不回 body
         if (id == null || id == JSONObject.NULL) return null
         val params = req.optJSONObject("params") ?: JSONObject()
+        if (planOnly && method == "tools/list") {
+            val tool = JSONObject("""{
+                "name":"update_plan","description":"Update the live task checklist. Send the full plan on each change.",
+                "annotations":{"readOnlyHint":true,"openWorldHint":false},
+                "inputSchema":{"type":"object","required":["plan"],"properties":{
+                    "explanation":{"type":"string"},
+                    "plan":{"type":"array","minItems":1,"items":{"type":"object","required":["step","status"],
+                        "properties":{"step":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]}}}}
+                }}
+            }""")
+            return result(id, JSONObject().put("tools", JSONArray().put(tool)))
+        }
+        if (planOnly && method == "tools/call") {
+            // The ACP tool_call carries the arguments and identifies the owning session.
+            val valid = params.optString("name") == "update_plan" &&
+                parseTaskPlan("update_plan", params.optJSONObject("arguments")) != null
+            return result(id, toolResult(if (valid) "任务清单已更新" else "需要有效的 update_plan 参数", !valid))
+        }
         return when (method) {
             "initialize" -> result(id, JSONObject()
                 .put("protocolVersion", params.optString("protocolVersion").ifBlank { "2025-06-18" })

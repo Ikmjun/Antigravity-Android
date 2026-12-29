@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskPlanTest {
+    @Test fun acpEvents() {
+        val entries = """[{"content":"构建","status":"in_progress","priority":"medium"}]"""
+        val expected = listOf(TaskItem("构建", "in_progress"))
+        for (event in listOf(
+            """{"sessionUpdate":"plan","entries":$entries}""",
+            """{"sessionUpdate":"plan_update","plan":{"type":"items","entries":$entries}}""",
+            """{"sessionUpdate":"tool_call","title":"agy_plan: update_plan","rawInput":{"server":"agy_plan","tool":"update_plan","arguments":{"plan":[{"step":"构建","status":"inProgress"}]}}}"""
+        )) assertEquals(expected, acpPlanItems(org.json.JSONObject(event)))
+        assertNull(acpPlanItems(org.json.JSONObject("""{"sessionUpdate":"plan_update","plan":{"type":"text"}}""")))
+    }
+
     @Test fun codexPlan() {
         val items = parseTaskPlan("update_plan", """{"explanation":"x","plan":[
             {"step":"读","status":"completed"},{"step":"改","status":"in_progress"},

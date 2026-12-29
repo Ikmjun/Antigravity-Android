@@ -5,6 +5,23 @@ import org.json.JSONObject
 
 data class TaskItem(val text: String, val status: String)
 
+internal fun acpPlanItems(update: JSONObject): List<TaskItem>? {
+    val raw = update.optJSONObject("rawInput")
+    return when (update.optString("sessionUpdate")) {
+        "plan", "plan_update" -> readTaskItems(update.optJSONObject("plan")?.optJSONArray("entries")
+            ?: update.optJSONArray("entries") ?: update.optJSONArray("plan"))
+        "tool_call", "tool_call_update" -> {
+            val name = update.optString("name")
+            val title = update.optString("title").substringAfterLast(": ")
+            raw?.let { parseTaskPlan(it.optString("tool"), it.opt("arguments")) }
+                ?: listOf("rawInput", "args", "arguments", "input").firstNotNullOfOrNull {
+                    parseTaskPlan(name, update.opt(it)) ?: parseTaskPlan(title, update.opt(it))
+                }
+        }
+        else -> null
+    }
+}
+
 internal fun parseTaskPlan(name: String, input: Any?): List<TaskItem>? {
     val key = name.trim().lowercase().removePrefix("run ").substringAfterLast("__")
     if (key !in setOf("update_plan", "update_steps", "todo_write", "todowrite", "task_plan")) return null
