@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -29,6 +30,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+
+internal enum class KeepAliveAction { STOP, KEEP, RENEW }
+
+internal fun keepAliveAction(running: Boolean, held: Boolean, remainingMs: Long) = when {
+    !running -> KeepAliveAction.STOP
+    !held || remainingMs <= 60_000L -> KeepAliveAction.RENEW
+    else -> KeepAliveAction.KEEP
+}
 
 /**
  * 跑任务期间的前台服务：只为保住进程、给系统一个正在干活的信号。
@@ -46,13 +55,22 @@ class RunService : Service() {
     private var denyBtnView: TextView? = null
     private var wm: WindowManager? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    @Volatile
     private var wakeLockExpiresAt: Long = 0L
     private var runStartedAt: Long = 0L
     private val main = Handler(Looper.getMainLooper())
     private val islandKeepAlive = object : Runnable {
         override fun run() {
             if (instance !== this@RunService) return
+            // 独立于 ACP 消息、通知样式和审批状态，静默执行时也要续期。
+            when (keepAliveAction(hasRuns(), wakeLock?.isHeld == true,
+                wakeLockExpiresAt - SystemClock.elapsedRealtime())) {
+                KeepAliveAction.STOP -> {
+                    stopSelf()
+                    return
+                }
+                KeepAliveAction.RENEW -> acquireWakeLock()
+                KeepAliveAction.KEEP -> Unit
+            }
             if (currentPendingPerm == null && getSharedPreferences("agy", 0).getBoolean("super_island_enabled", true)) {
                 val sec = ((System.currentTimeMillis() - runStartedAt) / 1000L).coerceAtLeast(1L)
                 val base = currentStatus.removePrefix("agy · ").removePrefix("agy·").trim().ifBlank { "思考中" }
@@ -90,9 +108,11 @@ class RunService : Service() {
         main.postDelayed(islandKeepAlive, 20_000L)
     }
 
+    private fun hasRuns() = (application as AgyApp).session.runs.isNotEmpty()
+
     override fun onTaskRemoved(rootIntent: Intent?) {
-        runCatching { (application as? AgyApp)?.session?.stop() }
-        stopSelf()
+        // 移除界面不等于用户点击停止。最后一个任务结束时由会话关闭服务。
+        if (!hasRuns()) stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 
@@ -114,14 +134,7 @@ class RunService : Service() {
                 }.also { wakeLock = it }
             }
             wl.acquire(timeoutMs)
-            wakeLockExpiresAt = System.currentTimeMillis() + timeoutMs
-        }
-    }
-
-    private fun renewWakeLockIfNearExpiry() {
-        val now = System.currentTimeMillis()
-        if (wakeLock == null || now >= wakeLockExpiresAt - 30_000L) {
-            acquireWakeLock(WAKE_LOCK_RENEW_MS)
+            wakeLockExpiresAt = SystemClock.elapsedRealtime() + timeoutMs
         }
     }
 
@@ -189,7 +202,7 @@ class RunService : Service() {
         when (intent?.action) {
             ACTION_STOP_RUN -> {
                 runCatching { (application as? AgyApp)?.session?.stop() }
-                stopSelf()
+                if (!hasRuns()) stopSelf(startId)
                 return START_NOT_STICKY
             }
             ACTION_APPROVE_PERM -> {
@@ -217,8 +230,6 @@ class RunService : Service() {
         const val IDLE_ISLAND_NOTIFICATION_ID = 1003
         const val QUOTA_NOTIFICATION_ID = 1004
         private const val WAKE_LOCK_TIMEOUT_MS = 5 * 60 * 1000L
-        private const val WAKE_LOCK_RENEW_MS = 60 * 1000L
-        private const val NOTIFICATION_TIMEOUT_MS = 6 * 60 * 1000L
         private const val CHANNEL_RUN = "agy_run"
         private const val CHANNEL_ISLAND = "agy_island"
         private const val CHANNEL_DONE = "agy_done"
@@ -283,11 +294,6 @@ class RunService : Service() {
                     nm.notify(RUN_NOTIFICATION_ID, buildRunning(svc, currentStatus, perm))
                 }
             }
-        }
-
-        fun renewWakeLockIfNeeded() {
-            val svc = instance ?: return
-            svc.renewWakeLockIfNearExpiry()
         }
 
         fun cancelIsland(ctx: Context) {
@@ -445,7 +451,6 @@ class RunService : Service() {
                 .setPriority(if (islandOn) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_LOW)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setTimeoutAfter(NOTIFICATION_TIMEOUT_MS)
                 .setContentIntent(open)
 
             if (perm != null) {

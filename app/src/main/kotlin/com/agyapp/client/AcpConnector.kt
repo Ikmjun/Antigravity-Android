@@ -1226,7 +1226,6 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
         }
         if (method != "session/update") return
         touchActivity()
-        RunService.renewWakeLockIfNeeded()
 
         val params = o.optJSONObject("params") ?: return
         val update = params.optJSONObject("update") ?: return
