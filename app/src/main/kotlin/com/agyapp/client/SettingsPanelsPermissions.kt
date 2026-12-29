@@ -96,6 +96,7 @@ import kotlin.math.roundToInt
 /** 设置页「Permissions」面板 */
 @Composable
 internal fun PermissionsPanel(
+    policy: BackgroundPolicy,
     s: AgySession,
     ctx: Context,
     pad: PaddingValues,
@@ -111,7 +112,7 @@ internal fun PermissionsPanel(
     var pendingPerm by remember { mutableStateOf<String?>(null) }
     SettingsLazyList(pad) {
                         item {
-                            PermissionHealthCard(s = s, ctx = ctx)
+                            PermissionHealthCard(s = s, ctx = ctx, policy = policy)
                         }
 
                         item {
@@ -187,20 +188,17 @@ internal fun PermissionsPanel(
                                     title = "电池优化白名单",
                                     value = if (batteryWhitelisted) "已加入白名单" else "去设置",
                                     valueColor = if (batteryWhitelisted) cs.onSurfaceVariant else cs.accent,
-                                    onClick = {
-                                        runCatching {
-                                            val intent = if (batteryWhitelisted) {
-                                                Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                                            } else {
-                                                Intent(
-                                                    AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                                    Uri.parse("package:${ctx.packageName}"),
-                                                )
-                                            }
-                                            ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                        }
-                                    },
+                                    onClick = { openBatteryPolicy(ctx, batteryWhitelisted) },
                                 )
+                                if (hasXiaomiPowerPolicy) {
+                                    Divider()
+                                    SettingItem(
+                                        title = "后台省电策略", summary = POWER_HINT,
+                                        value = policy.label,
+                                        valueColor = if (policy == BackgroundPolicy.ALLOWED) cs.onSurfaceVariant else cs.accent,
+                                        onClick = { openBackgroundPolicy(ctx) },
+                                    )
+                                }
                             }
                         }
 

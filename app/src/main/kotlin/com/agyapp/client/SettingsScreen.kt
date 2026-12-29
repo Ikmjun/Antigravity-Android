@@ -210,6 +210,7 @@ internal fun SettingsScreen(
 
         val batteryOk by rememberBatteryWhitelisted()
         val overlayOk by rememberOverlayGranted()
+        val policy by rememberBackgroundPolicy()
         val healthChecks = listOf(
             s.a11yReady,
             overlayOk,
@@ -218,7 +219,7 @@ internal fun SettingsScreen(
             s.bridgePort > 0,
             s.runtimeReady,
         )
-        val healthOkCount = healthChecks.count { it }
+        val healthOkCount = healthChecks.count { it } + if (hasXiaomiPowerPolicy && policy == BackgroundPolicy.ALLOWED) 1 else 0
 
         // COUI 大标题折叠：设置页用 LargeTopAppBar + 滚动连接，滚动时大标题收为小标题，
         // 正文顶部不再被 30sp 固定标题压住（此前用固定 TopAppBar 的 52dp 高度 + 30sp 标题导致遮挡）
@@ -409,6 +410,7 @@ internal fun SettingsScreen(
                     )
 
                     SettingsPage.Permissions -> PermissionsPanel(
+                        policy = policy,
                         s = s, ctx = ctx, pad = pad, dlg = dlg,
                         themeLabel = themeLabel, cleanVer = cleanVer, healthOkCount = healthOkCount,
                         openLogs = openLogs,
@@ -490,12 +492,12 @@ internal val LocalSettingsPageListStates =
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
+internal fun PermissionHealthCard(s: AgySession, ctx: android.content.Context, policy: BackgroundPolicy) {
     val cs = CouiTheme.colorScheme
     val errColor = CouiDestructive
     val overlayOk by rememberOverlayGranted()
     val batteryOk by rememberBatteryWhitelisted()
-    val checks = listOf(
+    val checks = listOfNotNull(
         Triple("无障碍", s.a11yReady) {
             runCatching {
                 ctx.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -509,16 +511,10 @@ internal fun PermissionHealthCard(s: AgySession, ctx: android.content.Context) {
                 )
             }
         },
-        Triple("电池白名单", batteryOk) {
-            runCatching {
-                val intent = if (batteryOk) {
-                    Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                } else {
-                    Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
-                }
-                ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-        },
+        Triple("电池白名单", batteryOk) { openBatteryPolicy(ctx, batteryOk) },
+        if (hasXiaomiPowerPolicy) Triple("后台无限制", policy == BackgroundPolicy.ALLOWED) {
+            openBackgroundPolicy(ctx)
+        } else null,
         Triple("Root", s.suReady) { s.refreshRuntime() },
         Triple("Bridge", s.bridgePort > 0) { s.refreshRuntime() },
         Triple("运行时", s.runtimeReady) { s.refreshRuntime() },

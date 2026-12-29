@@ -94,6 +94,8 @@ fun OnboardingScreen(
         val ctx = LocalContext.current
         val errColor = CouiDestructive
         val overlayOk by rememberOverlayGranted()
+        val batteryOk by rememberBatteryWhitelisted()
+        val policy by rememberBackgroundPolicy()
         var linuxOk by remember { mutableStateOf(isAgyLinuxInstalled()) }
         var binsInstalling by remember { mutableStateOf(false) }
         var binsReady by remember { mutableStateOf<Boolean?>(null) }
@@ -258,21 +260,23 @@ fun OnboardingScreen(
                             onClick = { linuxOk = isAgyLinuxInstalled() },
                         )
                         Divider()
-                        OnboardingActionRow(
+                        OnboardingStatusRow(
                             title = "电池优化白名单",
-                            summary = "避免后台任务被系统清理",
-                            actionText = "去设置",
-                            onClick = {
-                                runCatching {
-                                    ctx.startActivity(
-                                        Intent(
-                                            AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                            Uri.parse("package:${ctx.packageName}"),
-                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                    )
-                                }
-                            },
+                            summary = "允许长任务在手机待机时继续执行，可能增加耗电。",
+                            ready = batteryOk, readyText = "已加入", pendingText = "去设置",
+                            errColor = errColor, allowClickWhenReady = true,
+                            onClick = { openBatteryPolicy(ctx, batteryOk) },
                         )
+                        if (hasXiaomiPowerPolicy) {
+                            Divider()
+                            OnboardingStatusRow(
+                                title = "后台省电策略", summary = POWER_HINT,
+                                ready = policy == BackgroundPolicy.ALLOWED,
+                                readyText = policy.label, pendingText = "去设置",
+                                errColor = errColor, allowClickWhenReady = true,
+                                onClick = { openBackgroundPolicy(ctx) },
+                            )
+                        }
                     }
                     Spacer(Modifier.height(14.dp))
                 }

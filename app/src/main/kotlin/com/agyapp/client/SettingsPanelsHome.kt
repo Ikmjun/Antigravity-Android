@@ -319,7 +319,7 @@ internal fun HomePanel(
             SettingsSearchEntry("模型提供商", "设置 · 扩展与任务", "OpenAI 兼容接口", "openai 兼容 模型提供商 provider 接口", { navTo(SettingsPage.OpenAiCompat) }),
             SettingsSearchEntry("子代理", "设置 · 扩展与任务", if (subagentCount == 0) "查看" else "$subagentCount 条记录", "子代理 subagent 任务 活动 记录", { navTo(SettingsPage.Subagents) }),
             SettingsSearchEntry("后台虚拟屏执行", "设置 · 控机与虚拟屏", if (s.virtualDisplayMode) "已允许" else "未允许", "虚拟屏 后台 控机 vdisplay", { navTo(SettingsPage.Permissions) }),
-            SettingsSearchEntry("权限与安全", "设置 · 权限与安全", "$healthOkCount/6 就绪", "权限 安全 审批 模式 无障碍 悬浮窗 电池 白名单 权限模式", { navTo(SettingsPage.Permissions) }),
+            SettingsSearchEntry("权限与安全", "设置 · 权限与安全", "$healthOkCount/$healthTotal 就绪", "后台保活 省电策略 无限制 权限 安全 审批 模式 无障碍 悬浮窗 电池 白名单 权限模式", { navTo(SettingsPage.Permissions) }),
             SettingsSearchEntry("模型编排（双模型）", "设置 · 权限与安全", "规划模型 + 执行模型", "模型 编排 orchestrator 规划 执行", { dlg.editOrchestrator = true }),
             SettingsSearchEntry("运行环境与备份", "设置 · 运行环境与关于", "版本、更新运行时、备份与还原", "版本 更新 重装 运行时 备份 还原 linux", { navTo(SettingsPage.Runtime) }),
             SettingsSearchEntry("Linux 独立环境", "设置 · 运行环境与关于", "Ubuntu 容器工具链", "linux ubuntu 容器 node python ffmpeg", { navTo(SettingsPage.LinuxEnv) }),
@@ -570,7 +570,7 @@ internal fun HomePanel(
         }
 
         item {
-            val healthOk = healthOkCount >= 6
+            val healthOk = healthOkCount >= healthTotal
             Group(
                 title = "权限与安全",
                 headerActions = {
@@ -579,7 +579,7 @@ internal fun HomePanel(
             ) {
                 SettingItem(
                     title = "权限健康与安全策略",
-                    value = "$healthOkCount/6 就绪",
+                    value = "$healthOkCount/$healthTotal 就绪",
                     valueColor = if (healthOk) cs.onSurfaceVariant else cs.accent,
                     icon = CouiIcons.Filled.ShieldUser,
                     showArrow = true,
