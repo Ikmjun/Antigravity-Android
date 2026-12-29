@@ -125,6 +125,7 @@ internal enum class SettingsPage(val title: String, val depth: Int = 1) {
     Flows("录制脚本"),
     PromptTemplates("输入模板"),
     OpenAiCompat("模型提供商"),
+    CustomProviderEditor("自定义提供商", depth = 2),
     UsageStats("用量统计"),
     Subagents("子代理"),
     About("关于应用"),
@@ -154,6 +155,7 @@ internal fun SettingsScreen(
         var navForward by remember { mutableStateOf(true) }
         // 对话框开关统一收进 SettingsDialogState，渲染搬到 SettingsDialogs.kt
         val dlg = remember { SettingsDialogState() }
+        var editingCustomProvider by remember { mutableStateOf<ProviderDef?>(null) }
         LaunchedEffect(Unit) { s.refreshServerSessionCount() }
 
         val navigateTo: (SettingsPage) -> Unit = { target ->
@@ -437,7 +439,29 @@ internal fun SettingsScreen(
 
                     SettingsPage.Backends -> BackendsPanel(s = s, pad = pad, onNavigate = { navigateTo(it) })
 
-                    SettingsPage.OpenAiCompat -> OpenAiCompatPanel(s = s, pad = pad, onDone = { navigateBack() })
+                    SettingsPage.OpenAiCompat -> OpenAiCompatPanel(
+                        s = s,
+                        pad = pad,
+                        onDone = { navigateBack() },
+                        onOpenCustomEditor = { target ->
+                            editingCustomProvider = target
+                            navigateTo(SettingsPage.CustomProviderEditor)
+                        },
+                    )
+
+                    SettingsPage.CustomProviderEditor -> CustomProviderEditorPanel(
+                        s = s,
+                        pad = pad,
+                        initial = editingCustomProvider,
+                        onSaved = {
+                            editingCustomProvider = null
+                            navigateBack()
+                        },
+                        onBack = {
+                            editingCustomProvider = null
+                            navigateBack()
+                        },
+                    )
 
                     SettingsPage.UsageStats -> UsageStatsPanel(pad = pad)
 

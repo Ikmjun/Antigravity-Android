@@ -83,7 +83,12 @@ import com.itos.coui.theme.CouiTheme
  * 搜索、新增（自定义 / models.dev）、16 家内置提供商列表、设当前、配置 API Key 与模型。
  */
 @Composable
-internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> Unit) {
+internal fun OpenAiCompatPanel(
+    s: AgySession,
+    pad: PaddingValues,
+    onDone: () -> Unit,
+    onOpenCustomEditor: (ProviderDef?) -> Unit = {},
+) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
     var refresh by remember { mutableStateOf(0) }
@@ -92,7 +97,6 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
     var configTarget by remember { mutableStateOf<ProviderDef?>(null) }
     var pendingDelete by remember { mutableStateOf<ProviderDef?>(null) }
     var showModelsDev by remember { mutableStateOf(false) }
-    var editTarget by remember { mutableStateOf<ProviderDef?>(null) }
     var sortMode by remember { mutableStateOf(ProviderStore.sortMode(ctx)) }
     var mdLoading by remember { mutableStateOf(false) }
     var mdError by remember { mutableStateOf<String?>(null) }
@@ -277,37 +281,8 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
     }
 
     if (showAddCustom) {
-        AddCustomProviderDialog(
-            onDismiss = { showAddCustom = false },
-            onAdd = { name, url, proto, key, models ->
-                val p = ProviderStore.addCustomProvider(ctx, name, url, proto, models)
-                if (key.isNotBlank()) ProviderStore.setApiKey(ctx, p.id, key)
-                showAddCustom = false
-                refresh++
-                toast("已添加 ${p.name}")
-                onPickProvider(p)
-            },
-        )
-    }
-
-    editTarget?.let { target ->
-        AddCustomProviderDialog(
-            initial = target,
-            onDismiss = { editTarget = null },
-            onAdd = { name, url, proto, key, models ->
-                ProviderStore.updateCustomProvider(
-                    ctx,
-                    target.copy(name = name, baseUrl = url, protocol = proto, models = models),
-                )
-                val trimmedKey = key.trim()
-                if (trimmedKey.isNotEmpty() && trimmedKey != ProviderStore.apiKey(ctx, target.id)) {
-                    ProviderStore.setApiKey(ctx, target.id, trimmedKey)
-                }
-                editTarget = null
-                refresh++
-                toast("已更新 ${name}")
-            },
-        )
+        showAddCustom = false
+        onOpenCustomEditor(null)
     }
 
     configTarget?.let { p ->
@@ -322,7 +297,7 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
             onRequestEdit = if (!p.builtin) {
                 {
                     configTarget = null
-                    editTarget = p
+                    onOpenCustomEditor(p)
                 }
             } else null,
             onRequestDelete = if (!p.builtin) {
@@ -1341,89 +1316,6 @@ private fun ProviderConfigDialog(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun AddCustomProviderDialog(
-    initial: ProviderDef? = null,
-    onDismiss: () -> Unit,
-    onAdd: (name: String, baseUrl: String, protocol: ProviderProtocol, key: String, models: List<String>) -> Unit,
-) {
-    val cs = CouiTheme.colorScheme
-    val editing = initial != null
-    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
-    var baseUrl by remember(initial?.id) { mutableStateOf(initial?.baseUrl ?: "") }
-    var protocol by remember(initial?.id) { mutableStateOf(initial?.protocol ?: ProviderProtocol.OpenAiChat) }
-    var key by remember(initial?.id) { mutableStateOf("") }
-    var modelText by remember(initial?.id) { mutableStateOf(initial?.models?.joinToString(", ") ?: "") }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        title = if (editing) "编辑自定义提供商" else "添加自定义提供商",
-        dismissAction = CouiDialogAction("取消", onClick = onDismiss),
-        confirmAction = CouiDialogAction(
-            text = if (editing) "保存" else "添加",
-            style = CouiButtonStyle.Primary,
-            enabled = name.trim().isNotEmpty() && baseUrl.trim().isNotEmpty(),
-            onClick = {
-                val models = modelText.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }
-                onAdd(name.trim(), baseUrl.trim(), protocol, key.trim(), models)
-            },
-        ),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 460.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "支持 Messages、Responses、Chat 与 Gemini 协议",
-                kind = CouiTextKind.GroupFooter,
-                color = cs.onSurfaceVariant,
-            )
-            TextField(
-                value = name,
-                onValueChange = { name = it },
-                title = "名称",
-                placeholder = "例如 本地 Ollama",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            TextField(
-                value = baseUrl,
-                onValueChange = { baseUrl = it },
-                title = "Base URL",
-                placeholder = "https://api.example.com/v1",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(text = "协议", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
-            Column(Modifier.fillMaxWidth().selectableGroup()) {
-                ProviderProtocol.entries.forEach { proto ->
-                    CouiRadioRow(
-                        text = proto.label,
-                        selected = proto == protocol,
-                        onClick = { protocol = proto },
-                    )
-                }
-            }
-            TextField(
-                value = key,
-                onValueChange = { key = it },
-                title = if (editing) "API Key（留空则保持不变）" else "API Key（可空）",
-                placeholder = "sk-...",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            TextField(
-                value = modelText,
-                onValueChange = { modelText = it },
-                title = "模型名（可空，逗号分隔）",
-                placeholder = "model-a, model-b",
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }
