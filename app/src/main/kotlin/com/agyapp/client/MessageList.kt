@@ -441,6 +441,13 @@ internal fun TurnRow(
         }
         // 有序 blocks 路径：按到达顺序交错渲染「文字段 → 工具卡 → 文字段」；空 blocks（旧数据/其它路径）或错误卡场景走旧顺序
         val useBlocks = turn.role == Role.Agent && turn.blocks.isNotEmpty() && errorInfo == null
+        // 两种渲染路径共用顶部清单，保留原工具索引用于折叠。
+        val planIndex = remember(turn.tools) { turn.tools.indexOfFirst { it.planItems != null } }
+        if (planIndex >= 0) {
+            ToolsGroupCard(Modifier.padding(vertical = 4.dp)) {
+                ToolCard(turn.tools[planIndex], onImageClick, onCopyBlock) { onToggleTool(planIndex) }
+            }
+        }
         if (useBlocks) {
             turn.blocks.forEachIndexed { idx, block ->
                 key(idx, block) {
@@ -476,7 +483,7 @@ internal fun TurnRow(
                     }
                     is TurnBlock.ToolRef -> {
                         val call = turn.tools.getOrNull(block.index)
-                        if (call != null) {
+                        if (call != null && block.index != planIndex) {
                             ToolsGroupCard(Modifier.padding(vertical = 4.dp)) {
                                 ToolTimelineItems(listOf(call), onImageClick, onCopyBlock) { onToggleTool(block.index) }
                             }
@@ -487,13 +494,6 @@ internal fun TurnRow(
             }
         } else {
         // 运行中也收成「已执行 N 步」头卡（前缀 ● 表示仍在执行），不再平铺整个时间线
-        // Legacy turns have no ToolRef blocks. Keep the plan outside the collapsed history.
-        val planIndex = remember(turn.tools) { turn.tools.indexOfFirst { it.planItems != null } }
-        if (planIndex >= 0) {
-            ToolsGroupCard(Modifier.padding(vertical = 4.dp)) {
-                ToolCard(turn.tools[planIndex], onImageClick, onCopyBlock) { onToggleTool(planIndex) }
-            }
-        }
         val ordinary = remember(turn.tools) {
             if (planIndex < 0) turn.tools else turn.tools.filterIndexed { i, _ -> i != planIndex }
         }
