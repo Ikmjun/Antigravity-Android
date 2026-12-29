@@ -36,14 +36,17 @@ internal fun rememberBackgroundPolicy(): State<BackgroundPolicy> {
     val owner = LocalLifecycleOwner.current
     return produceState(BackgroundPolicy.UNKNOWN, owner, ctx) {
         if (!hasXiaomiPowerPolicy) return@produceState
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             value = withContext(Dispatchers.IO) {
                 if (!RuntimeEnv.rootMode) return@withContext BackgroundPolicy.UNKNOWN
                 // 仅查询本应用当前用户的策略。无 Root 或系统版本不支持时保留手动核对。
                 val user = android.os.Process.myUid() / 100000
                 val sql = "SELECT bgControl FROM userTable WHERE userId=$user AND pkgName='${ctx.packageName}' LIMIT 1"
                 val db = "/data/user/0/com.miui.powerkeeper/databases/user_configure.db"
-                parseBackgroundPolicy(runSuDirect("sqlite3 -readonly $db ${shq(sql)}", 3L))
+                // HyperOS 会隔离应用挂载空间。仅在 Root 模式下读取当前包的省电策略。
+                val query = "/system/bin/sqlite3 -readonly $db ${shq(sql)}"
+                val command = "if [ -x /system/bin/nsenter ]; then /system/bin/nsenter -t 1 -m -- $query; else $query; fi"
+                parseBackgroundPolicy(runSuDirect(command, 5L))
             }
             awaitCancellation()
         }
@@ -52,7 +55,7 @@ internal fun rememberBackgroundPolicy(): State<BackgroundPolicy> {
 
 internal fun openBackgroundPolicy(ctx: Context) {
     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-    runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    runCatching { ctx.startActivity(intent) }
         .onFailure { android.widget.Toast.makeText(ctx, POWER_HINT, android.widget.Toast.LENGTH_LONG).show() }
 }
 
