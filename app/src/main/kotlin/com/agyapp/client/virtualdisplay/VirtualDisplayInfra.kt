@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal object VirtualDisplaySurfaceProtocol {
     const val VERSION = 1
-    const val HEALTH_AUTHORITY = "com.agyapp.client.vdisp"
+    const val HEALTH_AUTHORITY = com.agyapp.client.BuildConfig.APPLICATION_ID + ".vdisp"
     const val VIRTUAL_DISPLAY_SURFACE_METHOD = "virtual_display_surface"
     const val EXTRA_PROTOCOL_VERSION = "protocol_version"
     const val EXTRA_SURFACE_TOKEN = "surface_token"
