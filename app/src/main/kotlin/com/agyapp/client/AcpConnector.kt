@@ -55,8 +55,10 @@ internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: 
             }
             // 到这里说明这一轮真的会发给模型（有用户消息）：把 ACP 会话 id 记下来，
             // 下次切后端回来能 session/load 续上上下文（空会话不记，见 ensureSession 的注释）
+            val specId = Backends.activeId(context)
+            val activeCtx = runs[session.id]
+            activeCtx?.backendId = specId
             runCatching {
-                val specId = Backends.activeId(context)
                 SessionLease.acquire(specId, sid)
                 if (session.backendSessions[specId] != sid) {
                     session.backendSessions = session.backendSessions + (specId to sid)
@@ -64,7 +66,25 @@ internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: 
                 }
             }
             val arr = JSONArray()
-            if (Backends.activeId(context) == "codex" && prompt.isNotEmpty()) {
+            val handoff = runCatching {
+                val priorTurns = priorHistoryTurns(
+                    snapshotTurnsSafely(session),
+                    activeCtx?.turnId.orEmpty(),
+                )
+                val sessionFile = File(context.filesDir, "sessions/${session.id}.json").absolutePath
+                buildCrossBackendHandoff(
+                    history = priorTurns,
+                    cursorTurnId = session.backendCursor[specId],
+                    rebuiltSession = false,
+                    sessionJsonPath = sessionFile,
+                )
+            }.getOrNull()
+            if (handoff != null && handoff.text.isNotEmpty()) {
+                android.util.Log.i("agy", "[ACP.handoff] $specId mode=${handoff.mode} synced=${handoff.syncedTurns}")
+                arr.put(JSONObject().put("type", "text").put("text", handoff.text))
+                activeCtx?.handoffSynced = handoff.syncedTurns
+            }
+            if (specId == "codex" && prompt.isNotEmpty()) {
                 arr.put(JSONObject().put("type", "text").put("text",
                     "多步骤任务或用户要求任务清单时，请先调用 update_plan（可用 agy_plan 的同名工具），每步状态变化时重新提交完整 plan，结束时更新实际完成状态。简单问答无需清单。"))
             }
@@ -81,10 +101,16 @@ internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: 
                 }
             }
             val params = JSONObject().put("sessionId", sid).put("prompt", arr)
+            val cli = client
+            if (cli == null) {
+                fail(session, "连接已断开，请重试")
+                return
+            }
+            activeCtx?.promptSent = true
             // #110 单轮 10 分钟上限；超时/连接关闭时回调 null，由 finalizeTurn 按失败收尾
-            val promptReqId = client?.request("session/prompt", params, 10 * 60_000L) { resp -> finalizeTurn(session.id, resp) }
+            val promptReqId = cli.request("session/prompt", params, 10 * 60_000L) { resp -> finalizeTurn(session.id, resp) }
             // 空闲看门狗：120 秒内没有任何新事件（含图片工具完成后后端不再推进）就收尾
-            if (promptReqId != null) runCatching { schedulePromptIdleWatchdog(session.id, promptReqId) }
+            runCatching { schedulePromptIdleWatchdog(session.id, promptReqId) }
         } catch (t: Throwable) {
             fail(session, t.message ?: t.javaClass.simpleName)
         }
@@ -185,22 +211,30 @@ internal fun AgySession.finalizeTurn(sessionId: String, resp: JSONObject?) {
                         else -> RunStatus.FINISHED
                     }
                     val toolArtifacts = old.tools.mapNotNull { it.imagePath }.distinct()
+                    val effectiveBackend = ctx.backendId.ifBlank { Backends.activeId(context) }
+                    val syncSuffix = if (ctx.handoffSynced > 0) " · 已同步${ctx.handoffSynced}轮" else ""
                     setTurn(sessionId, ctx.index, old.copy(
                         text = clampStreamText(ctx.acc.toString()),
                         blocks = clampTurnBlocks(synchronized(ctx) { ctx.blocks.toList() }),
                         thoughtText = clampStreamText(ctx.thoughtAcc.toString().trim()),
-                        meta = when {
+                        meta = (when {
                             err != null -> "失败 · $errMsg"
                             stopped == "cancelled" -> "agy · 已停止"
                             tokens > 0 -> "agy · ${tokens / 1000}k tok"
                             else -> "agy · 完成"
-                        },
+                        }) + syncSuffix,
                         thought = thought,
                         status = status,
                         artifacts = (old.artifacts + toolArtifacts).distinct(),
                         snapshotRef = ctx.snapshotRef,
                         snapshotHost = ctx.snapshotHost,
+                        backendId = effectiveBackend,
                     ))
+                    if (ctx.promptSent && old.id.isNotBlank()) {
+                        sessionOf(sessionId)?.let { s ->
+                            s.backendCursor = s.backendCursor + (effectiveBackend to old.id)
+                        }
+                    }
                     if (ctx.snapshotRef.isNotEmpty() && ctx.snapshotHost.isNotEmpty()) {
                         Thread { computeChangedFiles(sessionId, ctx) }.start()
                     }
@@ -264,7 +298,15 @@ internal fun AgySession.fail(session: Session, msg: String) {
                 // #112 保留已流出的部分内容，没有内容才展示错误信息
                 val partial = synchronized(c) { c.acc.toString() }
                 val text = if (partial.isNotEmpty()) partial else msg
-                getTurn(session.id, c.index)?.let { setTurn(session.id, c.index, it.copy(text = text, status = RunStatus.FAILED, meta = "agy · 失败")) }
+                val effectiveBackend = c.backendId.ifBlank { Backends.activeId(context) }
+                getTurn(session.id, c.index)?.let {
+                    setTurn(session.id, c.index, it.copy(text = text, status = RunStatus.FAILED, meta = "agy · 失败", backendId = effectiveBackend))
+                    if (c.promptSent && it.id.isNotBlank()) {
+                        sessionOf(session.id)?.let { s ->
+                            s.backendCursor = s.backendCursor + (effectiveBackend to it.id)
+                        }
+                    }
+                }
             }
             save()
             // #112 失败结束后继续跑同会话排队的下一条
@@ -645,6 +687,21 @@ internal fun AgySession.ensureClient(): Boolean {
         return true
     }
 
+/** 在后台安全读取会话的 Turn 快照（主线程直接拷，后台线程切主线程拷并最多等 1.5s）。 */
+internal fun AgySession.snapshotTurnsSafely(session: Session): List<Turn> {
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+        return if (session.id == currentId) turns.toList() else session.turns.toList()
+    }
+    val latch = CountDownLatch(1)
+    val ref = java.util.concurrent.atomic.AtomicReference<List<Turn>>(session.turns.toList())
+    main.post {
+        ref.set(if (session.id == currentId) turns.toList() else session.turns.toList())
+        latch.countDown()
+    }
+    latch.await(1500, TimeUnit.MILLISECONDS)
+    return ref.get()
+}
+
 @Synchronized
 internal fun AgySession.ensureSession(session: Session, promptHint: String = ""): String? {
         acpSessions[session.id]?.let { return it }
@@ -716,6 +773,18 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
             android.util.Log.w("agy", "[ACP.load.skip] ${spec.id}: 曾连续 load 失败，直接新建会话")
             main.post { acpState = "原会话无法载入，已新建会话" }
             sidCandidate = null
+        }
+        // 只有「真的聊过」且游标仍有效才沿用；游标指向的 Turn 已被删/回滚则重建会话以防残留脏上下文
+        if (sidCandidate != null) {
+            val cursorId = session.backendCursor[spec.id]
+            if (!cursorId.isNullOrBlank()) {
+                val priorTurns = priorHistoryTurns(snapshotTurnsSafely(session), runs[session.id]?.turnId.orEmpty())
+                if (isCursorMissing(priorTurns, cursorId)) {
+                    android.util.Log.w("agy", "[ACP.cursor.stale] ${spec.id}: 游标 $cursorId 已不在历史中，改为 session/new 全量重放")
+                    session.backendCursor = session.backendCursor - spec.id
+                    sidCandidate = null
+                }
+            }
         }
         val method = if (sidCandidate != null) "session/load" else "session/new"
         sidCandidate?.let { base.put("sessionId", it) }
@@ -807,6 +876,7 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
                 }
                 // 只清掉「当前后端」这一条死指针，别的后端存的会话 id 不动
                 session.backendSessions = session.backendSessions - spec.id
+                session.backendCursor = session.backendCursor - spec.id
                 if (session.agyId == sidCandidate) session.agyId = null
                 acpSessions.remove(session.id)
                 runCatching { save() }
@@ -878,6 +948,10 @@ internal fun AgySession.ensureSession(session: Session, promptHint: String = "")
         acpSessions[session.id] = sid
         session.agyId = sid
         session.backend = spec.id
+        // 新建会话（含首次切换或 load 失败回退）清空该后端游标，确保下一条 prompt 全量补齐上下文
+        if (method == "session/new" || sidCandidate == null) {
+            session.backendCursor = session.backendCursor - spec.id
+        }
         // 占住这个 ACP 会话（同一后端同一 id 只允许本实例持有，避免主版/自改版互踢）
         runCatching { SessionLease.acquire(spec.id, sid) }
         // 只有「真的聊过」才把这个会话 id 记下来：

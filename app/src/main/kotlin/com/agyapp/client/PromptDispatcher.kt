@@ -28,11 +28,13 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
 
     // 先把「用户气泡 + 助手占位」挂上屏；记忆读取、附件转存/压缩、工作区文档检查
     // 全部下沉到后台线程，点发送后主线程不再卡在文件 I/O、Bitmap 解码与 su 调用上。
+    val activeBackendId = Backends.activeId(context)
     val userTurn = Turn(
         Role.User,
         if (prompt.isNotEmpty()) prompt else "（图片）",
         clock.format(Date()),
         id = java.util.UUID.randomUUID().toString(),
+        backendId = activeBackendId,
     )
     val agentTurn = Turn(
         Role.Agent,
@@ -40,6 +42,7 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
         "agy · 连接中",
         status = RunStatus.RUNNING,
         id = java.util.UUID.randomUUID().toString(),
+        backendId = activeBackendId,
     )
     if (session.id == currentId) {
         turns.add(userTurn); turns.add(agentTurn)
@@ -49,6 +52,7 @@ internal fun AgySession.start(session: Session, prompt: String, images: List<Uri
     val idx = if (session.id == currentId) turns.lastIndex else session.turns.lastIndex
     val ctx = RunCtx(session.id, idx, prompt, emptyList(), retried = false)
     ctx.turnId = agentTurn.id
+    ctx.backendId = activeBackendId
     ctx.lastEventAt = android.os.SystemClock.elapsedRealtime()
     runs[session.id] = ctx
     // render_cards 工具校验通过后，把卡片围栏追加到当前回复的流式缓冲区（与 agent_message_chunk 同一路径，避免被下一次 flush 覆盖）

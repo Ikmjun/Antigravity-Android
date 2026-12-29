@@ -804,6 +804,8 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
     } else prompt
     val effImages = if (visionOk) imageFiles else emptyList()
     val ctx = runs[session.id] ?: return
+    ctx.backendId = Backends.OPENAI_ID
+    ctx.promptSent = true
 
     // 历史在主线程拷贝（Compose 状态），去掉尾部「刚加的用户气泡 + 正在跑的 Agent 占位」。
     val latch = CountDownLatch(1)
@@ -839,8 +841,9 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
         emptySet<String>()
     }
     val toolStart = toolTurnStartIndex(hist)
+    val includeCrossMeta = shouldAttachCrossBackendMeta(hist, Backends.OPENAI_ID)
     for ((idx, t) in hist.withIndex()) {
-        val contentText = historyTurnText(t, includeTools = idx >= toolStart)
+        val contentText = historyTurnText(t, includeTools = idx >= toolStart, includeMeta = includeCrossMeta)
         if (contentText.isBlank()) continue
         val roleName = if (t.role == Role.User) "user" else "assistant"
         val imgs = if (t.id in keepIds) {
@@ -1320,8 +1323,14 @@ internal fun AgySession.runOpenAiCompat(session: Session, prompt: String, imageF
                     status = if (wasCancelled) RunStatus.CANCELLED else RunStatus.FINISHED,
                     snapshotRef = ctx.snapshotRef,
                     snapshotHost = ctx.snapshotHost,
+                    backendId = Backends.OPENAI_ID,
                 ),
             )
+            if (old.id.isNotBlank()) {
+                sessionOf(session.id)?.let { s ->
+                    s.backendCursor = s.backendCursor + (Backends.OPENAI_ID to old.id)
+                }
+            }
         }
         save()
         if (!wasCancelled) maybeAutoCompactContext(session.id)
@@ -1381,6 +1390,8 @@ internal fun AgySession.runProtocolCompat(
     cfg: OpenAiConfig,
 ) {
     val ctx = runs[session.id] ?: return
+    ctx.backendId = Backends.OPENAI_ID
+    ctx.promptSent = true
     val protocol = cfg.protocol
     val visionOk = "vision" in ProviderStore.modelCapabilities(cfg.model)
     val effPrompt = if (!visionOk && imageFiles.isNotEmpty()) {
@@ -1418,6 +1429,7 @@ internal fun AgySession.runProtocolCompat(
         emptySet<String>()
     }
     val toolStart = toolTurnStartIndex(hist)
+    val includeCrossMeta = shouldAttachCrossBackendMeta(hist, Backends.OPENAI_ID)
     fun histImagePairs(t: Turn): List<Pair<String, String>> =
         if (t.role == Role.User && t.id in keepIds) t.imagePaths.map { it to mimeTypeForImagePath(it) } else emptyList()
 
@@ -1427,7 +1439,7 @@ internal fun AgySession.runProtocolCompat(
         when (protocol) {
             ProviderProtocol.OpenAiResponses -> {
                 for ((idx, t) in hist.withIndex()) {
-                    val txt = historyTurnText(t, includeTools = idx >= toolStart)
+                    val txt = historyTurnText(t, includeTools = idx >= toolStart, includeMeta = includeCrossMeta)
                     if (txt.isBlank()) continue
                     val role = if (t.role == Role.User) "user" else "assistant"
                     val type = if (t.role == Role.User) "input_text" else "output_text"
@@ -1441,7 +1453,7 @@ internal fun AgySession.runProtocolCompat(
             }
             ProviderProtocol.AnthropicMessages -> {
                 for ((idx, t) in hist.withIndex()) {
-                    val txt = historyTurnText(t, includeTools = idx >= toolStart)
+                    val txt = historyTurnText(t, includeTools = idx >= toolStart, includeMeta = includeCrossMeta)
                     if (txt.isBlank()) continue
                     val content = JSONArray().put(JSONObject().put("type", "text").put("text", txt))
                     appendProtoImages(content, histImagePairs(t), "anthropic", imgBytesCache)
@@ -1456,7 +1468,7 @@ internal fun AgySession.runProtocolCompat(
             }
             ProviderProtocol.Gemini -> {
                 for ((idx, t) in hist.withIndex()) {
-                    val txt = historyTurnText(t, includeTools = idx >= toolStart)
+                    val txt = historyTurnText(t, includeTools = idx >= toolStart, includeMeta = includeCrossMeta)
                     if (txt.isBlank()) continue
                     val parts = JSONArray().put(JSONObject().put("text", txt))
                     appendProtoImages(parts, histImagePairs(t), "gemini", imgBytesCache)
@@ -2022,8 +2034,14 @@ internal fun AgySession.runProtocolCompat(
                     status = if (wasCancelled) RunStatus.CANCELLED else RunStatus.FINISHED,
                     snapshotRef = ctx.snapshotRef,
                     snapshotHost = ctx.snapshotHost,
+                    backendId = Backends.OPENAI_ID,
                 ),
             )
+            if (old.id.isNotBlank()) {
+                sessionOf(session.id)?.let { s ->
+                    s.backendCursor = s.backendCursor + (Backends.OPENAI_ID to old.id)
+                }
+            }
         }
         save()
         if (!wasCancelled) maybeAutoCompactContext(session.id)

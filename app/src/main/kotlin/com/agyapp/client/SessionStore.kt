@@ -53,6 +53,8 @@ data class Session(
     var backendSessions: Map<String, String> = emptyMap(),
     /** 每个后端各自的模型选择（backendId → modelId），避免切回某后端时拿到另一个后端的模型名 */
     var backendModels: Map<String, String> = emptyMap(),
+    /** 每个后端已同步到的最后一个 Turn.id（backendId → turnId），切后端/重建时按差集补齐上下文 */
+    var backendCursor: Map<String, String> = emptyMap(),
     /** 用户自定义标题（重命名）；null 或空表示沿用自动生成的 title。 */
     var customTitle: String? = null,
     /**
@@ -270,6 +272,7 @@ class SessionStore(private val legacyFile: File) {
         h = 31 * h + s.backend.hashCode()
         h = 31 * h + s.backendSessions.hashCode()
         h = 31 * h + s.backendModels.hashCode()
+        h = 31 * h + s.backendCursor.hashCode()
         h = 31 * h + s.cwdHost.hashCode()
         h = 31 * h + s.tags.hashCode()
         h = 31 * h + s.workspace
@@ -322,6 +325,7 @@ class SessionStore(private val legacyFile: File) {
             .put("backend", s.backend)
             .put("backendSessions", mapToJson(s.backendSessions))
             .put("backendModels", mapToJson(s.backendModels))
+            .put("backendCursor", mapToJson(s.backendCursor))
             .put("cwdHost", s.cwdHost)
             .put("tags", JSONArray().apply { s.tags.forEach { put(it) } })
             .put("turns", turns)
@@ -359,6 +363,9 @@ class SessionStore(private val legacyFile: File) {
                 buildMap { jo.keys().forEach { k -> jo.str(k)?.takeIf { it.isNotEmpty() && it != "null" }?.let { put(k, it) } } }
             } ?: emptyMap(),
             backendModels = o.optJSONObject("backendModels")?.let { jo ->
+                buildMap { jo.keys().forEach { k -> jo.str(k)?.takeIf { it.isNotEmpty() && it != "null" }?.let { put(k, it) } } }
+            } ?: emptyMap(),
+            backendCursor = o.optJSONObject("backendCursor")?.let { jo ->
                 buildMap { jo.keys().forEach { k -> jo.str(k)?.takeIf { it.isNotEmpty() && it != "null" }?.let { put(k, it) } } }
             } ?: emptyMap(),
             cwdHost = o.str("cwdHost")?.takeIf { it != "null" } ?: "",
@@ -425,6 +432,7 @@ class SessionStore(private val legacyFile: File) {
             .put("snapshotRef", t.snapshotRef)
             .put("snapshotHost", t.snapshotHost)
             .put("reverted", t.reverted)
+            .put("backendId", t.backendId)
             .put("tools", tools)
     }
 
@@ -503,6 +511,7 @@ class SessionStore(private val legacyFile: File) {
             snapshotRef = o.str("snapshotRef") ?: "",
             snapshotHost = o.str("snapshotHost") ?: "",
             reverted = o.optBoolean("reverted"),
+            backendId = o.str("backendId")?.takeIf { it != "null" } ?: "",
             // 老数据没有 id，这里补一个并随下次保存落盘；稳定 id 是列表 key 的前提
             id = o.str("id")?.takeIf { it.isNotEmpty() && it != "null" } ?: UUID.randomUUID().toString(),
             blocks = decodeTurnBlocks(o.optJSONArray("blocks"), tools.size),

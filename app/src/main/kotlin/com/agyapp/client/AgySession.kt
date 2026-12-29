@@ -122,6 +122,8 @@ data class Turn(
     val id: String = "",
     /** 本回合内按到达顺序排列的块；空表示旧数据/旧路径，按「思考→全部工具→全文」渲染。 */
     val blocks: List<TurnBlock> = emptyList(),
+    /** 产生这条消息的后端 id（跨后端同步标注来源用；空串兼容旧数据）。 */
+    val backendId: String = "",
 ) {
     val running: Boolean get() = status == RunStatus.RUNNING
     val failed: Boolean get() = status == RunStatus.FAILED
@@ -155,6 +157,12 @@ internal class RunCtx(
 ) {
     /** 本轮对应的助手 Turn.id：Turn 列表位置会随删除变化，回填时按 id 定位（#106/#123）。 */
     @Volatile var turnId: String = ""
+    /** 本轮归属的后端 id（在发请求时固定，避免中途切后端串标）。 */
+    @Volatile var backendId: String = ""
+    /** 请求是否已实际发给后端（仅已发送时才推进 backendCursor）。 */
+    @Volatile var promptSent: Boolean = false
+    /** 本轮注入的跨后端历史轮数（>0 时用于 meta 提示）。 */
+    @Volatile var handoffSynced: Int = 0
     val acc = StringBuilder()
     val thoughtAcc = StringBuilder()
     /** 上次刷新到 UI 时两个缓冲区的长度：没变就不再 toString()，避免大文本重复拷贝。 */
@@ -841,6 +849,7 @@ class AgySession(internal val context: Context) {
         turns = s.turns.toList(),
         backendSessions = s.backendSessions.toMap(),
         backendModels = s.backendModels.toMap(),
+        backendCursor = s.backendCursor.toMap(),
         tags = s.tags.toList(),
     )
 
