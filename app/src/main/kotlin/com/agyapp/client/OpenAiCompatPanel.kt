@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -52,6 +53,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.chip.Chip
+import com.itos.coui.chip.CouiChipDefaults
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.layout.Divider
@@ -628,16 +631,32 @@ private fun ProviderDialogHeader(p: ProviderDef) {
                 )
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = p.name,
+                    kind = CouiTextKind.ItemTitle,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Text(
+                    text = p.protocol.label,
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.accent,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(cs.controlAccent.copy(alpha = if (CouiTheme.isDark) 0.18f else 0.10f))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
             Text(
-                text = p.name,
-                kind = CouiTextKind.ItemTitle,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "${p.protocol.label} · ${p.baseUrl}",
+                text = p.baseUrl,
                 kind = CouiTextKind.GroupFooter,
                 color = cs.onSurfaceVariant,
                 maxLines = 1,
@@ -656,12 +675,15 @@ private fun CouiRadioRow(
     onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
+    val isDark = CouiTheme.isDark
     val interaction = remember { MutableInteractionSource() }
-    val radioColors = CouiRadioButtonDefaults.colors(cs.controlAccent, CouiTheme.isDark)
+    val radioColors = CouiRadioButtonDefaults.colors(cs.controlAccent, isDark)
+    val rowBg = if (selected) cs.controlAccent.copy(alpha = if (isDark) 0.16f else 0.08f) else Color.Transparent
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(CouiShape(8.dp, 3f))
+            .clip(CouiShape(12.dp, 3f))
+            .background(rowBg)
             .selectable(
                 selected = selected,
                 interactionSource = interaction,
@@ -670,9 +692,9 @@ private fun CouiRadioRow(
                 role = Role.RadioButton,
                 onClick = onClick,
             )
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             text = text,
@@ -683,12 +705,23 @@ private fun CouiRadioRow(
             modifier = Modifier.weight(1f),
         )
         if (tags.isNotEmpty()) {
-            Text(
-                text = tags,
-                kind = CouiTextKind.GroupFooter,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                tags.split(" ").filter { it.isNotBlank() }.forEach { tag ->
+                    Text(
+                        text = tag,
+                        kind = CouiTextKind.GroupFooter,
+                        color = if (selected) cs.accent else cs.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (selected) cs.controlAccent.copy(alpha = if (isDark) 0.22f else 0.12f)
+                                else cs.onSurface.copy(alpha = if (isDark) 0.10f else 0.06f),
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
         }
         RadioButton(selected = selected, enabled = enabled, colors = radioColors)
     }
@@ -704,20 +737,43 @@ private fun ProviderConfigDialog(
     onRequestDelete: (() -> Unit)?,
 ) {
     val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val cs = CouiTheme.colorScheme
+    val isDark = CouiTheme.isDark
     var key by remember(p.id) { mutableStateOf(ProviderStore.apiKey(ctx, p.id)) }
     var model by remember(p.id) { mutableStateOf(ProviderStore.chosenModel(ctx, p.id)) }
     var models by remember(p.id) { mutableStateOf(ProviderStore.modelsFor(ctx, p.id)) }
+    var modelFilter by remember(p.id) { mutableStateOf("") }
     var fetching by remember(p.id) { mutableStateOf(false) }
     var showKey by remember(p.id) { mutableStateOf(false) }
     val initCfg = remember(p.id) { Backends.openAiConfig(ctx) }
     var systemPrompt by remember(p.id) { mutableStateOf(initCfg.systemPrompt) }
     var temperatureText by remember(p.id) { mutableStateOf(if (initCfg.temperature < 0) "" else initCfg.temperature.toString()) }
     var maxTokensText by remember(p.id) { mutableStateOf(if (initCfg.maxTokens <= 0) "" else initCfg.maxTokens.toString()) }
+    var showAdvanced by remember(p.id) {
+        mutableStateOf(initCfg.systemPrompt.isNotBlank() || initCfg.temperature >= 0 || initCfg.maxTokens > 0)
+    }
     var probing by remember(p.id) { mutableStateOf(false) }
     var testing by remember(p.id) { mutableStateOf(false) }
+    var statusMsg by remember(p.id) { mutableStateOf<String?>(null) }
+    var statusOk by remember(p.id) { mutableStateOf(true) }
     fun toast(msg: String, long: Boolean = false) =
         Toast.makeText(ctx, msg, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+    val parsedTemp = temperatureText.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
+    val tempInvalid = temperatureText.trim().isNotEmpty() && (parsedTemp == null || parsedTemp !in 0.0..2.0)
+    val advancedSummary = buildList {
+        if (systemPrompt.trim().isNotEmpty()) add("含提示词")
+        if (temperatureText.trim().isNotEmpty()) add("温度 ${temperatureText.trim()}")
+        if (maxTokensText.trim().isNotEmpty()) add("上限 ${maxTokensText.trim()}")
+    }.joinToString(" · ")
+    val accentChipColors = CouiChipDefaults.colors(isDark).copy(
+        container = cs.controlAccent.copy(alpha = if (isDark) 0.20f else 0.10f),
+        content = cs.accent,
+    )
+    val filteredModels = remember(models, modelFilter) {
+        val q = modelFilter.trim().lowercase()
+        if (q.isEmpty()) models else models.filter { it.lowercase().contains(q) }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -725,7 +781,7 @@ private fun ProviderConfigDialog(
         confirmAction = CouiDialogAction(
             text = "保存并使用",
             style = CouiButtonStyle.Primary,
-            enabled = key.trim().isNotEmpty() && model.trim().isNotEmpty(),
+            enabled = key.trim().isNotEmpty() && model.trim().isNotEmpty() && !tempInvalid,
             onClick = {
                 val temp = temperatureText.trim().toDoubleOrNull()?.coerceIn(0.0, 2.0) ?: -1.0
                 val maxTok = maxTokensText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
@@ -748,100 +804,142 @@ private fun ProviderConfigDialog(
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = 460.dp)
+                .heightIn(max = 520.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ProviderDialogHeader(p)
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = if (testing) "测试中…" else "测试连通性",
-                    kind = CouiTextKind.ItemValue,
-                    color = if (testing) cs.onSurfaceVariant else cs.accent,
-                    modifier = Modifier
-                        .clip(CouiShape(6.dp, 3f))
-                        .clickable(enabled = !testing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty()) {
-                            testing = true
-                            val base = p.baseUrl.trim()
-                            val apiKey = key.trim()
-                            val modelName = model.trim()
+                val canTest = !testing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty()
+                Chip(
+                    enabled = canTest,
+                    colors = accentChipColors,
+                    onClick = {
+                        testing = true
+                        statusMsg = null
+                        val base = p.baseUrl.trim()
+                        val apiKey = key.trim()
+                        val modelName = model.trim()
+                        val startedAt = System.currentTimeMillis()
+                        Thread {
+                            val r = runCatching {
+                                testProviderConnectivity(
+                                    base, apiKey, modelName, p.protocol,
+                                    openConn = { s.openHttpConnection(it) },
+                                )
+                            }
+                            val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                            Handler(Looper.getMainLooper()).post {
+                                testing = false
+                                r.onSuccess { msg ->
+                                    statusOk = true
+                                    statusMsg = "✓ $msg（${elapsedMs} ms）"
+                                }.onFailure { err ->
+                                    statusOk = false
+                                    statusMsg = "✗ 测试失败：${err.message ?: "未知错误"}"
+                                }
+                            }
+                        }.apply { isDaemon = true }.start()
+                    },
+                ) {
+                    Text(
+                        text = if (testing) "测试中…" else "测试连通性",
+                        kind = CouiTextKind.Chip,
+                        color = if (canTest) cs.accent else cs.onSurfaceVariant,
+                    )
+                }
+                val canProbe = !probing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty()
+                Chip(
+                    enabled = canProbe,
+                    onClick = {
+                        val base = p.baseUrl.trim()
+                        val apiKey = key.trim()
+                        val modelName = model.trim()
+                        val sp = ctx.getSharedPreferences("agy", 0)
+                        val cacheKey = protoProbeCacheKey(base, modelName)
+                        val cached = parseProbeCache(sp.getString(cacheKey, null))
+                        if (cached != null && isProbeCacheFresh(cached.savedAtMs, System.currentTimeMillis())) {
+                            statusOk = cached.protocol == p.protocol
+                            statusMsg = when (cached.protocol) {
+                                p.protocol -> "✓ 缓存：${cached.protocol.label} 可用"
+                                else -> "⚠ 缓存：${cached.protocol.label} 可用（当前为 ${p.protocol.label}，点下方「编辑提供商」可切换）"
+                            }
+                        } else {
+                            probing = true
+                            statusMsg = null
                             Thread {
                                 val r = runCatching {
-                                    testProviderConnectivity(
-                                        base, apiKey, modelName, p.protocol,
+                                    probeFirstProtocol(
+                                        base, apiKey, modelName,
                                         openConn = { s.openHttpConnection(it) },
                                     )
                                 }
                                 Handler(Looper.getMainLooper()).post {
-                                    testing = false
-                                    toast(r.getOrElse { "失败：${it.message ?: "未知错误"}" }, long = true)
+                                    probing = false
+                                    val res = r.getOrNull()
+                                    if (res?.protocol != null) {
+                                        sp.edit().putString(
+                                            cacheKey,
+                                            formatProbeCache(res.protocol, System.currentTimeMillis()),
+                                        ).apply()
+                                    }
+                                    when {
+                                        res == null -> {
+                                            statusOk = false
+                                            statusMsg = "✗ 探测失败：${r.exceptionOrNull()?.message ?: "未知错误"}"
+                                        }
+                                        res.protocol == null -> {
+                                            statusOk = false
+                                            statusMsg = "✗ 都不可用：${res.detail}"
+                                        }
+                                        res.protocol == p.protocol -> {
+                                            statusOk = true
+                                            statusMsg = "✓ 探测结果：${res.protocol.label} 可用"
+                                        }
+                                        else -> {
+                                            statusOk = false
+                                            statusMsg = "⚠ 探测结果：${res.protocol.label} 可用（当前为 ${p.protocol.label}，点下方「编辑提供商」可切换）"
+                                        }
+                                    }
                                 }
                             }.apply { isDaemon = true }.start()
                         }
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                )
+                    },
+                ) {
+                    Text(
+                        text = if (probing) "探测中…" else "探测协议",
+                        kind = CouiTextKind.Chip,
+                        color = if (canProbe) cs.onSurface else cs.onSurfaceVariant,
+                    )
+                }
+            }
+            if (statusMsg != null) {
                 Text(
-                    text = if (probing) "探测中…" else "自动探测协议",
-                    kind = CouiTextKind.ItemValue,
-                    color = if (probing) cs.onSurfaceVariant else cs.accent,
+                    text = statusMsg.orEmpty(),
+                    kind = CouiTextKind.GroupFooter,
+                    color = if (statusOk) cs.accent else CouiDestructive,
                     modifier = Modifier
-                        .clip(CouiShape(6.dp, 3f))
-                        .clickable(enabled = !probing && p.baseUrl.trim().isNotEmpty() && model.trim().isNotEmpty()) {
-                            val base = p.baseUrl.trim()
-                            val apiKey = key.trim()
-                            val modelName = model.trim()
-                            val sp = ctx.getSharedPreferences("agy", 0)
-                            val cacheKey = protoProbeCacheKey(base, modelName)
-                            val cached = parseProbeCache(sp.getString(cacheKey, null))
-                            if (cached != null && isProbeCacheFresh(cached.savedAtMs, System.currentTimeMillis())) {
-                                val msg = when (cached.protocol) {
-                                    p.protocol -> "探测结果（缓存）：${cached.protocol.label} 可用"
-                                    else -> "探测结果（缓存）：${cached.protocol.label} 可用（当前为 ${p.protocol.label}，可在编辑提供商中切换）"
-                                }
-                                toast(msg, long = true)
-                            } else {
-                                probing = true
-                                Thread {
-                                    val r = runCatching {
-                                        probeFirstProtocol(
-                                            base, apiKey, modelName,
-                                            openConn = { s.openHttpConnection(it) },
-                                        )
-                                    }
-                                    Handler(Looper.getMainLooper()).post {
-                                        probing = false
-                                        val res = r.getOrNull()
-                                        if (res?.protocol != null) {
-                                            sp.edit().putString(
-                                                cacheKey,
-                                                formatProbeCache(res.protocol, System.currentTimeMillis()),
-                                            ).apply()
-                                        }
-                                        val msg = when {
-                                            res == null -> "探测失败：${r.exceptionOrNull()?.message ?: "未知错误"}"
-                                            res.protocol == null -> "都不可用：${res.detail}"
-                                            res.protocol == p.protocol -> "探测结果：${res.protocol.label} 可用"
-                                            else -> "探测结果：${res.protocol.label} 可用（当前为 ${p.protocol.label}，可在编辑提供商中切换）"
-                                        }
-                                        toast(msg, long = true)
-                                    }
-                                }.apply { isDaemon = true }.start()
-                            }
-                        }
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                        .fillMaxWidth()
+                        .clip(CouiShape(10.dp, 3f))
+                        .background(
+                            if (statusOk) cs.controlAccent.copy(alpha = if (isDark) 0.14f else 0.08f)
+                            else CouiDestructive.copy(alpha = if (isDark) 0.16f else 0.08f),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            } else {
+                Text(
+                    text = "探测会发一次极小的真实请求（结果缓存 7 天）",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 2.dp),
                 )
             }
-            Text(
-                text = "探测会向接口发一次极小的真实请求（可能计入少量费用）；成功后结果缓存 7 天，再次点击直接显示",
-                kind = CouiTextKind.GroupFooter,
-                color = cs.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            )
             Divider()
             TextField(
                 value = key,
@@ -850,15 +948,45 @@ private fun ProviderConfigDialog(
                 placeholder = "sk-...",
                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                 trailing = {
-                    Text(
-                        text = if (showKey) "隐藏" else "显示",
-                        kind = CouiTextKind.GroupFooter,
-                        color = cs.accent,
-                        modifier = Modifier
-                            .clip(CouiShape(6.dp, 3f))
-                            .clickable { showKey = !showKey }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (key.isEmpty()) {
+                            Text(
+                                text = "粘贴",
+                                kind = CouiTextKind.GroupFooter,
+                                color = cs.accent,
+                                modifier = Modifier
+                                    .clip(CouiShape(6.dp, 3f))
+                                    .clickable {
+                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                        if (pasted.isNotEmpty()) key = pasted
+                                        else toast("剪贴板为空")
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        } else {
+                            Text(
+                                text = if (showKey) "隐藏" else "显示",
+                                kind = CouiTextKind.GroupFooter,
+                                color = cs.accent,
+                                modifier = Modifier
+                                    .clip(CouiShape(6.dp, 3f))
+                                    .clickable { showKey = !showKey }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                            Text(
+                                text = "清空",
+                                kind = CouiTextKind.GroupFooter,
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clip(CouiShape(6.dp, 3f))
+                                    .clickable { key = "" }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -866,57 +994,75 @@ private fun ProviderConfigDialog(
                 value = model,
                 onValueChange = { model = it },
                 title = "模型",
-                placeholder = "模型名",
+                placeholder = "输入或从下方选择模型名",
                 modifier = Modifier.fillMaxWidth(),
             )
             val pullEnabled = p.baseUrl.trim().isNotEmpty() && !fetching
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (models.isEmpty()) "模型列表" else "模型列表（${models.size}）",
+                    text = when {
+                        models.isEmpty() -> "模型列表"
+                        modelFilter.trim().isNotEmpty() -> "模型列表（${filteredModels.size}/${models.size}）"
+                        else -> "模型列表（${models.size}）"
+                    },
                     kind = CouiTextKind.GroupFooter,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = if (fetching) "拉取中…" else "拉取模型列表",
-                    kind = CouiTextKind.ItemValue,
-                    color = if (pullEnabled) cs.accent else cs.onSurfaceVariant,
-                    modifier = Modifier
-                        .clip(CouiShape(6.dp, 3f))
-                        .clickable(enabled = pullEnabled) {
-                            fetching = true
-                            Thread {
-                                val r = runCatching {
-                                    fetchOpenAiModels(s, OpenAiConfig(p.baseUrl.trim(), key.trim(), model.trim(), p.protocol))
-                                }
-                                Handler(Looper.getMainLooper()).post {
-                                    fetching = false
-                                    r.onSuccess { list ->
-                                        if (list.isNotEmpty()) {
-                                            models = list
-                                            ProviderStore.setCachedModels(ctx, p.id, list)
-                                            Toast.makeText(ctx, "已拉取 ${list.size} 个模型", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            Toast.makeText(ctx, "接口未返回模型", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }.onFailure {
-                                        Toast.makeText(ctx, "拉取失败：${it.message ?: "未知错误"}", Toast.LENGTH_SHORT).show()
+                Chip(
+                    enabled = pullEnabled,
+                    colors = accentChipColors,
+                    onClick = {
+                        fetching = true
+                        Thread {
+                            val r = runCatching {
+                                fetchOpenAiModels(s, OpenAiConfig(p.baseUrl.trim(), key.trim(), model.trim(), p.protocol))
+                            }
+                            Handler(Looper.getMainLooper()).post {
+                                fetching = false
+                                r.onSuccess { list ->
+                                    if (list.isNotEmpty()) {
+                                        models = list
+                                        ProviderStore.setCachedModels(ctx, p.id, list)
+                                        statusOk = true
+                                        statusMsg = "✓ 已拉取 ${list.size} 个模型"
+                                    } else {
+                                        statusOk = false
+                                        statusMsg = "⚠ 接口未返回可用模型"
                                     }
+                                }.onFailure {
+                                    statusOk = false
+                                    statusMsg = "✗ 拉取失败：${it.message ?: "未知错误"}"
                                 }
-                            }.apply { isDaemon = true }.start()
-                        }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                            }
+                        }.apply { isDaemon = true }.start()
+                    },
+                ) {
+                    Text(
+                        text = if (fetching) "拉取中…" else "拉取模型列表",
+                        kind = CouiTextKind.Chip,
+                        color = if (pullEnabled) cs.accent else cs.onSurfaceVariant,
+                    )
+                }
+            }
+            if (models.size > 5) {
+                UnderlinedTextField(
+                    value = modelFilter,
+                    onValueChange = { modelFilter = it },
+                    placeholder = "筛选模型名…",
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (models.isNotEmpty()) {
+            if (filteredModels.isNotEmpty()) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 220.dp)
+                        .heightIn(max = 200.dp)
                         .verticalScroll(rememberScrollState())
                         .selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    models.take(80).forEach { m ->
+                    filteredModels.take(80).forEach { m ->
                         val caps = ProviderStore.modelCapabilities(m)
                         val tags = buildList {
                             if ("vision" in caps) add("视觉")
@@ -926,59 +1072,133 @@ private fun ProviderConfigDialog(
                         CouiRadioRow(text = m, selected = m == model, tags = tags, onClick = { model = m })
                     }
                 }
-            }
-            TextField(
-                value = systemPrompt,
-                onValueChange = { systemPrompt = it },
-                title = "系统提示词（可选）",
-                placeholder = "例如：你是一个严谨的助手",
-                minLines = 2,
-                maxLines = 4,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            TextField(
-                value = temperatureText,
-                onValueChange = { temperatureText = it },
-                title = "温度（可选，0–2，留空不传）",
-                placeholder = "例如 0.7",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            TextField(
-                value = maxTokensText,
-                onValueChange = { maxTokensText = it },
-                title = "最大输出 token（可选，留空默认）",
-                placeholder = "例如 4096",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (onRequestEdit != null) {
-                Divider()
+            } else if (models.isNotEmpty() && modelFilter.trim().isNotEmpty()) {
                 Text(
-                    text = "编辑名称 / Base URL / 协议",
-                    kind = CouiTextKind.ItemValue,
+                    text = "没有匹配「${modelFilter.trim()}」的模型",
+                    kind = CouiTextKind.GroupFooter,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                )
+            }
+            Divider()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(CouiShape(10.dp, 3f))
+                    .clickable { showAdvanced = !showAdvanced }
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "高级参数",
+                        kind = CouiTextKind.ItemSummary,
+                        color = cs.onSurface,
+                    )
+                    Text(
+                        text = if (advancedSummary.isNotEmpty()) advancedSummary else "可选：系统提示词、温度、最大输出",
+                        kind = CouiTextKind.GroupFooter,
+                        color = if (advancedSummary.isNotEmpty()) cs.accent else cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = if (showAdvanced) "收起" else "展开",
+                    kind = CouiTextKind.GroupFooter,
                     color = cs.accent,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(CouiShape(8.dp, 3f))
-                        .clickable { onRequestEdit() }
-                        .padding(vertical = 10.dp),
                 )
             }
-            if (onRequestDelete != null) {
-                Divider()
-                Text(
-                    text = "删除提供商",
-                    kind = CouiTextKind.ItemValue,
-                    color = CouiDestructive,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(CouiShape(8.dp, 3f))
-                        .clickable { onRequestDelete() }
-                        .padding(vertical = 10.dp),
+            if (showAdvanced) {
+                TextField(
+                    value = systemPrompt,
+                    onValueChange = { systemPrompt = it },
+                    title = "系统提示词（可选）",
+                    placeholder = "例如：你是一个严谨的助手",
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    TextField(
+                        value = temperatureText,
+                        onValueChange = { temperatureText = it },
+                        title = "温度 (0–2)",
+                        placeholder = "0.7",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextField(
+                        value = maxTokensText,
+                        onValueChange = { maxTokensText = it },
+                        title = "最大 token",
+                        placeholder = "4096",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (tempInvalid) {
+                    Text(
+                        text = "温度需填写 0 到 2 之间的数字，或留空使用默认",
+                        kind = CouiTextKind.GroupFooter,
+                        color = CouiDestructive,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+                if (advancedSummary.isNotEmpty()) {
+                    Text(
+                        text = "重置高级参数",
+                        kind = CouiTextKind.GroupFooter,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(CouiShape(6.dp, 3f))
+                            .clickable {
+                                systemPrompt = ""
+                                temperatureText = ""
+                                maxTokensText = ""
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            if (onRequestEdit != null || onRequestDelete != null) {
+                Divider()
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onRequestEdit != null) {
+                        Text(
+                            text = "编辑提供商",
+                            kind = CouiTextKind.ItemValue,
+                            color = cs.accent,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CouiShape(10.dp, 3f))
+                                .clickable { onRequestEdit() }
+                                .padding(vertical = 10.dp),
+                        )
+                    }
+                    if (onRequestDelete != null) {
+                        Text(
+                            text = "删除提供商",
+                            kind = CouiTextKind.ItemValue,
+                            color = CouiDestructive,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CouiShape(10.dp, 3f))
+                                .clickable { onRequestDelete() }
+                                .padding(vertical = 10.dp),
+                        )
+                    }
+                }
             }
         }
     }
