@@ -203,14 +203,8 @@ internal fun ModelPickerSheet(
                 )
             }
 
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-            // 1. 自动默认（Antigravity 推荐）——只有 agy 后端有
+            // BottomSheet 自身已内置 couiVerticalScroll（无界高度），这里绝不能再套 weight + verticalScroll，
+            // 否则内部列表高度会被压缩成 0dp 变成空白。
             val autoSelected = selectedModel.isBlank()
             val cardShape = CouiShape(16.dp, 3f)
             if (agyExtras) Row(
@@ -496,7 +490,6 @@ internal fun ModelPickerSheet(
                         )
                     }
                 }
-            }
             }
         }
     }
