@@ -86,6 +86,7 @@ private val CouiExpandSpec = spring<Float>(dampingRatio = 1f, stiffness = 322.27
 /** 底部快捷条（切换模型/切换账号）适用的错误类型集合，避免每次重组新建。 */
 private val quotaOrAuthKinds = setOf(
     ChatErrorKind.ThirdPartyQuota,
+    ChatErrorKind.InsufficientBalance,
     ChatErrorKind.Quota,
     ChatErrorKind.Auth,
     ChatErrorKind.SessionFailed,

@@ -13,6 +13,9 @@ internal enum class ChatErrorKind {
     /** Claude / GPT 池额度用尽（第三方额度）。 */
     ThirdPartyQuota,
 
+    /** 账户余额不足 / 欠费（HTTP 402、Insufficient Balance 等）。 */
+    InsufficientBalance,
+
     /** 其他额度类（Gemini 池、单模型额度、限流）。 */
     Quota,
     Network,
@@ -44,7 +47,8 @@ internal object ChatErrorPresenter {
         // 会话建立失败优先：这条信息量最大，且容易被后面的通用规则误判
         Rule(Regex("会话(建立|请求)失败|session (creation|request) failed|无法创建会话"), ChatErrorKind.SessionFailed),
         Rule(Regex("(?i)third-party quota"), ChatErrorKind.ThirdPartyQuota),
-        Rule(Regex("(?i)individual quota|quota reached|quota exceeded|insufficient_quota|rate limit"), ChatErrorKind.Quota),
+        Rule(Regex("(?i)\\bhttp\\s*402\\b|insufficient[ _-]+balance|balance\\s+(is\\s+)?(insufficient|not enough|exhausted|depleted|zero)|credit[ _-]+balance\\s+is\\s+too\\s+low|payment[ _-]+required|no\\s+remaining\\s+credits?|arrearage|overdue[ -]?payment|余额不足|欠费"), ChatErrorKind.InsufficientBalance),
+        Rule(Regex("(?i)individual quota|quota reached|quota exceeded|insufficient_quota|usage limit|rate limit"), ChatErrorKind.Quota),
         Rule(Regex("(?i)content safety|blocked by (content|safety)"), ChatErrorKind.ContentSafety),
         Rule(Regex("(?i)retries exhausted"), ChatErrorKind.RetriesExhausted),
         Rule(Regex("(?i)network issue|unable to connect|connection (reset|refused|closed)|no internet|offline|can't reach|check your network|workspace routing"), ChatErrorKind.Network),
@@ -83,6 +87,14 @@ internal object ChatErrorPresenter {
                 kind = kind,
                 title = "Claude / GPT 额度已用尽",
                 detail = listOfNotNull(restore, "可改用 Gemini 模型，或待额度恢复后重试。").joinToString("，"),
+                raw = raw,
+                canRetry = true,
+                canSwitchModel = true,
+            )
+            ChatErrorKind.InsufficientBalance -> ChatErrorInfo(
+                kind = kind,
+                title = "账户余额不足",
+                detail = "当前模型提供商账户余额已用完（HTTP 402）。请前往对应平台充值，或切换其他可用模型/提供商后重试。",
                 raw = raw,
                 canRetry = true,
                 canSwitchModel = true,
