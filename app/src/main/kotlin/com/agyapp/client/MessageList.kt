@@ -127,7 +127,6 @@ internal fun TurnRow(
     // #240：行内状态按消息稳定 id 记忆（id 为空才退回序号），列表重排/删中间一条不串状态
     val rowKey = turn.id.ifBlank { turnIndex.toString() }
     var thoughtExpanded by remember(rowKey) { mutableStateOf(false) }
-    var toolsGroupExpanded by remember(rowKey) { mutableStateOf(false) }
     val hapticCtx = LocalContext.current
     val errColor = CouiDestructive
     val density = LocalDensity.current
@@ -439,7 +438,7 @@ internal fun TurnRow(
                 null
             }
         }
-        // 有序 blocks 路径：按到达顺序交错渲染「文字段 → 工具卡 → 文字段」；空 blocks（旧数据/其它路径）或错误卡场景走旧顺序
+        // 有序 blocks 路径：按到达顺序渲染文字段；空 blocks（旧数据/其它路径）或错误卡场景走旧顺序
         val useBlocks = turn.role == Role.Agent && turn.blocks.isNotEmpty() && errorInfo == null
         // 两种渲染路径共用顶部清单，保留原工具索引用于折叠。
         val planIndex = remember(turn.tools) { turn.tools.indexOfFirst { it.planItems != null } }
@@ -447,6 +446,9 @@ internal fun TurnRow(
             ToolsGroupCard(Modifier.padding(vertical = 4.dp)) {
                 ToolCard(turn.tools[planIndex], onImageClick, onCopyBlock) { onToggleTool(planIndex) }
             }
+        }
+        key(rowKey) {
+            ExecutionTrace(turn.tools, onImageClick, onCopyBlock, onToggleTool)
         }
         if (useBlocks) {
             turn.blocks.forEachIndexed { idx, block ->
@@ -481,99 +483,11 @@ internal fun TurnRow(
                             }
                         }
                     }
-                    is TurnBlock.ToolRef -> {
-                        val call = turn.tools.getOrNull(block.index)
-                        if (call != null && block.index != planIndex) {
-                            ToolsGroupCard(Modifier.padding(vertical = 4.dp)) {
-                                ToolTimelineItems(listOf(call), onImageClick, onCopyBlock) { onToggleTool(block.index) }
-                            }
-                        }
-                    }
+                    is TurnBlock.ToolRef -> Unit // 本轮工具统一显示在执行轨迹中
                 }
                 }
             }
         } else {
-        // 运行中也收成「已执行 N 步」头卡（前缀 ● 表示仍在执行），不再平铺整个时间线
-        val ordinary = remember(turn.tools) {
-            if (planIndex < 0) turn.tools else turn.tools.filterIndexed { i, _ -> i != planIndex }
-        }
-        val toggleOrdinary: (Int) -> Unit = { i ->
-            onToggleTool(if (planIndex in 0..i) i + 1 else i)
-        }
-        val shouldCollapseTools = ordinary.size >= 3
-        LaunchedEffect(turn.running) {
-            if (turn.running) toolsGroupExpanded = false
-        }
-        if (shouldCollapseTools) {
-            val toolsChevron by animateFloatAsState(
-                targetValue = if (toolsGroupExpanded) 270f else 90f,
-                animationSpec = CouiExpandSpec,
-                label = "toolsChevron",
-            )
-            val anyToolFailed = remember(ordinary) { ordinary.any { it.failed } }
-            val anyToolRunning = remember(ordinary) { ordinary.any { it.running } }
-            ToolsGroupCard {
-                com.itos.coui.layout.Item(
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            // 状态前缀：失败 ! / 运行中 ● / 全成功 ✓（成功不上色，只给弱化符号）
-                            // 固定 20dp 槽 + 12dp 间距，和下面工具卡的「图标 + 间距」同宽，
-                            // 标题文字左缘才跟卡片里的标题对齐
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(20.dp),
-                            ) {
-                                Text(
-                                    text = when {
-                                        anyToolFailed -> "!"
-                                        anyToolRunning -> "●"
-                                        else -> "✓"
-                                    },
-                                    kind = CouiTextKind.GroupFooter,
-                                    color = when {
-                                        anyToolFailed -> CouiDestructive
-                                        anyToolRunning -> cs.accent
-                                        else -> cs.onSurfaceVariant.copy(alpha = 0.6f)
-                                    },
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = "已执行 ${ordinary.size} 步",
-                                kind = CouiTextKind.ItemTitle,
-                                color = cs.onSurface,
-                            )
-                        }
-                    },
-                    trailing = {
-                        Icon(
-                            imageVector = CouiIcons.Outlined.Next,
-                            contentDescription = if (toolsGroupExpanded) "收起执行轨迹" else "展开执行轨迹",
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .graphicsLayer { rotationZ = toolsChevron },
-                        )
-                    },
-                    onClick = { toolsGroupExpanded = !toolsGroupExpanded },
-                )
-                AnimatedVisibility(
-                    visible = toolsGroupExpanded,
-                    enter = expandVertically(CouiExpandSpecSize) + fadeIn(CouiExpandSpec),
-                    exit = shrinkVertically(CouiExpandSpecSize) + fadeOut(CouiExpandSpec),
-                ) {
-                    Column {
-                        com.itos.coui.layout.Divider()
-                        ToolTimelineItems(ordinary, onImageClick, onCopyBlock, toggleOrdinary)
-                    }
-                }
-            }
-        } else if (ordinary.isNotEmpty()) {
-            ToolsGroupCard {
-                ToolTimelineItems(ordinary, onImageClick, onCopyBlock, toggleOrdinary)
-            }
-        }
-
         if (turn.text.isNotEmpty()) {
             if (turn.role == Role.Agent) {
                 if (errorInfo != null) {
@@ -863,4 +777,87 @@ internal fun rememberSampledText(text: String, intervalMs: Long): String {
         if (intervalMs <= 0L) sampled = text
     }
     return if (intervalMs <= 0L) text else sampled
+}
+
+@Composable
+internal fun ExecutionTrace(
+    tools: List<ToolCall>,
+    onImageClick: (String) -> Unit,
+    onCopyBlock: (String) -> Unit,
+    onToggleTool: (Int) -> Unit,
+) {
+    val indices = remember(tools) { tools.indices.filter { tools[it].planItems == null } }
+    if (indices.isEmpty()) return
+    val ordinary = remember(tools) { if (indices.size == tools.size) tools else indices.map { tools[it] } }
+    val toggleOrdinary: (Int) -> Unit = { onToggleTool(indices[it]) }
+    var toolsGroupExpanded by remember { mutableStateOf(false) }
+    val cs = CouiTheme.colorScheme
+    val toolsChevron by animateFloatAsState(
+        targetValue = if (toolsGroupExpanded) 270f else 90f,
+        animationSpec = CouiExpandSpec,
+        label = "toolsChevron",
+    )
+    val failures = ordinary.count { it.failed }
+    val anyToolFailed = failures > 0
+    val anyToolRunning = remember(ordinary) { ordinary.any { it.running } }
+    ToolsGroupCard(Modifier.padding(vertical = 4.dp)) {
+        com.itos.coui.layout.Item(
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 状态前缀：失败 ! / 运行中 ● / 全成功 ✓（成功不上色，只给弱化符号）
+                    // 固定 20dp 槽 + 12dp 间距，和下面工具卡的「图标 + 间距」同宽，
+                    // 标题文字左缘才跟卡片里的标题对齐
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(20.dp),
+                    ) {
+                        Text(
+                            text = when {
+                                anyToolFailed -> "!"
+                                anyToolRunning -> "●"
+                                else -> "✓"
+                            },
+                            kind = CouiTextKind.GroupFooter,
+                            color = when {
+                                anyToolFailed -> CouiDestructive
+                                anyToolRunning -> cs.accent
+                                else -> cs.onSurfaceVariant.copy(alpha = 0.6f)
+                            },
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "执行轨迹 · ${ordinary.size} 步",
+                        kind = CouiTextKind.ItemTitle,
+                        color = cs.onSurface,
+                    )
+                    if (anyToolFailed) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(text = "$failures 项失败", kind = CouiTextKind.GroupFooter, color = CouiDestructive)
+                    }
+                }
+            },
+            trailing = {
+                Icon(
+                    imageVector = CouiIcons.Outlined.Next,
+                    contentDescription = if (toolsGroupExpanded) "收起执行轨迹" else "展开执行轨迹",
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { rotationZ = toolsChevron },
+                )
+            },
+            onClick = { toolsGroupExpanded = !toolsGroupExpanded },
+        )
+        AnimatedVisibility(
+            visible = toolsGroupExpanded,
+            enter = expandVertically(CouiExpandSpecSize) + fadeIn(CouiExpandSpec),
+            exit = shrinkVertically(CouiExpandSpecSize) + fadeOut(CouiExpandSpec),
+        ) {
+            Column {
+                com.itos.coui.layout.Divider()
+                ToolTimelineItems(ordinary, onImageClick, onCopyBlock, toggleOrdinary)
+            }
+        }
+    }
 }

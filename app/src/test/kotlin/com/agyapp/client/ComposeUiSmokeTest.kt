@@ -34,6 +34,29 @@ class ComposeUiSmokeTest {
     val rule = createComposeRule()
 
     @Test
+    fun trace_collapsesAndKeepsOriginalIndices() {
+        val calls = androidx.compose.runtime.mutableStateOf(listOf(
+            ToolCall("update_plan", "", planItems = listOf(TaskItem("甲", "pending"))),
+            ToolCall("demo", "alpha", running = false, failed = true),
+        ))
+        var index = -1
+        rule.setContent {
+            CouiTheme(darkTheme = false) {
+                ExecutionTrace(calls.value, {}, {}) { index = it }
+            }
+        }
+        rule.onNodeWithText("1 项失败").assertIsDisplayed()
+        rule.onNodeWithText("alpha", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("执行轨迹 · 1 步").performClick()
+        rule.runOnIdle { calls.value = calls.value + ToolCall("other", "beta") }
+        rule.onNodeWithText("beta", substring = true).performClick()
+        rule.runOnIdle { assertEquals(2, index) }
+        rule.onNodeWithText("执行轨迹 · 2 步").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("beta", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun plan_updatesWhileCollapsed() {
         fun snapshot(status: String) = acpPlanItems(org.json.JSONObject(
             """{"sessionUpdate":"plan_update","plan":{"type":"items","entries":[{"content":"验收","status":"$status"}]}}"""
