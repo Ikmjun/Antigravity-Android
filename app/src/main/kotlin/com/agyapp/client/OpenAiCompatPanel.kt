@@ -131,6 +131,7 @@ internal fun OpenAiCompatPanel(s: AgySession, pad: PaddingValues, onDone: () -> 
         ProviderStore.setChosenModel(ctx, p.id, model)
         ProviderStore.setActiveProviderId(ctx, p.id)
         s.switchBackend(Backends.OPENAI_ID)
+        s.syncOpenAiProviderModels()
         toast("已切换到 ${p.name}")
         refresh++
     }
@@ -1035,6 +1036,9 @@ private fun ProviderConfigDialog(
                                     if (list.isNotEmpty()) {
                                         models = list
                                         ProviderStore.setCachedModels(ctx, p.id, list)
+                                        if (s.backendId == Backends.OPENAI_ID && ProviderStore.activeProviderId(ctx) == p.id) {
+                                            s.syncOpenAiProviderModels()
+                                        }
                                         statusOk = true
                                         statusMsg = "已拉取 ${list.size} 个模型"
                                     } else {

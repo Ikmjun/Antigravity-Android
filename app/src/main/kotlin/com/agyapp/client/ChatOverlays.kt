@@ -226,8 +226,10 @@ internal fun ChatOverlayHost(
                 }
             }
             LaunchedEffect(modelPickerState.value) {
-                // 模型表兜底（antigravity models）只对 agy 有效；其它后端的模型表来自 session/new
-                if (modelPickerState.value && s.models.size <= 1 && s.backendId == Backends.DEFAULT_ID) {
+                // 模型表兜底（antigravity models）只对 agy 有效；OpenAI 兼容后端同步当前提供商全量模型
+                if (modelPickerState.value && s.backendId == Backends.OPENAI_ID) {
+                    s.syncOpenAiProviderModels()
+                } else if (modelPickerState.value && s.models.size <= 1 && s.backendId == Backends.DEFAULT_ID) {
                     loadModelsAsync(false)
                 }
             }
@@ -237,12 +239,41 @@ internal fun ChatOverlayHost(
                     .filter { it.isNotBlank() }
                     .distinct(),
                 selectedModel = s.model,
+                provider = if (s.backendId == Backends.OPENAI_ID) s.activeProviderInfo else null,
                 orchestratorPlanner = s.orchestratorPlanner,
                 orchestratorExecutor = s.orchestratorExecutor,
                 agyExtras = s.backendId == Backends.DEFAULT_ID,
                 onRefresh = {
                     if (s.backendId == Backends.DEFAULT_ID) {
                         loadModelsAsync(true)
+                    } else if (s.backendId == Backends.OPENAI_ID) {
+                        val active = ProviderStore.activeProvider(ctx)
+                        if (active == null) {
+                            onToast("未选择模型提供商")
+                        } else {
+                            overlayScope.launch {
+                                val r = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val key = ProviderStore.apiKey(ctx, active.id)
+                                        fetchOpenAiModels(
+                                            s,
+                                            OpenAiConfig(active.baseUrl.trim(), key.trim(), s.model.trim(), active.protocol),
+                                        )
+                                    }
+                                }
+                                r.onSuccess { list ->
+                                    if (list.isNotEmpty()) {
+                                        ProviderStore.setCachedModels(ctx, active.id, list)
+                                        s.syncOpenAiProviderModels()
+                                        onToast("已拉取 ${list.size} 个模型")
+                                    } else {
+                                        onToast("接口未返回可用模型")
+                                    }
+                                }.onFailure { err ->
+                                    onToast("拉取失败：${err.message ?: "未知错误"}")
+                                }
+                            }
+                        }
                     } else {
                         // 非 agy 后端：重连一次并刷新当前会话的模型表（session/new 会带回 availableModels）
                         s.warmupAcp()

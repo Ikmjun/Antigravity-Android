@@ -738,6 +738,17 @@ fun AgyScreen(
                             modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
                             title = currentTitle,
                             modelName = modelLabel,
+                            modelIcon = if (s.backendId == Backends.OPENAI_ID) {
+                                {
+                                    ModelBrandIcon(
+                                        modelId = s.model,
+                                        size = 13.dp,
+                                        fallbackProvider = s.activeProviderInfo,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                             quotaText = s.quota,
                             dark = dark,
                             showTopMenu = showTopMenu,

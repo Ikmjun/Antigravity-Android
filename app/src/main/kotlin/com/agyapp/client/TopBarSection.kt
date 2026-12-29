@@ -68,6 +68,7 @@ internal fun ChatTopBarSection(
     modifier: Modifier = Modifier,
     title: String,
     modelName: String,
+    modelIcon: (@Composable () -> Unit)? = null,
     quotaText: String,
     dark: Boolean,
     showTopMenu: Boolean,
@@ -176,6 +177,7 @@ internal fun ChatTopBarSection(
                     SessionPill(
                         title = title,
                         modelName = modelName,
+                        modelIcon = modelIcon,
                         titleStyle = titleStyle,
                         dark = dark,
                         onClick = onOpenModelPicker,
@@ -203,6 +205,7 @@ internal fun ChatTopBarSection(
                     SessionPill(
                         title = title,
                         modelName = modelName,
+                        modelIcon = modelIcon,
                         titleStyle = titleStyle,
                         dark = dark,
                         onClick = onOpenModelPicker,
@@ -345,6 +348,7 @@ private fun ChatBarButton(
 private fun SessionPill(
     title: String,
     modelName: String,
+    modelIcon: (@Composable () -> Unit)? = null,
     titleStyle: androidx.compose.ui.text.TextStyle,
     dark: Boolean,
     onClick: () -> Unit,
@@ -365,8 +369,11 @@ private fun SessionPill(
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (modelIcon != null) {
+                    modelIcon()
+                }
                 Text(
                     text = modelName.ifBlank { "选择模型" },
                     kind = CouiTextKind.GroupFooter,

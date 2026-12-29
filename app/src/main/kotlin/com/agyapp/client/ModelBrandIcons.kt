@@ -1,24 +1,39 @@
 package com.agyapp.client
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import com.itos.coui.icon.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.shape.CouiShape
+import com.itos.coui.theme.CouiTheme
 
 /** 模型品牌归类：按模型 id / 家族名判断用哪个品牌图标。 */
 internal enum class ModelBrand { Gemini, Claude, Gpt, Orchestrator, Auto, Other }
@@ -32,6 +47,63 @@ internal fun modelBrand(id: String): ModelBrand {
         "claude" in low || "opus" in low || "sonnet" in low || "haiku" in low -> ModelBrand.Claude
         "gpt" in low || "o3" in low || "o4" in low || "codex" in low -> ModelBrand.Gpt
         else -> ModelBrand.Other
+    }
+}
+
+/** 根据模型 id 匹配内置提供商矢量图标资源（用于 OpenRouter / 硅基流动等聚合商下的国产与第三方模型）。 */
+internal fun modelProviderIconRes(id: String): Int {
+    val low = id.lowercase().trim()
+    return when {
+        "deepseek" in low -> R.drawable.ic_provider_deepseek
+        "qwen" in low || "qwq" in low -> R.drawable.ic_provider_dashscope
+        "kimi" in low || "moonshot" in low -> R.drawable.ic_provider_kimi
+        "mimo" in low -> R.drawable.ic_provider_mimo
+        "minimax" in low || "abab" in low -> R.drawable.ic_provider_minimax
+        "step-" in low || "stepfun" in low || low == "step" -> R.drawable.ic_provider_stepfun
+        "grok" in low || "xai" in low -> R.drawable.ic_provider_xai
+        "doubao" in low -> R.drawable.ic_provider_volcengine
+        "glm" in low || "chatglm" in low -> R.drawable.ic_provider_zhipu
+        "hunyuan" in low -> R.drawable.ic_provider_tencent
+        "ernie" in low -> R.drawable.ic_provider_qianfan
+        else -> 0
+    }
+}
+
+/** 提供商迷你图标（用于顶栏胶囊和模型选择器列表，自动适配深浅色）。 */
+@Composable
+internal fun ProviderMiniIcon(
+    provider: ProviderDef,
+    modifier: Modifier = Modifier,
+    size: Dp = 14.dp,
+) {
+    val dark = CouiTheme.colorScheme.background.luminance() < 0.5f
+    val brand = Color(provider.badgeColor.toInt())
+    val tint = if (brand.luminance() < 0.3f) (if (dark) Color.White else brand) else brand
+    if (provider.iconRes != 0) {
+        Image(
+            painter = painterResource(provider.iconRes),
+            contentDescription = provider.name,
+            modifier = modifier.size(size),
+            colorFilter = ColorFilter.tint(tint),
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(CouiShape((size.value * 0.3f).dp, 3f))
+                .background(tint),
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicText(
+                text = provider.badge.ifBlank { provider.name.take(1) }.take(1),
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = (size.value * 0.6f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                modifier = Modifier.wrapContentSize(Alignment.Center),
+            )
+        }
     }
 }
 
@@ -68,6 +140,7 @@ internal fun ModelBrandIcon(
     modelId: String,
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
+    fallbackProvider: ProviderDef? = null,
 ) {
     val brand = modelBrand(modelId)
     val box = modifier.size(size)
@@ -82,7 +155,31 @@ internal fun ModelBrandIcon(
             tint = Color(0xFF7C6CFF),
             modifier = box,
         )
-        ModelBrand.Other -> OtherMark(box)
+        ModelBrand.Other -> {
+            val iconRes = modelProviderIconRes(modelId)
+            when {
+                iconRes != 0 -> {
+                    val dark = CouiTheme.colorScheme.background.luminance() < 0.5f
+                    val tint = when (iconRes) {
+                        R.drawable.ic_provider_deepseek -> Color(0xFF4D6BFE)
+                        R.drawable.ic_provider_dashscope -> Color(0xFF615CED)
+                        R.drawable.ic_provider_minimax -> Color(0xFFE5484D)
+                        R.drawable.ic_provider_volcengine -> Color(0xFF3370FF)
+                        R.drawable.ic_provider_tencent -> Color(0xFF2B5FF0)
+                        R.drawable.ic_provider_qianfan -> Color(0xFF2468F2)
+                        else -> if (dark) Color.White else Color(0xFF1F1F1F)
+                    }
+                    Image(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        modifier = box,
+                        colorFilter = ColorFilter.tint(tint),
+                    )
+                }
+                fallbackProvider != null -> ProviderMiniIcon(fallbackProvider, modifier = modifier, size = size)
+                else -> OtherMark(box)
+            }
+        }
     }
 }
 

@@ -272,6 +272,9 @@ class AgySession(internal val context: Context) {
     /** 当前 AI 后端 id（见 Backends.kt）：agy 是默认；其它 ACP CLI 用同一套链路。 */
     var backendId by mutableStateOf(Backends.DEFAULT_ID)
         internal set
+    /** OpenAI 兼容后端下当前选中的模型提供商（供主页顶栏胶囊与模型选择器展示图标与全量模型）。 */
+    var activeProviderInfo by mutableStateOf<ProviderDef?>(null)
+        internal set
     val models = mutableStateListOf<String>()
     val modelDisplayNames = androidx.compose.runtime.mutableStateMapOf<String, String>()
     var pendingPerm by mutableStateOf<PermRequest?>(null)
@@ -483,6 +486,9 @@ class AgySession(internal val context: Context) {
                 Backends.OPENAI_ID -> Backends.openAiConfig(context).model
                 else -> ""
             }
+        }
+        if (backendId == Backends.OPENAI_ID) {
+            syncOpenAiProviderModels()
         }
         version = prefs.getString("cli_version", "") ?: ""
         splitMode = prefs.getBoolean("split_mode", true)
@@ -1286,9 +1292,42 @@ class AgySession(internal val context: Context) {
 
     // ---------- 其它 ----------
 
+    /** 同步当前选中的 OpenAI 兼容提供商信息与全量模型列表到主页模型表。 */
+    internal fun syncOpenAiProviderModels() {
+        if (backendId != Backends.OPENAI_ID) {
+            activeProviderInfo = null
+            return
+        }
+        val active = ProviderStore.activeProvider(context)
+        activeProviderInfo = active
+        val cfgModel = Backends.openAiConfig(context).model.trim()
+        val chosen = active?.let { ProviderStore.chosenModel(context, it.id).trim() }.orEmpty()
+        val list = buildList {
+            active?.let { addAll(ProviderStore.modelsFor(context, it.id)) }
+            if (cfgModel.isNotEmpty()) add(cfgModel)
+            if (chosen.isNotEmpty()) add(chosen)
+            if (model.isNotBlank()) add(model.trim())
+        }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        models.clear()
+        models.addAll(list)
+        val effective = chosen.ifEmpty { cfgModel }.ifEmpty { list.firstOrNull().orEmpty() }
+        if (effective.isNotEmpty() && model != effective) {
+            model = effective
+        }
+    }
+
     fun pickModel(id: String) {
         model = id
         rememberModelFor(backendId, id)
+        if (backendId == Backends.OPENAI_ID && id.isNotBlank()) {
+            val active = ProviderStore.activeProvider(context)
+            if (active != null) {
+                ProviderStore.setChosenModel(context, active.id, id)
+                activeProviderInfo = active
+            }
+            val cfg = Backends.openAiConfig(context)
+            Backends.saveOpenAiConfig(context, cfg.copy(model = id))
+        }
         val cid = currentId
         val cidx = if (cid != null) sessions.indexOfFirst { it.id == cid } else -1
         if (cidx >= 0) {
@@ -1570,8 +1609,9 @@ class AgySession(internal val context: Context) {
         modelDisplayNames.clear()
         model = savedModelFor(spec.id)
         if (spec.id == Backends.OPENAI_ID) {
-            val m = Backends.openAiConfig(context).model
-            if (m.isNotBlank()) { model = m; models.clear(); models.add(m) }
+            syncOpenAiProviderModels()
+        } else {
+            activeProviderInfo = null
         }
         // 额度按后端隔离：先清掉旧后端的，再读新后端上次的缓存（没有就是空），后台再刷新一次
         val cachedQuota = runCatching { QuotaStore.backendQuota(context, spec.id) }.getOrNull()

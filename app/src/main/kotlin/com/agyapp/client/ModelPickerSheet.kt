@@ -117,6 +117,7 @@ internal fun ModelPickerSheet(
     visible: androidx.compose.runtime.MutableState<Boolean>,
     models: List<String>,
     selectedModel: String,
+    provider: ProviderDef? = null,
     orchestratorPlanner: String = "",
     orchestratorExecutor: String = "",
     /** 是否是 agy 后端：只有 agy 才有「自动（Antigravity 推荐）」入口和 Orchestrator 双模型编排。 */
@@ -167,15 +168,30 @@ internal fun ModelPickerSheet(
         ) {
             // 顶部标题栏：左对齐标题 + 右侧刷新按钮
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                Modifier.fillMaxWidth().padding(bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = "选择模型与思考档位",
-                    kind = CouiTextKind.SheetTitle,
-                    color = cs.onSurface,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (provider != null) provider.name else "选择模型与思考档位",
+                        kind = CouiTextKind.SheetTitle,
+                        color = cs.onSurface,
+                    )
+                    if (provider != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            ProviderMiniIcon(provider, size = 13.dp)
+                            Text(
+                                text = "${provider.protocol.label} · ${models.size} 个模型",
+                                kind = CouiTextKind.GroupFooter,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "↻",
                     kind = CouiTextKind.SheetTitle,
@@ -187,6 +203,13 @@ internal fun ModelPickerSheet(
                 )
             }
 
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             // 1. 自动默认（Antigravity 推荐）——只有 agy 后端有
             val autoSelected = selectedModel.isBlank()
             val cardShape = CouiShape(16.dp, 3f)
@@ -235,7 +258,11 @@ internal fun ModelPickerSheet(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ModelBrandIcon(modelId = group.options.first().id, size = 20.dp)
+                        ModelBrandIcon(
+                            modelId = group.options.first().id,
+                            size = 20.dp,
+                            fallbackProvider = provider,
+                        )
                         Spacer(Modifier.width(10.dp))
                         Text(
                             text = group.title,
@@ -469,6 +496,7 @@ internal fun ModelPickerSheet(
                         )
                     }
                 }
+            }
             }
         }
     }
