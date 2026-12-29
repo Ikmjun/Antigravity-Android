@@ -260,7 +260,7 @@ internal fun buildCrossBackendHandoff(
     for ((_, block) in kept) {
         sb.append("\n").append(block).append("\n")
     }
-    sb.append("\n[跨后端上下文同步结束 · 下面是用户最新消息]")
+    sb.append("\n---\n[跨后端上下文同步结束 · 下面是用户最新消息]")
     return ContextHandoffResult(
         text = sb.toString().trim(),
         syncedTurns = kept.size,
