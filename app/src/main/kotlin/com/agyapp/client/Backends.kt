@@ -339,7 +339,7 @@ object Backends {
 
     // ---------- Linux 环境执行器 ----------
 
-    private const val LINUX_RUNNER_MARK = "# agyapp linux-acp-run v6"
+    private const val LINUX_RUNNER_MARK = "# agyapp linux-acp-run v7"
 
     /**
      * Linux 环境执行器：只在 agy 自己的独立 Linux 环境（Ubuntu 24.04 ARM64，
@@ -368,7 +368,7 @@ if [ ! -x "${'$'}R/usr/bin/env" ]; then
   exit 127
 fi
 isMounted() { grep -q " ${'$'}1 " /proc/mounts; }
-mkdir -p "${'$'}R/dev" "${'$'}R/dev/pts" "${'$'}R/proc" "${'$'}R/sys" "${'$'}R/workspace" "${'$'}R/sdcard" "${'$'}R/system" "${'$'}R/apex" "${'$'}R/linkerconfig" "${'$'}R/vendor" "${'$'}R/system_ext" "${'$'}R/product" "${'$'}R/usr/local/lib/agyapp" "${'$'}R/usr/local/lib/agyapp/host" "${'$'}R/usr/local/bin" "${'$'}R/root/.agyapp-backends/${'$'}H" "${'$'}R/tmp/agyapp"
+mkdir -p "${'$'}R/dev" "${'$'}R/dev/pts" "${'$'}R/proc" "${'$'}R/sys" "${'$'}R/workspace" "${'$'}R/sdcard" "${'$'}R/data" "${'$'}R/system" "${'$'}R/apex" "${'$'}R/linkerconfig" "${'$'}R/vendor" "${'$'}R/system_ext" "${'$'}R/product" "${'$'}R/usr/local/lib/agyapp" "${'$'}R/usr/local/lib/agyapp/host" "${'$'}R/usr/local/bin" "${'$'}R/root/.agyapp-backends/${'$'}H" "${'$'}R/tmp/agyapp"
 isMounted "${'$'}R/dev"     || mount --bind /dev "${'$'}R/dev" 2>/dev/null
 # 旧版只用 --bind /dev，带不进 /dev/binderfs，chroot 里的 am/input/dumpsys 连不上系统服务；缺 binderfs 就换 --rbind 重挂。
 [ -e "${'$'}R/dev/binderfs/binder" ] || mount --rbind /dev "${'$'}R/dev" 2>/dev/null
@@ -380,6 +380,7 @@ isMounted "${'$'}R/proc"    || mount -t proc proc "${'$'}R/proc" 2>/dev/null
 isMounted "${'$'}R/sys"     || mount -t sysfs sysfs "${'$'}R/sys" 2>/dev/null
 isMounted "${'$'}R/workspace" || mount --bind /data/local/tmp/agy/linux/workspace "${'$'}R/workspace" 2>/dev/null
 isMounted "${'$'}R/sdcard"  || mount --bind /storage/emulated/0 "${'$'}R/sdcard" 2>/dev/null
+isMounted "${'$'}R/data" || mount --bind /data "${'$'}R/data" 2>/dev/null
 # 手机本体能力：chroot 里也能执行 Android 的 am / input / dumpsys / wm / getprop / screencap（phone-ctl 依赖它们）
 isMounted "${'$'}R/system" || mount --rbind /system "${'$'}R/system" 2>/dev/null
 [ -e "${'$'}R/system/bin/app_process64" ] || mount --rbind /system "${'$'}R/system" 2>/dev/null
@@ -605,6 +606,7 @@ exec chroot "${'$'}R" /usr/bin/env -i HOME="/root/.agyapp-backends/${'$'}H" TERM
             p.startsWith("/storage/self/primary/") -> p.removePrefix("/storage/self/primary")
             p == "/sdcard" || p.startsWith("/sdcard/") -> return p
             p == "/workspace" || p.startsWith("/workspace/") -> return p
+            p == "/data" || p.startsWith("/data/") -> return p
             else -> return "/workspace"
         }
         return if (rel.isEmpty()) "/sdcard" else "/sdcard$rel"
