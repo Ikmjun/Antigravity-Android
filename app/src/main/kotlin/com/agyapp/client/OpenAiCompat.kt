@@ -122,7 +122,8 @@ internal val OPENAI_TOOLS_JSON: JSONArray = JSONArray(
       {"type":"function","function":{"name":"grep_files","description":"在目录中递归搜索文本内容，返回「路径:行号: 内容」，最多 50 行。","parameters":{"type":"object","properties":{"pattern":{"type":"string","description":"要搜索的文本（字面量）"},"path":{"type":"string","description":"搜索目录，默认 ."},"glob":{"type":"string","description":"可选，只搜匹配的文件，如 *.kt"}},"required":["pattern"]}}},
       {"type":"function","function":{"name":"glob_files","description":"按文件名模式递归查找文件，最多 80 个。","parameters":{"type":"object","properties":{"pattern":{"type":"string","description":"文件名模式，如 *.json"},"path":{"type":"string","description":"搜索根目录，默认 ."}},"required":["pattern"]}}},
       {"type":"function","function":{"name":"terminal_job","description":"管理后台长任务（编译、下载、服务等）。start 启动并返回 id；read 查看最近输出与存活状态；stop 结束；list 列出全部任务。","parameters":{"type":"object","properties":{"action":{"type":"string","description":"start / read / stop / list"},"cmd":{"type":"string","description":"action=start 时要执行的命令"},"id":{"type":"string","description":"action=read/stop 时的任务 id"}},"required":["action"]}}},
-      {"type":"function","function":{"name":"read_image","description":"读取一张图片并回传给模型查看（图片以 base64 附在下一条用户消息里）。可以传本地路径，也可以传图片 URL 自动下载。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"图片文件绝对路径（jpg/png/webp/gif）"},"url":{"type":"string","description":"可选，网络图片 URL（与 path 二选一）"}},"required":[]}}}
+      {"type":"function","function":{"name":"read_image","description":"读取一张图片并回传给模型查看（图片以 base64 附在下一条用户消息里）。可以传本地路径，也可以传图片 URL 自动下载。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"图片文件绝对路径（jpg/png/webp/gif）"},"url":{"type":"string","description":"可选，网络图片 URL（与 path 二选一）"}},"required":[]}}},
+      {"type":"function","function":{"name":"update_plan","description":"更新任务清单：把多步骤任务的步骤与进度写下来，聊天界面会显示为「任务清单」卡片；开始、推进、完成某一步时再次调用更新。","parameters":{"type":"object","properties":{"plan":{"type":"array","items":{"type":"object","properties":{"step":{"type":"string","description":"步骤内容"},"status":{"type":"string","enum":["pending","in_progress","completed"],"description":"状态"}},"required":["step","status"]}}},"required":["plan"]}}}
     ]""",
 ).apply { put(SubagentRunner.toolJson()) }
 
@@ -446,6 +447,7 @@ internal fun executeToolDirect(name: String, argsJson: String, workHost: String 
                 }
             }
         }
+        "update_plan" -> "已更新任务清单"
         else -> fail("未知工具：$name")
     }
 }
@@ -582,6 +584,8 @@ private fun AgySession.executeToolBatch(
         }
         val out = if (blocked != null) {
             blocked
+        } else if (name == "update_plan") {
+            executeOpenAiTool(name, args, workHost)
         } else {
             val perm = runCatching { effectivePermission(sessionOf(sessionId)) }.getOrNull()
             if (LocalMcpServer.shouldApproveTool(perm, name)) {

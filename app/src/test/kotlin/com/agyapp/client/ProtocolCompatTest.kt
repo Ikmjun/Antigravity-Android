@@ -269,7 +269,7 @@ class ProtocolCompatTest {
         val arr = protoToolsJson(ProviderProtocol.Gemini)
         val decls = arr.optJSONObject(0)?.optJSONArray("functionDeclarations")
         assertNotNull(decls)
-        assertEquals(12, decls?.length())
+        assertEquals(13, decls?.length())
         assertEquals("run_command", decls?.optJSONObject(0)?.optString("name"))
         assertNotNull(decls?.optJSONObject(0)?.optJSONObject("parameters"))
     }

@@ -52,7 +52,7 @@ internal fun filterToolsByName(tools: JSONArray, allowed: Set<String>): JSONArra
  *  联网检索与看图走全能模式或规划阶段（READONLY_PLANNER_TOOLS）即可。 */
 internal val DEV_WORK_TOOLS = setOf(
     "run_command", "read_file", "write_file", "edit_file", "grep_files",
-    "glob_files", "list_directory", "terminal_job", "subagent",
+    "glob_files", "list_directory", "terminal_job", "subagent", "update_plan",
 )
 
 /** 纯函数：按工作模式过滤工具（tools 为 Chat 格式）。 */
@@ -65,6 +65,7 @@ internal fun filterToolsForWorkMode(tools: JSONArray, mode: WorkMode): JSONArray
 /** 规划阶段只读工具集合。 */
 internal val READONLY_PLANNER_TOOLS = setOf(
     "read_file", "fetch_url", "read_image", "web_search", "grep_files", "glob_files", "list_directory",
+    "update_plan",
 )
 
 internal const val HANDOFF_TOOL_NAME = "handoff_to_executor"

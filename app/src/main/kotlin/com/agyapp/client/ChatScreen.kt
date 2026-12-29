@@ -800,31 +800,6 @@ fun AgyScreen(
                                 }
                             }
                         }
-                        // DEMO：任务清单卡片预览（截图用，可删）
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(cs.background)
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            ToolCard(
-                                call = ToolCall(
-                                    name = "update_plan",
-                                    detail = "",
-                                    expanded = true,
-                                    planItems = listOf(
-                                        TaskItem("核对 git 状态与最新提交", "completed"),
-                                        TaskItem("跑单测，0 失败", "completed"),
-                                        TaskItem("编译主版 dev 包", "in_progress"),
-                                        TaskItem("本地 commit（不 push）", "pending"),
-                                        TaskItem("后台延迟安装并汇报", "pending"),
-                                    ),
-                                ),
-                                onImageClick = {},
-                                onCopy = {},
-                                onToggle = {},
-                            )
-                        }
                         SubagentActivityPanel(sessionId = s.currentId)
                         // #200：derivedStateOf 收敛输入框变化，只有这些结果真的变了才重组底栏
                         val hasInput by remember {
