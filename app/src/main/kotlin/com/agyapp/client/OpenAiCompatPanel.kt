@@ -58,9 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.chip.Chip
-import com.itos.coui.chip.ChipTabRow
 import com.itos.coui.chip.CouiChipDefaults
-import com.itos.coui.chip.CouiChipTabItem
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.icon.Icon
@@ -1243,35 +1241,25 @@ private fun ProviderConfigDialog(
                                 color = if (effectiveMaxTokens > 0) cs.accent else cs.onSurfaceVariant,
                             )
                         }
-                        if (Build.VERSION.SDK_INT >= 34) {
-                            ChipTabRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                items = tokenPresets.mapIndexed { idx, (label, _) -> CouiChipTabItem(idx, label) },
-                                selectedKey = selectedTokenPreset,
-                                onSelectedKeyChange = { selectedTokenPreset = it as Int },
-                                dark = isDark,
-                                selectedColor = cs.accent,
-                                selectedContentColor = Color.White,
-                            )
-                        } else {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                tokenPresets.forEachIndexed { idx, (label, _) ->
-                                    val active = selectedTokenPreset == idx
-                                    Chip(
-                                        colors = if (active) accentChipColors else CouiChipDefaults.colors(isDark),
-                                        onClick = { selectedTokenPreset = idx },
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            kind = CouiTextKind.Chip,
-                                            color = if (active) cs.accent else cs.onSurface,
-                                        )
-                                    }
+                        // Dialog 内没有提供 LocalCouiBackdrop，不能直接放需要 backdrop 的 ChipTabRow（否则 checkNotNull 闪退）；
+                        // 这里直接用原生 COUI Chip 胶囊行，自带按压回弹与深浅色主题。
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            tokenPresets.forEachIndexed { idx, (label, _) ->
+                                val active = selectedTokenPreset == idx
+                                Chip(
+                                    colors = if (active) accentChipColors else CouiChipDefaults.colors(isDark),
+                                    onClick = { selectedTokenPreset = idx },
+                                ) {
+                                    Text(
+                                        text = label,
+                                        kind = CouiTextKind.Chip,
+                                        color = if (active) cs.accent else cs.onSurface,
+                                    )
                                 }
                             }
                         }
