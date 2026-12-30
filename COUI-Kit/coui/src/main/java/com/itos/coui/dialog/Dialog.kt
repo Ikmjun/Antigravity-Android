@@ -80,7 +80,7 @@ fun Dialog(
     shape: Shape = CouiDialogDefaults.shape,
     cornerRadius: Dp = Dp.Unspecified,
     material: CouiDialogMaterial? = if (
-        CouiDialogDefaults.isMaterialSupported() && (backdrop ?: LocalCouiMenuBackdrop.current) != null
+        CouiDialogDefaults.isMaterialSupported() && LocalCouiMenuBackdrop.current != null
     ) CouiDialogDefaults.material(dark) else null,
     backdrop: CouiBackdrop? = null,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
@@ -118,7 +118,7 @@ fun Dialog(
     shape: Shape = CouiDialogDefaults.shape,
     cornerRadius: Dp = Dp.Unspecified,
     material: CouiDialogMaterial? = if (
-        CouiDialogDefaults.isMaterialSupported() && (backdrop ?: LocalCouiMenuBackdrop.current) != null
+        CouiDialogDefaults.isMaterialSupported() && LocalCouiMenuBackdrop.current != null
     ) CouiDialogDefaults.material(dark) else null,
     backdrop: CouiBackdrop? = null,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),

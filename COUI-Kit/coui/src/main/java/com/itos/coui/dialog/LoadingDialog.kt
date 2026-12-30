@@ -68,7 +68,7 @@ fun LoadingDialog(
     dark: Boolean = CouiTheme.isDark,
     colors: CouiDialogColors = CouiDialogDefaults.themeColors(dark),
     material: CouiDialogMaterial? = if (
-        CouiDialogDefaults.isMaterialSupported() && (backdrop ?: LocalCouiMenuBackdrop.current) != null
+        CouiDialogDefaults.isMaterialSupported() && LocalCouiMenuBackdrop.current != null
     ) CouiDialogDefaults.material(dark) else null,
     backdrop: CouiBackdrop? = null,
     dismissOnClickOutside: Boolean = false,

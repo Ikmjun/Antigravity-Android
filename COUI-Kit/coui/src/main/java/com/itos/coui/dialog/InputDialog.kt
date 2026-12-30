@@ -50,7 +50,7 @@ fun InputDialog(
     placement: CouiDialogPlacement = CouiDialogPlacement.Bottom,
     colors: CouiDialogColors = CouiDialogDefaults.themeColors(dark),
     material: CouiDialogMaterial? = if (
-        CouiDialogDefaults.isMaterialSupported() && (backdrop ?: LocalCouiMenuBackdrop.current) != null
+        CouiDialogDefaults.isMaterialSupported() && LocalCouiMenuBackdrop.current != null
     ) CouiDialogDefaults.material(dark) else null,
     backdrop: CouiBackdrop? = null,
     autoFocus: Boolean = true,
