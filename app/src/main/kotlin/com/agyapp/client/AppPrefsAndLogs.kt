@@ -114,6 +114,8 @@ object PromptTemplateStore {
         PromptTemplate("tpl_battery", "battery", "查本机电量", "帮我查看本机当前电量、昨日耗电排行和后台异常耗电情况。"),
     )
 
+    fun defaultTemplates(): List<PromptTemplate> = defaults
+
     fun load(ctx: Context): List<PromptTemplate> {
         val file = File(ctx.filesDir, FILE_NAME)
         if (!file.exists()) return defaults
