@@ -46,11 +46,42 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
+import org.json.JSONArray
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val MEMORY_PRESET_TAGS = listOf("个人偏好", "设备环境", "项目规范", "常用路径", "其他")
+private const val MEMORY_CUSTOM_TAGS_KEY = "memory_custom_tags"
+private val MEMORY_PRESET_TAGS = listOf("个人偏好")
 private val MEMORY_BUDGET_PRESETS = listOf(4_000 to "4K", 8_000 to "8K", 16_000 to "16K", 32_000 to "32K")
+
+private fun loadMemoryCustomTags(ctx: Context): List<String> = runCatching {
+    val raw = ctx.getSharedPreferences("agy", 0).getString(MEMORY_CUSTOM_TAGS_KEY, null).orEmpty()
+    if (raw.isBlank()) return emptyList()
+    val arr = JSONArray(raw)
+    buildList {
+        for (i in 0 until arr.length()) {
+            val t = arr.optString(i).trim()
+            if (t.isNotEmpty() && t !in MEMORY_PRESET_TAGS && t != "未分类") add(t)
+        }
+    }.distinct()
+}.getOrDefault(emptyList())
+
+private fun saveMemoryCustomTags(ctx: Context, tags: List<String>) {
+    val arr = JSONArray()
+    tags.map { it.trim() }.filter { it.isNotEmpty() && it !in MEMORY_PRESET_TAGS && it != "未分类" }.distinct()
+        .forEach { arr.put(it) }
+    ctx.getSharedPreferences("agy", 0).edit().putString(MEMORY_CUSTOM_TAGS_KEY, arr.toString()).apply()
+}
+
+private fun allMemoryTags(ctx: Context, memories: List<MemoryItem>, extra: String? = null): List<String> = buildList {
+    addAll(MEMORY_PRESET_TAGS)
+    addAll(loadMemoryCustomTags(ctx))
+    memories.forEach { mem ->
+        val (t, _) = parseMemoryTag(mem.content)
+        if (!t.isNullOrBlank()) add(t)
+    }
+    if (!extra.isNullOrBlank() && extra != "未分类") add(extra)
+}.distinct()
 
 /** 从一条记忆文本中解析 `[标签] 正文`，无标签时返回 `null to 原文`。 */
 private fun parseMemoryTag(raw: String): Pair<String?, String> {
@@ -434,6 +465,8 @@ internal fun MemoryPanelContent(
 
     editTarget?.let { (mem, initialTag, initialBody) ->
         MemoryEditDialog(
+            ctx = ctx,
+            existingMemories = s.memories,
             initialTag = if (initialTag == "未分类") MEMORY_PRESET_TAGS.first() else initialTag,
             initialBody = initialBody,
             onDismiss = { editTarget = null },
@@ -468,6 +501,8 @@ internal fun MemoryPanelContent(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemoryEditDialog(
+    ctx: Context,
+    existingMemories: List<MemoryItem>,
     initialTag: String,
     initialBody: String,
     onDismiss: () -> Unit,
@@ -476,8 +511,13 @@ private fun MemoryEditDialog(
 ) {
     val cs = CouiTheme.colorScheme
     val isDark = CouiTheme.isDark
+    var customTags by remember { mutableStateOf(loadMemoryCustomTags(ctx)) }
     var selectedTag by remember(initialTag, initialBody) { mutableStateOf(initialTag) }
     var body by remember(initialTag, initialBody) { mutableStateOf(initialBody) }
+    var showAddTag by remember { mutableStateOf(false) }
+    val tagChoices = remember(customTags, existingMemories, initialTag) {
+        allMemoryTags(ctx, existingMemories, initialTag)
+    }
     val accentChipColors = CouiChipDefaults.colors(isDark).copy(
         container = cs.controlAccent.copy(alpha = if (isDark) 0.20f else 0.10f),
         content = cs.accent,
@@ -506,7 +546,6 @@ private fun MemoryEditDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val tagChoices = (MEMORY_PRESET_TAGS + initialTag).distinct()
                 tagChoices.forEach { tag ->
                     val active = selectedTag == tag
                     Chip(
@@ -520,6 +559,24 @@ private fun MemoryEditDialog(
                             maxLines = 1,
                         )
                     }
+                }
+                Chip(
+                    onClick = { showAddTag = true },
+                    icon = {
+                        Icon(
+                            imageVector = CouiIcons.Outlined.Add,
+                            contentDescription = "添加分类",
+                            tint = cs.accent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    },
+                ) {
+                    Text(
+                        text = "添加分类",
+                        kind = CouiTextKind.Chip,
+                        color = cs.accent,
+                        maxLines = 1,
+                    )
                 }
             }
             UnderlinedTextField(
@@ -537,6 +594,63 @@ private fun MemoryEditDialog(
                 Button(style = CouiButtonStyle.Transparent, onClick = onDelete) {
                     Text(text = "删除此条", kind = CouiTextKind.Button, color = CouiDestructive)
                 }
+            }
+        }
+    }
+    if (showAddTag) {
+        AddMemoryTagDialog(
+            onDismiss = { showAddTag = false },
+            onAdd = { newTag ->
+                val next = (customTags + newTag).distinct()
+                saveMemoryCustomTags(ctx, next)
+                customTags = next
+                selectedTag = newTag
+                showAddTag = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddMemoryTagDialog(
+    onDismiss: () -> Unit,
+    onAdd: (String) -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    var tagDraft by remember { mutableStateOf("") }
+    val clean = tagDraft.trim().removeSurrounding("[", "]").trim()
+    val valid = clean.isNotEmpty() && clean.length <= 12 && !clean.contains(']')
+    Dialog(
+        onDismissRequest = onDismiss,
+        title = "添加分类标签",
+        dismissAction = CouiDialogAction("取消", onClick = onDismiss),
+        confirmAction = CouiDialogAction(
+            text = "添加",
+            style = CouiButtonStyle.Primary,
+            enabled = valid,
+            onClick = { onAdd(clean) },
+        ),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+        ) {
+            UnderlinedTextField(
+                value = tagDraft,
+                onValueChange = { if (it.length <= 12) tagDraft = it },
+                title = "分类名称",
+                placeholder = "例如 工作、学习、设备（最多 12 字）",
+                clearable = true,
+                contentPadding = PaddingValues(start = 0.dp, top = 8.dp, end = 0.dp, bottom = 10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (clean.contains(']')) {
+                Text(
+                    text = "分类名称不能包含方括号",
+                    kind = CouiTextKind.GroupFooter,
+                    color = CouiDestructive,
+                )
             }
         }
     }
@@ -671,8 +785,13 @@ internal fun MemoryAddScreen(
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
     val isDark = CouiTheme.isDark
+    var customTags by remember { mutableStateOf(loadMemoryCustomTags(ctx)) }
     var selectedTag by remember { mutableStateOf(MEMORY_PRESET_TAGS.first()) }
     var content by remember { mutableStateOf("") }
+    var showAddTag by remember { mutableStateOf(false) }
+    val tagChoices = remember(customTags, s.memories) {
+        allMemoryTags(ctx, s.memories)
+    }
     val accentChipColors = CouiChipDefaults.colors(isDark).copy(
         container = cs.controlAccent.copy(alpha = if (isDark) 0.20f else 0.10f),
         content = cs.accent,
@@ -682,7 +801,7 @@ internal fun MemoryAddScreen(
         item {
             Group(
                 title = "分类标签",
-                footer = "保存时自动加上 [$selectedTag] 前缀，便于按分类筛选。",
+                footer = "保存时自动加上 [$selectedTag] 前缀，便于按分类筛选；点击自定义标签后的 × 可移除。",
             ) {
                 FlowRow(
                     modifier = Modifier
@@ -691,19 +810,58 @@ internal fun MemoryAddScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    MEMORY_PRESET_TAGS.forEach { tag ->
+                    tagChoices.forEach { tag ->
                         val active = selectedTag == tag
+                        val isCustom = tag !in MEMORY_PRESET_TAGS && tag in customTags
                         Chip(
                             colors = if (active) accentChipColors else CouiChipDefaults.colors(isDark),
                             onClick = { selectedTag = tag },
                         ) {
-                            Text(
-                                text = tag,
-                                kind = CouiTextKind.Chip,
-                                color = if (active) cs.accent else cs.onSurface,
-                                maxLines = 1,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = tag,
+                                    kind = CouiTextKind.Chip,
+                                    color = if (active) cs.accent else cs.onSurface,
+                                    maxLines = 1,
+                                )
+                                if (isCustom) {
+                                    Icon(
+                                        imageVector = CouiIcons.Outlined.Close,
+                                        contentDescription = "删除分类 $tag",
+                                        tint = if (active) cs.accent else cs.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clickable {
+                                                val next = customTags.filterNot { it == tag }
+                                                saveMemoryCustomTags(ctx, next)
+                                                customTags = next
+                                                if (selectedTag == tag) selectedTag = MEMORY_PRESET_TAGS.first()
+                                            },
+                                    )
+                                }
+                            }
                         }
+                    }
+                    Chip(
+                        onClick = { showAddTag = true },
+                        icon = {
+                            Icon(
+                                imageVector = CouiIcons.Outlined.Add,
+                                contentDescription = "添加分类",
+                                tint = cs.accent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = "添加分类",
+                            kind = CouiTextKind.Chip,
+                            color = cs.accent,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -752,5 +910,17 @@ internal fun MemoryAddScreen(
                 }
             }
         }
+    }
+    if (showAddTag) {
+        AddMemoryTagDialog(
+            onDismiss = { showAddTag = false },
+            onAdd = { newTag ->
+                val next = (customTags + newTag).distinct()
+                saveMemoryCustomTags(ctx, next)
+                customTags = next
+                selectedTag = newTag
+                showAddTag = false
+            },
+        )
     }
 }
