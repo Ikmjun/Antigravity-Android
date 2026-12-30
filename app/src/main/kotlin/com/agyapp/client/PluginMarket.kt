@@ -1,11 +1,14 @@
 package com.agyapp.client
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URL
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
@@ -37,12 +40,23 @@ internal data class MarketplacePlugin(
     val homepage: String = "",
     /** 官方给的推荐用法：让用户装之前就知道它能干什么 */
     val suggestedPrompts: List<String> = emptyList(),
+    /** 自建/远程市场源开启严格 SHA256 校验（不一致或缺失直接拒绝安装）。 */
+    val strictSha256: Boolean = false,
 ) {
     val id: String get() = "$marketplace/$name"
 
-    /** 电脑端的分组：Google Workspace 单独成组，其余按 category 或官方/合作方归类。 */
+    /** 装前可用性分级，让新用户一眼看清能不能直接用。 */
+    val readiness: PluginReadiness get() = when {
+        PluginNet.restrictedReason(name) != null -> PluginReadiness.NeedsOAuthSetup
+        marketplace == CURATED_MARKET_LABEL || name in READY_BUILTIN_PLUGINS -> PluginReadiness.Ready
+        else -> PluginReadiness.NeedsAccount
+    }
+
+    /** 电脑端的分组：受限插件沉底单列；其余按 Google Workspace / category / 来源归类。 */
     val group: String get() {
+        if (PluginNet.restrictedReason(name) != null) return RESTRICTED_GROUP_LABEL
         if (name in GOOGLE_WORKSPACE) return "Google Workspace"
+        if (marketplace == CURATED_MARKET_LABEL) return "精选中文推荐"
         if (category.isNotBlank()) return category
         return if (marketplace == "官方") "Google 官方" else "合作方插件"
     }
@@ -80,11 +94,152 @@ internal data class MarketplacePlugin(
         } else if (isProprietary) {
             add("源码：未公开")
         }
-        add("网络访问：调用时需联网并授权 Google 账号")
+        if (strictSha256) {
+            add("安全校验：严格 SHA256（防包篡改）")
+        }
+        val restricted = PluginNet.restrictedReason(name)
+        when {
+            restricted != null ->
+                add("需要自建 OAuth：Google 默认拒绝官方客户端申请该权限（$restricted），授权会报 403；普通用户无需安装。")
+            marketplace == CURATED_MARKET_LABEL ->
+                add("使用方式：纯技能说明，无需登录账号，安装后立即可用")
+            readiness == PluginReadiness.Ready ->
+                add("使用方式：可直接使用；如为 Google 服务，按提示授权账号即可")
+            else ->
+                add("使用提示：可能需要登录 Antigravity 账号并在对应平台授权或配置凭据；请勿在对话正文粘贴明文密钥。")
+        }
     }
 
     private companion object {
         val GOOGLE_WORKSPACE = setOf("gmail", "gdocs", "gdrive", "gsheets", "gslides", "gcalendar")
+    }
+}
+
+internal const val DEFAULT_CURATED_MARKET_URL =
+    "https://raw.githubusercontent.com/Ikmjun/agyapp-marketplace/main/marketplace.json"
+internal const val CURATED_MARKET_LABEL = "精选"
+internal const val RESTRICTED_GROUP_LABEL = "需自建 OAuth（默认不推荐）"
+
+private val READY_BUILTIN_PLUGINS = setOf("gcalendar", "google-antigravity-sdk")
+
+/** 插件装前可用性分级。 */
+internal enum class PluginReadiness(val label: String) {
+    Ready("可直接使用"),
+    NeedsAccount("需账号/Key"),
+    NeedsOAuthSetup("需自建 OAuth"),
+}
+
+/** 市场源偏好（精选 GitHub 源开关 + 自定义 HTTPS 源列表）。 */
+internal object PluginMarketSources {
+    private const val PREFS = "agy"
+    private const val KEY_CURATED = "market_curated_enabled"
+    private const val KEY_CUSTOM = "market_custom_urls"
+
+    fun isCuratedEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_CURATED, true)
+
+    fun setCuratedEnabled(ctx: Context, enabled: Boolean) {
+        ctx.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY_CURATED, enabled).apply()
+    }
+
+    fun loadCustomUrls(ctx: Context): List<String> {
+        val raw = ctx.getSharedPreferences(PREFS, 0).getString(KEY_CUSTOM, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optString(i).trim().takeIf { it.startsWith("https://") }
+            }.distinct()
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomUrls(ctx: Context, urls: List<String>) {
+        val clean = urls.map { it.trim() }.filter { it.startsWith("https://") }.distinct()
+        val arr = JSONArray()
+        clean.forEach { arr.put(it) }
+        ctx.getSharedPreferences(PREFS, 0).edit().putString(KEY_CUSTOM, arr.toString()).apply()
+    }
+}
+
+/** 纯解析函数：将 marketplace.json 文本解析成插件列表。 */
+internal fun parseMarketplaceJson(
+    raw: String,
+    sourceLabel: String,
+    strictSha256: Boolean = false,
+): List<MarketplacePlugin> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+        val root = JSONObject(raw)
+        val arr = root.optJSONArray("plugins") ?: return@runCatching emptyList()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val src = o.optJSONObject("source") ?: continue
+                val url = src.optString("url")
+                if (url.isEmpty()) continue
+                add(
+                    MarketplacePlugin(
+                        name = o.optString("name"),
+                        displayName = o.optString("displayName").ifBlank { o.optString("name") },
+                        version = o.optString("version"),
+                        description = o.optString("description"),
+                        author = o.optString("author"),
+                        logo = o.optString("logo"),
+                        marketplace = sourceLabel,
+                        downloadUrl = url,
+                        sha256 = src.optString("sha256"),
+                        category = run {
+                            val c = o.opt("category")
+                            when (c) {
+                                is JSONArray -> c.optString(0)
+                                is String -> c
+                                else -> ""
+                            }
+                        },
+                        keywords = run {
+                            val kw = o.optJSONArray("keywords")
+                            if (kw == null) emptyList()
+                            else (0 until kw.length()).mapNotNull { k -> kw.optString(k).takeIf { it.isNotBlank() } }
+                        },
+                        license = o.optString("license"),
+                        repository = o.optString("repository"),
+                        homepage = o.optString("homepage"),
+                        suggestedPrompts = run {
+                            val sp = o.optJSONArray("suggestedPrompts")
+                            if (sp == null) emptyList()
+                            else (0 until sp.length()).mapNotNull { k -> sp.optString(k).takeIf { it.isNotBlank() } }
+                        },
+                        strictSha256 = strictSha256,
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+/** 校验结果：strict 模式下缺失或不匹配返回错误原因；非 strict 仅返回提示文案。 */
+internal sealed interface Sha256CheckResult {
+    data class Ok(val note: String = "") : Sha256CheckResult
+    data class Rejected(val reason: String) : Sha256CheckResult
+}
+
+internal fun verifyPluginSha256(
+    actualHex: String,
+    expectedHex: String,
+    strict: Boolean,
+): Sha256CheckResult {
+    val exp = expectedHex.trim()
+    if (exp.isEmpty()) {
+        return if (strict) Sha256CheckResult.Rejected("安全校验失败：市场清单缺少 SHA256 校验码")
+        else Sha256CheckResult.Ok("")
+    }
+    if (actualHex.equals(exp, ignoreCase = true)) {
+        return Sha256CheckResult.Ok("")
+    }
+    return if (strict) {
+        Sha256CheckResult.Rejected("安全校验失败：下载包 SHA256 与市场清单不一致，已阻止安装")
+    } else {
+        Sha256CheckResult.Ok("\n（提示：校验码与市场缓存不一致，已按最新包安装）")
     }
 }
 
@@ -93,6 +248,12 @@ internal object PluginMarket {
     private val HOME: String get() = RuntimeEnv.homeDir()
     private val marketDir: File get() = File("$HOME/.gemini/antigravity-cli/cache/marketplaces")
 
+    private fun remoteCacheDir(ctx: Context): File =
+        File(ctx.filesDir, "market_cache").apply { mkdirs() }
+
+    private fun cacheFileFor(ctx: Context, url: String): File =
+        File(remoteCacheDir(ctx), sha256(url.toByteArray()).take(16) + ".json")
+
     /** 市场名字 → 中文显示名 */
     private fun labelOf(dir: String) = when {
         dir.contains("official") -> "官方"
@@ -100,63 +261,86 @@ internal object PluginMarket {
         else -> dir
     }
 
-    /** 读本地缓存的市场清单。纯文件读取，不联网。 */
-    fun load(): List<MarketplacePlugin> {
-        if (!marketDir.isDirectory) return emptyList()
+    /** 读本地缓存（含远程 GitHub 市场缓存 + 运行时官方/合作方缓存）。纯文件读取，不联网。 */
+    fun load(ctx: Context? = null): List<MarketplacePlugin> {
         val out = ArrayList<MarketplacePlugin>()
-        marketDir.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
-            val json = File(dir, "marketplace.json")
-            if (!json.isFile) return@forEach
-            runCatching {
-                val root = JSONObject(json.readText())
-                val arr = root.optJSONArray("plugins") ?: return@runCatching
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val src = o.optJSONObject("source") ?: continue
-                    val url = src.optString("url")
-                    if (url.isEmpty()) continue
-                    out.add(
-                        MarketplacePlugin(
-                            name = o.optString("name"),
-                            displayName = o.optString("displayName").ifBlank { o.optString("name") },
-                            version = o.optString("version"),
-                            description = o.optString("description"),
-                            author = o.optString("author"),
-                            logo = o.optString("logo"),
-                            marketplace = labelOf(dir.name),
-                            downloadUrl = url,
-                            sha256 = src.optString("sha256"),
-                            category = run {
-                                val c = o.opt("category")
-                                when (c) {
-                                    is JSONArray -> c.optString(0)
-                                    is String -> c
-                                    else -> ""
-                                }
-                            },
-                            keywords = run {
-                                val kw = o.optJSONArray("keywords")
-                                if (kw == null) emptyList()
-                                else (0 until kw.length()).mapNotNull { k -> kw.optString(k).takeIf { it.isNotBlank() } }
-                            },
-                            license = o.optString("license"),
-                            repository = o.optString("repository"),
-                            homepage = o.optString("homepage"),
-                            suggestedPrompts = run {
-                                val sp = o.optJSONArray("suggestedPrompts")
-                                if (sp == null) emptyList()
-                                else (0 until sp.length()).mapNotNull { k -> sp.optString(k).takeIf { it.isNotBlank() } }
-                            },
-                        ),
-                    )
+        val seen = HashSet<String>()
+
+        // 1) 优先加载自建精选与自定义远程市场的本地缓存（严格 SHA256）
+        if (ctx != null) {
+            if (PluginMarketSources.isCuratedEnabled(ctx)) {
+                val f = cacheFileFor(ctx, DEFAULT_CURATED_MARKET_URL)
+                if (f.isFile) {
+                    parseMarketplaceJson(runCatching { f.readText() }.getOrDefault(""), CURATED_MARKET_LABEL, strictSha256 = true)
+                        .forEach { if (seen.add(it.id)) out.add(it) }
+                }
+            }
+            PluginMarketSources.loadCustomUrls(ctx).forEach { url ->
+                val f = cacheFileFor(ctx, url)
+                if (f.isFile) {
+                    val host = runCatching { URL(url).host.removePrefix("raw.") }.getOrDefault("自定义源")
+                    parseMarketplaceJson(runCatching { f.readText() }.getOrDefault(""), host, strictSha256 = true)
+                        .forEach { if (seen.add(it.id)) out.add(it) }
                 }
             }
         }
-        return out.sortedWith(compareBy({ it.marketplace != "官方" }, { it.displayName }))
+
+        // 2) 运行时自带的官方/合作方本地缓存（CDN 会原地更新包，保持非严格校验）
+        if (marketDir.isDirectory) {
+            marketDir.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+                val json = File(dir, "marketplace.json")
+                if (!json.isFile) return@forEach
+                val raw = runCatching { json.readText() }.getOrDefault("")
+                parseMarketplaceJson(raw, labelOf(dir.name), strictSha256 = false)
+                    .forEach { if (seen.add(it.id)) out.add(it) }
+            }
+        }
+
+        return out.sortedWith(
+            compareBy(
+                { it.readiness.ordinal },
+                {
+                    when (it.marketplace) {
+                        CURATED_MARKET_LABEL -> 0
+                        "官方" -> 1
+                        else -> 2
+                    }
+                },
+                { it.displayName },
+            ),
+        )
     }
 
+    /** 拉取远程 GitHub 市场清单并刷新本地缓存。返回 (成功数, 失败数, 更新后的全量列表)。 */
+    suspend fun refreshRemote(ctx: Context, proxyUrl: String = ""): Triple<Int, Int, List<MarketplacePlugin>> =
+        withContext(Dispatchers.IO) {
+            val urls = buildList {
+                if (PluginMarketSources.isCuratedEnabled(ctx)) add(DEFAULT_CURATED_MARKET_URL)
+                addAll(PluginMarketSources.loadCustomUrls(ctx))
+            }
+            var ok = 0
+            var fail = 0
+            for (url in urls) {
+                val bytes = download(url, proxyUrl)
+                if (bytes == null) {
+                    fail++
+                    continue
+                }
+                val text = bytes.toString(Charsets.UTF_8)
+                val parsed = parseMarketplaceJson(text, "check", strictSha256 = true)
+                if (parsed.isEmpty() && !text.contains("\"plugins\"")) {
+                    fail++
+                    continue
+                }
+                runCatching { cacheFileFor(ctx, url).writeText(text) }
+                    .onSuccess { ok++ }
+                    .onFailure { fail++ }
+            }
+            Triple(ok, fail, load(ctx))
+        }
+
     /**
-     * 安装：下载 → 校 sha256 → 解压到临时目录 → `plugin install <目录>`。
+     * 安装：下载 → 校 sha256（自建/自定义源强制校验）→ 解压到临时目录 → `plugin install <目录>`。
      * 返回人话结果，直接显示在 UI 上。
      */
     suspend fun install(
@@ -170,16 +354,13 @@ internal object PluginMarket {
         }
         try {
             onStage("下载中…")
-            val zip = File(work, "plugin.zip")
-            val bytes = download(plugin.downloadUrl)
+            val bytes = download(plugin.downloadUrl, s.proxyUrl)
                 ?: return@withContext "下载失败：拿不到文件（网络或地址失效）"
 
-            // 市场缓存是旧的，CDN 上的包会更新，sha256 经常对不上。
-            // 硬拦会让所有插件都装不了，所以只记录、不阻止；真正的安全边界是运行时自己的 plugin install。
-            val checksumNote = if (plugin.sha256.isNotBlank()) {
-                val actual = sha256(bytes)
-                if (actual.equals(plugin.sha256, ignoreCase = true)) "" else "\n（提示：校验码与市场缓存不一致，已按最新包安装）"
-            } else ""
+            val checksumNote = when (val check = verifyPluginSha256(sha256(bytes), plugin.sha256, plugin.strictSha256)) {
+                is Sha256CheckResult.Rejected -> return@withContext check.reason
+                is Sha256CheckResult.Ok -> check.note
+            }
 
             onStage("解压中…")
             val unpacked = File(work, "unpacked").apply { mkdirs() }
@@ -269,8 +450,21 @@ internal object PluginMarket {
         return null
     }
 
-    private fun download(url: String): ByteArray? = runCatching {
-        val conn = URL(url).openConnection() as HttpURLConnection
+    private fun openWithProxy(url: String, proxyUrl: String): HttpURLConnection {
+        val u = URL(url)
+        val proxy = proxyUrl.trim().takeIf { it.isNotEmpty() }?.let { raw ->
+            runCatching {
+                val pu = URL(if ("://" in raw) raw else "http://$raw")
+                val port = if (pu.port > 0) pu.port else if (pu.protocol == "https") 443 else 80
+                val type = if (pu.protocol.startsWith("socks", true)) Proxy.Type.SOCKS else Proxy.Type.HTTP
+                Proxy(type, InetSocketAddress(pu.host, port))
+            }.getOrNull()
+        }
+        return (if (proxy != null) u.openConnection(proxy) else u.openConnection()) as HttpURLConnection
+    }
+
+    private fun download(url: String, proxyUrl: String = ""): ByteArray? = runCatching {
+        val conn = openWithProxy(url, proxyUrl)
         conn.connectTimeout = 20_000
         conn.readTimeout = 60_000
         conn.instanceFollowRedirects = true

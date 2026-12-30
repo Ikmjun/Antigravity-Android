@@ -113,6 +113,11 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
     var tab by remember { mutableStateOf(0) } // 0 = 市场，1 = 已安装
     var selectedCategory by remember { mutableStateOf("全部") }
     var loading by remember { mutableStateOf(true) }
+    var refreshingSources by remember { mutableStateOf(false) }
+    var showSourcesDialog by remember { mutableStateOf(false) }
+    var curatedEnabled by remember { mutableStateOf(PluginMarketSources.isCuratedEnabled(ctx)) }
+    var customUrls by remember { mutableStateOf(PluginMarketSources.loadCustomUrls(ctx)) }
+    var newSourceUrl by remember { mutableStateOf("") }
     var installing by remember { mutableStateOf<String?>(null) }
     var stage by remember { mutableStateOf("") }
     var busyPlugin by remember { mutableStateOf<String?>(null) }
@@ -202,12 +207,34 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             .build()
     }
 
+    fun syncRemoteSources(showToast: Boolean = false) {
+        if (refreshingSources) return
+        refreshingSources = true
+        scope.launch {
+            val (ok, fail, updated) = PluginMarket.refreshRemote(ctx, s.proxyUrl)
+            post {
+                catalog = updated
+                refreshingSources = false
+                if (showToast) {
+                    toast(
+                        when {
+                            ok == 0 && fail == 0 -> "未启用远程市场源"
+                            fail == 0 -> "已更新 $ok 个远程市场源"
+                            else -> "已更新 $ok 个源，失败 $fail 个"
+                        },
+                    )
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
-            runCatching { PluginMarket.load() }.getOrDefault(emptyList())
+            runCatching { PluginMarket.load(ctx) }.getOrDefault(emptyList())
         }
         post { catalog = loaded; loading = false }
         reloadInstalled()
+        syncRemoteSources(showToast = false)
     }
 
     val catalogByName = remember(catalog) { catalog.associateBy { it.name } }
@@ -264,7 +291,19 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
     val groups = remember(byCategory, selectedCategory, q) {
         if (q.isNotEmpty() || selectedCategory == "全部") {
             byCategory.groupBy { it.group }.toList()
-                .sortedWith(compareBy({ if (it.first == "Google Workspace") 0 else 1 }, { it.first }))
+                .sortedWith(
+                    compareBy(
+                        {
+                            when (it.first) {
+                                "精选中文推荐" -> 0
+                                "Google Workspace" -> 1
+                                RESTRICTED_GROUP_LABEL -> 99
+                                else -> 2
+                            }
+                        },
+                        { it.first },
+                    ),
+                )
         } else {
             listOf(selectedCategory to byCategory)
         }
@@ -277,14 +316,11 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                 it.description.contains(q, true)
         }
     }
-    // 精选：按「当天日期」做种子的随机，同一天稳定、隔天换一个
+    // 精选推荐：优先从「可直接使用 + 开源 / 精选中文源」里挑，不再随机抽冷门合作方插件
     val featured = remember(catalog) {
-        if (catalog.isEmpty()) null
-        else {
-            val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
-                .format(java.util.Date()).toIntOrNull() ?: 0
-            catalog[java.util.Random(day.toLong()).nextInt(catalog.size)]
-        }
+        catalog.firstOrNull { it.marketplace == CURATED_MARKET_LABEL }
+            ?: catalog.firstOrNull { it.readiness == PluginReadiness.Ready && !it.isProprietary }
+            ?: catalog.firstOrNull { it.readiness != PluginReadiness.NeedsOAuthSetup }
     }
 
     SettingsLazyList(pad) {
@@ -300,7 +336,7 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             )
         }
 
-        // ── 搜索 ──
+        // ── 搜索 + 市场源入口 ──
         item {
             Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 UnderlinedTextField(
@@ -311,6 +347,35 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                     clearable = query.isNotEmpty(),
                     maxLines = 1,
                 )
+            }
+            if (tab == 0) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (refreshingSources) "正在同步 GitHub 市场…" else "含精选中文源（严格 SHA256 校验）",
+                        kind = CouiTextKind.GroupFooter,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text(
+                            text = if (refreshingSources) "同步中…" else "刷新",
+                            kind = CouiTextKind.ItemValue,
+                            color = if (refreshingSources) cs.onSurfaceVariant else cs.accent,
+                            modifier = Modifier.clickable(enabled = !refreshingSources) { syncRemoteSources(showToast = true) },
+                        )
+                        Text(
+                            text = "市场源",
+                            kind = CouiTextKind.ItemValue,
+                            color = cs.accent,
+                            modifier = Modifier.clickable { showSourcesDialog = true },
+                        )
+                    }
+                }
             }
         }
 
@@ -412,9 +477,12 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                         Spacer(Modifier.height(8.dp))
                         Group(
                             title = "${marketCategoryLabel(groupName)}（${plugins.size}）",
-                            footer = if (groupName == "Google Workspace") {
-                                "连接 Docs、Sheets、Slides、Drive 和 Calendar"
-                            } else null,
+                            footer = when (groupName) {
+                                "精选中文推荐" -> "来自 GitHub 开源仓库 Ikmjun/agyapp-marketplace，安装前强制校验 SHA256"
+                                "Google Workspace" -> "日历可直接使用；其余含受限权限的插件已归到「需自建 OAuth」"
+                                RESTRICTED_GROUP_LABEL -> "这些插件申请了 Google 受限权限，默认授权报 403；普通用户无需安装"
+                                else -> null
+                            },
                         ) {
                             plugins.forEachIndexed { idx, p ->
                                 if (idx > 0) Divider()
@@ -431,6 +499,25 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                             }
                         }
                     }
+                }
+            }
+            item(key = "safety_footer") {
+                Spacer(Modifier.height(8.dp))
+                Group(
+                    title = "安全提示",
+                    footer = "请勿在聊天正文粘贴 API Key 或密码；仅安装可信来源的插件与 MCP 服务。",
+                ) {
+                    Item(
+                        title = { Text(text = "管理自定义市场源", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+                        summary = {
+                            Text(
+                                text = "默认已接入 Ikmjun/agyapp-marketplace，可自由添加其他 GitHub marketplace.json 源",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                        },
+                        onClick = { showSourcesDialog = true },
+                    )
                 }
             }
         }
@@ -665,6 +752,99 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             onFinished = { msg -> toast(msg); reloadInstalled() },
         )
     }
+
+    // ── 市场源管理弹窗（默认 GitHub 精选源 + 自定义 HTTPS marketplace.json 源）──
+    if (showSourcesDialog) {
+        Dialog(
+            onDismissRequest = { showSourcesDialog = false },
+            title = "市场源管理",
+            confirmAction = CouiDialogAction(
+                text = "保存并刷新",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    val trimmed = newSourceUrl.trim()
+                    if (trimmed.isNotEmpty()) {
+                        if (!trimmed.startsWith("https://")) {
+                            toast("仅支持 https:// 开头的 marketplace.json 地址")
+                            return@CouiDialogAction
+                        }
+                        customUrls = (customUrls + trimmed).distinct()
+                        PluginMarketSources.saveCustomUrls(ctx, customUrls)
+                        newSourceUrl = ""
+                    }
+                    showSourcesDialog = false
+                    syncRemoteSources(showToast = true)
+                },
+            ),
+            dismissAction = CouiDialogAction("关闭", onClick = { showSourcesDialog = false }),
+        ) {
+            SettingsDialogBody {
+                Group(title = "内置精选市场") {
+                    Item(
+                        title = { Text(text = "Ikmjun/agyapp-marketplace", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                        summary = { Text(text = "GitHub 精选中文插件源（严格 SHA256 校验）", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                        trailing = {
+                            Switch(
+                                checked = curatedEnabled,
+                                onCheckedChange = { on ->
+                                    curatedEnabled = on
+                                    PluginMarketSources.setCuratedEnabled(ctx, on)
+                                    catalog = PluginMarket.load(ctx)
+                                },
+                            )
+                        },
+                        onClick = {
+                            val next = !curatedEnabled
+                            curatedEnabled = next
+                            PluginMarketSources.setCuratedEnabled(ctx, next)
+                            catalog = PluginMarket.load(ctx)
+                        },
+                    )
+                }
+                Group(
+                    title = "自定义市场源（${customUrls.size}）",
+                    footer = "填写 GitHub raw 或任意 HTTPS 的 marketplace.json 地址",
+                ) {
+                    customUrls.forEachIndexed { idx, url ->
+                        if (idx > 0) Divider()
+                        Item(
+                            title = {
+                                Text(
+                                    text = url.removePrefix("https://"),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            trailing = {
+                                Text(
+                                    text = "删除",
+                                    kind = CouiTextKind.ItemValue,
+                                    color = CouiDestructive,
+                                    modifier = Modifier.clickable {
+                                        customUrls = customUrls - url
+                                        PluginMarketSources.saveCustomUrls(ctx, customUrls)
+                                        catalog = PluginMarket.load(ctx)
+                                    },
+                                )
+                            },
+                        )
+                    }
+                    if (customUrls.isNotEmpty()) Divider()
+                    UnderlinedTextField(
+                        value = newSourceUrl,
+                        onValueChange = { newSourceUrl = it },
+                        placeholder = "https://raw.githubusercontent.com/.../marketplace.json",
+                        maxLines = 1,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /* ───────────────────────── 组件 ───────────────────────── */
@@ -808,13 +988,30 @@ private fun PluginMarketRow(
             }
         },
         title = {
-            Text(
-                text = plugin.displayName,
-                kind = CouiTextKind.ItemTitle,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = plugin.displayName,
+                    kind = CouiTextKind.ItemTitle,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(6.dp))
+                val (badgeColor, badgeText) = when (plugin.readiness) {
+                    PluginReadiness.Ready -> ThemeTokens.Success to plugin.readiness.label
+                    PluginReadiness.NeedsAccount -> cs.accent to plugin.readiness.label
+                    PluginReadiness.NeedsOAuthSetup -> CouiDestructive to plugin.readiness.label
+                }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(badgeColor.copy(alpha = 0.12f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                    Text(text = badgeText, kind = CouiTextKind.GroupFooter, color = badgeColor)
+                }
+            }
         },
         summary = {
             Text(

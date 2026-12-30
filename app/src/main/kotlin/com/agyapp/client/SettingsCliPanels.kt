@@ -154,6 +154,7 @@ fun PluginManagerPanel(s: AgySession) {
     var busyPlugin by remember { mutableStateOf<String?>(null) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var showInstallDialog by remember { mutableStateOf(false) }
+    var pendingZipInstall by remember { mutableStateOf<Pair<String, ByteArray>?>(null) }
     var detailTarget by remember { mutableStateOf<PluginEntry?>(null) }
     var uninstallTarget by remember { mutableStateOf<String?>(null) }
     var authPlugin by remember { mutableStateOf<String?>(null) }
@@ -242,11 +243,7 @@ fun PluginManagerPanel(s: AgySession) {
             statusMsg = "读取文件失败"
             toast("读取文件失败")
         } else {
-            s.installPluginZip(name, { bytes }) { msg ->
-                statusMsg = msg
-                toast(msg)
-                reload()
-            }
+            pendingZipInstall = name to bytes
         }
     }
 
@@ -492,6 +489,33 @@ fun PluginManagerPanel(s: AgySession) {
             dismissAction = CouiDialogAction(text = "取消", onClick = { uninstallTarget = null }),
         ) {
             Text(text = "确定卸载插件「$target」吗？", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
+        }
+    }
+
+    pendingZipInstall?.let { (zipName, zipBytes) ->
+        Dialog(
+            onDismissRequest = { pendingZipInstall = null },
+            title = "安全确认",
+            confirmAction = CouiDialogAction(
+                text = "继续安装",
+                style = CouiButtonStyle.Primary,
+                onClick = {
+                    pendingZipInstall = null
+                    statusMsg = "正在安装 $zipName…"
+                    s.installPluginZip(zipName, { zipBytes }) { msg ->
+                        statusMsg = msg
+                        toast(msg)
+                        reload()
+                    }
+                },
+            ),
+            dismissAction = CouiDialogAction(text = "取消", onClick = { pendingZipInstall = null }),
+        ) {
+            Text(
+                text = "即将安装本地插件包「$zipName」（${zipBytes.size / 1024} KB）。\n请仅安装你信任来源的插件，不明插件可能包含可执行脚本或读取工作区文件。",
+                kind = CouiTextKind.ItemSummary,
+                color = cs.onSurfaceVariant,
+            )
         }
     }
 
