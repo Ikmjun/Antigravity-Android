@@ -553,7 +553,7 @@ internal object LocalMcpServer {
         val params = req.optJSONObject("params") ?: JSONObject()
         if (planOnly && method == "tools/list") {
             val tool = JSONObject("""{
-                "name":"update_plan","description":"Update the live task checklist. Send the full plan on each change.",
+                "name":"update_plan","description":"更新实时任务清单卡片：每次状态变化提交完整 plan，step 步骤标题必须使用简短简体中文（与用户语言一致）。",
                 "annotations":{"readOnlyHint":true,"openWorldHint":false},
                 "inputSchema":{"type":"object","required":["plan"],"properties":{
                     "explanation":{"type":"string"},

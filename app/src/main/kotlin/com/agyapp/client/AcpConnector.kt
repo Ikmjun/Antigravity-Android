@@ -86,7 +86,7 @@ internal fun AgySession.runPrompt(session: Session, prompt: String, imageFiles: 
             }
             if (specId == "codex" && prompt.isNotEmpty()) {
                 arr.put(JSONObject().put("type", "text").put("text",
-                    "多步骤任务或用户要求任务清单时，请先调用 update_plan（可用 agy_plan 的同名工具），每步状态变化时重新提交完整 plan，结束时更新实际完成状态。简单问答无需清单。\n\n"))
+                    "多步骤任务或用户要求任务清单时，请先调用 update_plan（可用 agy_plan 的同名工具），每步状态变化时重新提交完整 plan，结束时更新实际完成状态；步骤标题一律使用简短简体中文。简单问答无需清单。\n\n"))
             }
             if (prompt.isNotEmpty()) arr.put(JSONObject().put("type", "text").put("text", prompt))
             for ((path, mimeType) in imageFiles) {

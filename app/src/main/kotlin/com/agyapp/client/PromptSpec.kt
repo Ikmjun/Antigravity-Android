@@ -31,7 +31,7 @@ internal object PromptPolicy {
         val chart = CHART_WORDS.any { low.contains(it) }
         val sb = StringBuilder()
         sb.append("[可视化] 需要直观展示时直接在回复正文用围栏输出（不写文件、不给链接、不调工具）：图表用 ```webview 高度 [标题] 围栏包 HTML（透明背景）；结构化内容用 ```ui 围栏输出 JSON（type/title/data，有 render_cards 工具时优先调工具）；结论卡 ```callout、对比 ```compare、来源 ```sources。")
-        sb.append("\n- 多步骤任务（3 步及以上）请调用 update_plan 维护任务清单（plan 数组，每项含 step 与 status：pending/in_progress/completed），开始、推进、完成时更新，界面会显示任务清单卡片。")
+        sb.append("\n- 多步骤任务（3 步及以上）请调用 update_plan 维护任务清单（plan 数组，每项含 step 与 status：pending/in_progress/completed），开始、推进、完成时更新，界面会显示任务清单卡片；步骤标题一律使用简短简体中文（与用户语言一致）。")
         if (time) sb.append("\n- ").append(TIMELINE_PREFERENCE)
         if (card) sb.append("\n- ").append(UI_CARD_RULES)
         if (chart) {
