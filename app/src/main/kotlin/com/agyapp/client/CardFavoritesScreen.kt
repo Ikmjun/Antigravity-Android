@@ -64,7 +64,10 @@ import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarButton
 
 @Composable
-internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit = {}) {
+internal fun CardFavoritesScreen(
+    onBack: () -> Unit,
+    onOpenEntry: (FavEntry) -> Unit = {},
+) {
     val cs = CouiTheme.colorScheme
     val ctx = LocalContext.current
     val overscroll = rememberCouiOverscrollEffect()
@@ -203,42 +206,35 @@ internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> 
                     } else {
                         Box {
                             CardTopAction(onClick = { backupMenu = true }) {
-                                Text(
-                                    text = "备份",
-                                    kind = CouiTextKind.ItemValue,
-                                    color = cs.onSurface,
+                                Icon(
+                                    imageVector = CouiIcons.Outlined.More,
+                                    contentDescription = "更多操作",
+                                    tint = Color.Unspecified,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                             if (backupMenu) {
+                                val menuItems = buildList {
+                                    if (entries.isNotEmpty()) add(CouiMenuItem("manage", "管理收藏"))
+                                    add(CouiMenuItem("export", "导出收藏（JSON）"))
+                                    add(CouiMenuItem("import", "导入收藏（JSON）"))
+                                }
                                 Menu(
                                     expanded = true,
                                     onDismissRequest = { backupMenu = false },
                                     anchor = backupAnchor,
-                                    items = listOf(
-                                        CouiMenuItem("export", "导出收藏（JSON）"),
-                                        CouiMenuItem("import", "导入收藏（JSON）"),
-                                    ),
+                                    items = menuItems,
                                     onItemClick = { clicked ->
                                         backupMenu = false
                                         when (clicked.value) {
+                                            "manage" -> {
+                                                manage = true
+                                                selected.clear()
+                                            }
                                             "export" -> exportLauncher.launch("card-favorites.json")
                                             "import" -> importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                         }
                                     },
-                                )
-                            }
-                        }
-                        if (entries.isNotEmpty()) {
-                            CardTopAction(
-                                onClick = {
-                                    manage = true
-                                    selected.clear()
-                                },
-                            ) {
-                                Text(
-                                    text = "管理",
-                                    kind = CouiTextKind.ItemValue,
-                                    color = cs.onSurface,
                                 )
                             }
                         }
@@ -352,7 +348,7 @@ internal fun CardFavoritesScreen(onBack: () -> Unit, onOpenSession: (String) -> 
                                     .clip(CircleShape)
                                     .clickable(enabled = manage || e.sessionId.isNotBlank()) {
                                         if (manage) toggleSelection()
-                                        else onOpenSession(e.sessionId)
+                                        else onOpenEntry(e)
                                     }
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,

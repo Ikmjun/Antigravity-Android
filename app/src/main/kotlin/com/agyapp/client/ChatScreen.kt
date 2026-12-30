@@ -27,7 +27,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -1181,17 +1183,32 @@ fun AgyScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     contentAlignment = Alignment.Center,
                                 ) {
+                                    val highlightAlpha by animateFloatAsState(
+                                        targetValue = if (highlightTurn == i) 1f else 0f,
+                                        animationSpec = if (highlightTurn == i) {
+                                            tween(CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing)
+                                        } else {
+                                            tween(420, easing = CouiMotion.BackEasing)
+                                        },
+                                        label = "turnHighlightAlpha",
+                                    )
+                                    val turnShape = com.itos.coui.shape.CouiShape(16.dp, 3f)
                                     Box(
                                         Modifier
                                             .fillMaxWidth()
                                             .widthIn(max = 720.dp)
                                             .background(
-                                                if (highlightTurn == i) {
-                                                    com.itos.coui.theme.CouiTheme.colorScheme.accent.copy(alpha = 0.12f)
-                                                } else {
-                                                    androidx.compose.ui.graphics.Color.Transparent
-                                                },
-                                                com.itos.coui.shape.CouiShape(16.dp, 3f),
+                                                com.itos.coui.theme.CouiTheme.colorScheme.accent.copy(alpha = 0.14f * highlightAlpha),
+                                                turnShape,
+                                            )
+                                            .then(
+                                                if (highlightAlpha > 0.01f) {
+                                                    Modifier.border(
+                                                        width = 1.5.dp,
+                                                        color = com.itos.coui.theme.CouiTheme.colorScheme.accent.copy(alpha = 0.65f * highlightAlpha),
+                                                        shape = turnShape,
+                                                    )
+                                                } else Modifier,
                                             ),
                                     ) {
                                         TurnRow(
@@ -1252,15 +1269,17 @@ fun AgyScreen(
                         }
                         LaunchedEffect(jumpTurn, s.currentId) {
                             val target = jumpTurn ?: return@LaunchedEffect
-                            // 等一帧让新会话的 item 完成测量，再滚到命中的那条
-                            delay(120)
+                            // 等 COUI 退出转场与列表测量启动后再平滑滚到目标卡片轮次
+                            delay(180)
                             val last = s.turns.lastIndex
-                            if (last >= 0) listState.scrollToItem(target.coerceIn(0, last))
+                            if (last >= 0) {
+                                listState.animateScrollToItem(target.coerceIn(0, last))
+                            }
                             highlightTurn = target
                             jumpTurn = null
                             // #195：协程被取消（切会话/再次跳转）也要清掉高亮
                             try {
-                                delay(1600)
+                                delay(2200)
                             } finally {
                                 highlightTurn = null
                             }
@@ -1362,10 +1381,20 @@ fun AgyScreen(
                     "terminal" -> TerminalScreen(onBack = { subPage = null })
                     "favcards" -> CardFavoritesScreen(
                         onBack = { subPage = null },
-                        onOpenSession = { sid ->
-                            if (sid.isNotBlank() && s.sessions.any { it.id == sid }) {
-                                s.select(sid)
+                        onOpenEntry = { entry ->
+                            val sid = entry.sessionId
+                            val targetSession = s.sessions.firstOrNull { it.id == sid }
+                            if (sid.isBlank() || targetSession == null) {
+                                showToast("原对话已不存在")
+                            } else {
+                                val targetIdx = findFavoriteTurnIndex(targetSession.turns, entry)
+                                if (sid != s.currentId) s.select(sid)
                                 subPage = null
+                                if (targetIdx != null) {
+                                    jumpTurn = targetIdx
+                                } else {
+                                    showToast("已打开原对话，未定位到原卡片")
+                                }
                             }
                         },
                     )

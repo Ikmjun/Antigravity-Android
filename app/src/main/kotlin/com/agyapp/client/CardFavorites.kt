@@ -21,6 +21,43 @@ internal data class FavEntry(
     val savedAt: Long,
 )
 
+/**
+ * 在目标会话的轮次中定位收藏卡片所在下标（兼容历史已收藏的老条目，无需重新收藏）。
+ * 优先匹配助手消息；按「原文完整包含 → 标题包含 → 首条有效特征行包含」逐级降级。
+ */
+internal fun findFavoriteTurnIndex(turns: List<Turn>, entry: FavEntry): Int? {
+    if (turns.isEmpty()) return null
+    val rawNeedle = (entry.card?.raw?.takeIf { it.isNotBlank() } ?: entry.mdText).trim()
+    val normRaw = rawNeedle.replace(Regex("\\s+"), " ")
+    val titleNeedle = entry.title.trim()
+    val snippetNeedle = rawNeedle.lineSequence()
+        .map { it.trim().trim('`', '#', '-', '*', '|', '@', ' ') }
+        .firstOrNull { it.length >= 6 && !it.startsWith("{") && !it.startsWith("}") }
+        .orEmpty()
+
+    fun matchIndex(candidates: List<Int>, predicate: (Turn) -> Boolean): Int? =
+        candidates.firstOrNull { predicate(turns[it]) }
+
+    val agentIndices = turns.indices.filter { turns[it].role == Role.Agent }
+    val allIndices = turns.indices.toList()
+
+    for (indices in listOf(agentIndices, allIndices)) {
+        if (rawNeedle.isNotEmpty()) {
+            matchIndex(indices) { t -> t.text.contains(rawNeedle) }?.let { return it }
+            if (normRaw.length >= 12) {
+                matchIndex(indices) { t -> t.text.replace(Regex("\\s+"), " ").contains(normRaw) }?.let { return it }
+            }
+        }
+        if (titleNeedle.length >= 2) {
+            matchIndex(indices) { t -> t.text.contains(titleNeedle) }?.let { return it }
+        }
+        if (snippetNeedle.isNotEmpty()) {
+            matchIndex(indices) { t -> t.text.contains(snippetNeedle) }?.let { return it }
+        }
+    }
+    return null
+}
+
 /** 已收藏的卡片：AI 卡片存 raw JSON，Markdown 块存围栏原文；另记来源会话。 */
 internal object CardFavorites {
     private const val FILE_NAME = "ai_card_favs.json"
