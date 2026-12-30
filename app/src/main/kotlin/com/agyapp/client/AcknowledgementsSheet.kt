@@ -56,7 +56,6 @@ internal fun AcknowledgementsSheet(visible: MutableState<Boolean>) {
         visible = visible,
         onDismissRequest = { visible.value = false },
         showDragHandle = true,
-        material = null,
         leadingButton = CouiSheetButton(label = "关闭", onClick = { visible.value = false }),
         titleContent = { Text(text = "致谢", kind = CouiTextKind.SheetTitle) },
     ) {

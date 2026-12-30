@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.DialogProperties
 import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.menu.LocalCouiMenuBackdrop
 import com.itos.coui.theme.CouiTheme
 
 private object LoadingDialogDefaults {
@@ -66,7 +67,9 @@ fun LoadingDialog(
     onDismissRequest: (() -> Unit)? = null,
     dark: Boolean = CouiTheme.isDark,
     colors: CouiDialogColors = CouiDialogDefaults.themeColors(dark),
-    material: CouiDialogMaterial? = null,
+    material: CouiDialogMaterial? = if (
+        CouiDialogDefaults.isMaterialSupported() && (backdrop ?: LocalCouiMenuBackdrop.current) != null
+    ) CouiDialogDefaults.material(dark) else null,
     backdrop: CouiBackdrop? = null,
     dismissOnClickOutside: Boolean = false,
     themeTint: Color = CouiTheme.materialTintFor(dark),

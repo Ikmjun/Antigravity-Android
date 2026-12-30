@@ -64,7 +64,6 @@ internal fun PermissionBottomSheet(
         visible = sheetVisible,
         sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.56f).coerceIn(320f, 520f).dp,
         showDragHandle = true,
-        material = null,
         titleContent = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(

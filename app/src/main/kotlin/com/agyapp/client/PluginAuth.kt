@@ -590,7 +590,6 @@ internal fun PluginAuthSheet(
         visible = visibleState,
         onDismissRequest = onDismiss,
         showDragHandle = true,
-        material = null,
         leadingButton = CouiSheetButton(label = "关闭", onClick = onDismiss),
         titleContent = { Text(text = "登录 $pluginName", kind = CouiTextKind.SheetTitle) },
     ) {

@@ -157,7 +157,6 @@ internal fun ModelPickerSheet(
         visible = visible,
         sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.72f).dp,
         showDragHandle = true,
-        material = null,
     ) {
         Column(
             Modifier

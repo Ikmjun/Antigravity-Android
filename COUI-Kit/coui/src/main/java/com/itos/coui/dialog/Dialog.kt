@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.menu.LocalCouiMenuBackdrop
 import com.itos.coui.button.ButtonContent
 import com.itos.coui.button.CouiButtonColors
 import com.itos.coui.button.CouiButtonDefaults
@@ -78,7 +79,9 @@ fun Dialog(
     colors: CouiDialogColors = CouiDialogDefaults.themeColors(dark),
     shape: Shape = CouiDialogDefaults.shape,
     cornerRadius: Dp = Dp.Unspecified,
-    material: CouiDialogMaterial? = null,
+    material: CouiDialogMaterial? = if (
+        CouiDialogDefaults.isMaterialSupported() && (backdrop ?: LocalCouiMenuBackdrop.current) != null
+    ) CouiDialogDefaults.material(dark) else null,
     backdrop: CouiBackdrop? = null,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
     visible: Boolean? = null,
@@ -114,7 +117,9 @@ fun Dialog(
     colors: CouiDialogColors = CouiDialogDefaults.themeColors(dark),
     shape: Shape = CouiDialogDefaults.shape,
     cornerRadius: Dp = Dp.Unspecified,
-    material: CouiDialogMaterial? = null,
+    material: CouiDialogMaterial? = if (
+        CouiDialogDefaults.isMaterialSupported() && (backdrop ?: LocalCouiMenuBackdrop.current) != null
+    ) CouiDialogDefaults.material(dark) else null,
     backdrop: CouiBackdrop? = null,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
     visible: Boolean? = null,

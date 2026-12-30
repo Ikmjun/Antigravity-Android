@@ -81,6 +81,7 @@ import com.itos.coui.layout.Footer
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
 import com.itos.coui.layout.Scaffold
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.slider.Slider
@@ -226,7 +227,9 @@ internal fun SettingsScreen(
         // COUI 大标题折叠：设置页用 LargeTopAppBar + 滚动连接，滚动时大标题收为小标题，
         // 正文顶部不再被 30sp 固定标题压住（此前用固定 TopAppBar 的 52dp 高度 + 30sp 标题导致遮挡）
         val appBarScroll = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+        ProvideCouiMenuBackdrop(isolateContent = false) { backdropMod ->
         Scaffold(
+            modifier = backdropMod,
             topBar = {
                 LargeTopAppBar(
                     useCouiBlur = true,
@@ -475,6 +478,7 @@ internal fun SettingsScreen(
             }
 
             SettingsDialogHost(s = s, ctx = ctx, state = dlg)
+        }
         }
     }
 }

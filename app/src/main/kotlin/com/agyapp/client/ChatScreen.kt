@@ -156,6 +156,7 @@ import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 
 @Composable
@@ -653,8 +654,9 @@ fun AgyScreen(
                     }
                 },
         ) {
-            // 页面整体的采样源：给「回到最新」按钮和顶部 toast 胶囊采背景
+            // 页面整体的采样源：给「回到最新」按钮、顶部 toast 胶囊、菜单、底部面板和弹窗统一采背景
             val pageBackdrop = rememberCouiBackdrop()
+            ProvideCouiMenuBackdrop(pageBackdrop) {
             // 抽屉可见性：控制底层抽屉面板与页面压暗层是否组合
             val drawerVisible by remember { derivedStateOf { drawerValue > 0.005f } }
             // 抽屉开着时按返回键应该先收起抽屉，而不是直接退出整个应用
@@ -1387,6 +1389,7 @@ fun AgyScreen(
                     }
                     else -> Unit
                 }
+            }
             }
         }
         }

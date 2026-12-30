@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.DialogProperties
 import com.itos.coui.R
 import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.menu.LocalCouiMenuBackdrop
 import com.itos.coui.textfield.CouiTextFieldDefaults
 import com.itos.coui.textfield.UnderlinedTextFieldStateCore
 import com.itos.coui.theme.CouiTheme
@@ -48,7 +49,9 @@ fun InputDialog(
     dismissAction: CouiDialogAction? = null,
     placement: CouiDialogPlacement = CouiDialogPlacement.Bottom,
     colors: CouiDialogColors = CouiDialogDefaults.themeColors(dark),
-    material: CouiDialogMaterial? = null,
+    material: CouiDialogMaterial? = if (
+        CouiDialogDefaults.isMaterialSupported() && (backdrop ?: LocalCouiMenuBackdrop.current) != null
+    ) CouiDialogDefaults.material(dark) else null,
     backdrop: CouiBackdrop? = null,
     autoFocus: Boolean = true,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true),

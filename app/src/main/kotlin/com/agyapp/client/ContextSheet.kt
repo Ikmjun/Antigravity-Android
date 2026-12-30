@@ -71,7 +71,6 @@ internal fun QuotaBottomSheet(
         visible = visible,
         onDismissRequest = { visible.value = false },
         showDragHandle = true,
-        material = null,
         titleContent = {
             Text(
                 text = when (backendId) {

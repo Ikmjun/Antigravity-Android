@@ -85,7 +85,6 @@ internal fun ChatSearchSheet(
         visible = visible,
         sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.82f).dp,
         showDragHandle = true,
-        material = null,
         leadingButton = CouiSheetButton(label = "关闭", onClick = { visible.value = false }),
         titleContent = { Text(text = "搜索当前对话", kind = CouiTextKind.SheetTitle) },
     ) {
