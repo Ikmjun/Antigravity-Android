@@ -372,7 +372,7 @@ internal fun HomePanel(
         item {
             Group(
                 title = "对话与记忆",
-                footer = "角色与长期记忆仅在新会话首轮生效",
+                footer = "角色设定仅在新会话首轮生效；长期记忆核心区每轮都会注入",
             ) {
                 SettingItem(
                     title = "角色预设",
@@ -404,20 +404,25 @@ internal fun HomePanel(
                 val keepImgState = androidx.compose.runtime.remember {
                     androidx.compose.runtime.mutableStateOf(keepRecentImagesEnabled(ctx))
                 }
-                SettingItem(
-                    title = "历史消息保留图片",
-                    value = if (keepImgState.value) "已开启" else "关闭",
-                    valueColor = if (keepImgState.value) cs.accent else cs.onSurfaceVariant,
-                    summary = if (keepImgState.value)
-                        "最近 2 条带图消息会随历史一起发给模型（仅 OpenAI Chat 协议）"
-                    else "历史里只发文字，图片仅本轮有效",
-                    icon = CouiIcons.Outlined.Pen,
-                    showArrow = false,
-                    onClick = {
-                        val v = !keepImgState.value
-                        keepImgState.value = v
-                        chatPrefs(ctx).edit().putBoolean("keep_recent_images", v).apply()
+                val toggleKeepImg: (Boolean) -> Unit = { v ->
+                    keepImgState.value = v
+                    chatPrefs(ctx).edit().putBoolean("keep_recent_images", v).apply()
+                }
+                Item(
+                    title = { Text(text = "历史消息保留图片", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                    summary = {
+                        Text(
+                            text = if (keepImgState.value)
+                                "追问旧图时随历史重发最近 2 条图片（多耗视觉 token，适用于 OpenAI 兼容协议）"
+                            else "历史仅发文字，图片仅本轮发送（更省 token）",
+                            kind = CouiTextKind.ItemSummary,
+                            color = cs.onSurfaceVariant,
+                        )
                     },
+                    trailing = {
+                        Switch(checked = keepImgState.value, onCheckedChange = toggleKeepImg)
+                    },
+                    onClick = { toggleKeepImg(!keepImgState.value) },
                 )
             }
         }
