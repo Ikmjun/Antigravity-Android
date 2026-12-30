@@ -1,13 +1,17 @@
 package com.agyapp.client
 
-import com.itos.coui.chip.Chip
-import com.itos.coui.chip.CouiChipDefaults
-import com.itos.coui.icon.Icon
-import com.itos.coui.shape.CouiShape
-import androidx.compose.foundation.Image
+import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,21 +24,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,10 +49,18 @@ import coil.compose.AsyncImage
 import coil.decode.SvgDecoder
 import coil.request.ImageRequest
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.chip.Chip
+import com.itos.coui.chip.CouiChipDefaults
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.Dialog
+import com.itos.coui.icon.Icon
 import com.itos.coui.icons.CouiIcons
-import com.itos.coui.scroll.rememberCouiOverscrollEffect
+import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Group
+import com.itos.coui.layout.Item
+import com.itos.coui.segmentbutton.SegmentedControl
+import com.itos.coui.shape.CouiShape
+import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.textfield.UnderlinedTextField
@@ -68,11 +69,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 插件市场英文分组 → 常用中文标签，未命中则保留原文。 */
+internal fun marketCategoryLabel(raw: String): String = when (raw.trim().lowercase()) {
+    "全部" -> "全部"
+    "cloud" -> "云服务"
+    "databases", "database" -> "数据库"
+    "design" -> "设计"
+    "developer tools", "development", "devtools" -> "开发工具"
+    "devops", "infrastructure" -> "运维部署"
+    "productivity" -> "效率办公"
+    "communication", "messaging" -> "通讯协作"
+    "analytics", "data" -> "数据分析"
+    "security" -> "安全"
+    "ai", "ai & ml", "machine learning" -> "人工智能"
+    "finance", "payments" -> "金融支付"
+    "marketing" -> "营销"
+    "monitoring", "observability" -> "监控可观测"
+    "testing", "qa" -> "测试"
+    "storage" -> "存储"
+    "documentation", "docs" -> "文档"
+    "project management" -> "项目管理"
+    "commerce", "e-commerce" -> "电商"
+    "media" -> "媒体"
+    "search" -> "搜索"
+    "utilities", "tools" -> "实用工具"
+    else -> raw
+}
+
 /**
- * 插件市场（对齐 Google Antigravity 电脑端的 Customizations 页）。
- *
- * 结构：标题 + [市场 / 已安装] 切换 → 搜索 → Featured 大卡片 → 按分类分组的两列网格。
- * 每个条目：图标、名称、一句话说明、右侧「+」安装（已装则显示「已安装」）。
+ * 插件市场（COUI 原生布局）：
+ * 顶部原生 SegmentedControl（市场 / 已安装）→ 搜索 → 分类筛选 → 精选卡片 → 单列 Group 分组列表。
  */
 @Composable
 internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues(vertical = 8.dp)) {
@@ -84,20 +110,23 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
     var catalog by remember { mutableStateOf<List<MarketplacePlugin>>(emptyList()) }
     var installed by remember { mutableStateOf<Map<String, PluginEntry>>(emptyMap()) }
     var query by remember { mutableStateOf("") }
-    var tab by remember { mutableStateOf(0) }          // 0 = 市场，1 = 已安装
+    var tab by remember { mutableStateOf(0) } // 0 = 市场，1 = 已安装
     var selectedCategory by remember { mutableStateOf("全部") }
     var loading by remember { mutableStateOf(true) }
     var installing by remember { mutableStateOf<String?>(null) }
     var stage by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf<String?>(null) }
+    var busyPlugin by remember { mutableStateOf<String?>(null) }
     val authVisible = remember { mutableStateOf(false) }
     var authPlugin by remember { mutableStateOf<String?>(null) }
-    // 插件健康状态：装完之后到底能不能用（可用 / 待授权 / 不可用）
     var health by remember { mutableStateOf<Map<String, PluginHealth>>(emptyMap()) }
     var checkingHealth by remember { mutableStateOf(false) }
-    // 装之前的说明弹层：点「添加」先看它能做什么、许可证、源码在不在
     var detailPlugin by remember { mutableStateOf<MarketplacePlugin?>(null) }
+    var installedDetail by remember { mutableStateOf<PluginEntry?>(null) }
     var uninstallTarget by remember { mutableStateOf<String?>(null) }
+
+    fun toast(msg: String) {
+        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+    }
 
     /** 逐个跑健康检查（较慢，全部在 IO 线程；结果按插件名回填）。 */
     fun runHealthCheck(names: List<String>) {
@@ -120,12 +149,52 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             val got = withContext(Dispatchers.IO) {
                 runCatching { parsePluginLines(s.pluginList()) }.getOrDefault(emptyList())
             }
-            post { installed = got.associateBy { it.name } }
+            post {
+                val map = got.associateBy { it.name }
+                installed = map
+                installedDetail = installedDetail?.let { map[it.name] }
+            }
             runHealthCheck(got.map { it.name })
         }
     }
 
-    // SVG 图标要单独的解码器，否则大量 SVG logo 全是空白
+    fun toggleInstalled(entry: PluginEntry, enable: Boolean) {
+        if (busyPlugin != null) return
+        busyPlugin = entry.name
+        val action = if (enable) "enable" else "disable"
+        scope.launch {
+            val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction(action, entry.name) }
+            post {
+                busyPlugin = null
+                if (ok) toast(if (enable) "已启用 ${entry.displayName}" else "已停用 ${entry.displayName}")
+                else toast("${if (enable) "启用" else "停用"}失败：$msg")
+            }
+            reloadInstalled()
+        }
+    }
+
+    fun repairInstalled(name: String) {
+        if (busyPlugin != null) return
+        busyPlugin = name
+        scope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val appCtx = AppCtx.get() ?: ctx.applicationContext
+                    PluginNet.writeResolvConf(appCtx)
+                    val patched = PluginNet.patchPlugin(appCtx, name)
+                    PluginHealthCheck.invalidate(name)
+                    if (patched) "已修正网络路径并重写 DNS 配置" else "DNS 配置已重写（二进制无需改动）"
+                }.getOrElse { "修复失败：${it.message}" }
+            }
+            post {
+                busyPlugin = null
+                toast(msg)
+            }
+            runHealthCheck(listOf(name))
+        }
+    }
+
+    // SVG 图标需要单独的解码器，否则大量 SVG logo 全是空白
     val imageLoader = remember(ctx) {
         ImageLoader.Builder(ctx)
             .components { add(SvgDecoder.Factory()) }
@@ -141,42 +210,74 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
         reloadInstalled()
     }
 
+    val catalogByName = remember(catalog) { catalog.associateBy { it.name } }
+
     fun startInstall(p: MarketplacePlugin) {
+        if (installing != null) return
         installing = p.id
         stage = "准备中…"
-        message = null
         scope.launch {
             val result = PluginMarket.install(s, p) { st -> post { stage = st } }
-            post { installing = null; stage = ""; message = result }
+            post {
+                installing = null
+                stage = ""
+                toast(result)
+            }
             PluginHealthCheck.invalidate(p.name)
             reloadInstalled()
         }
     }
 
-    val filtered = remember(catalog, query) {
-        val q = query.trim()
-        if (q.isEmpty()) catalog else catalog.filter {
-            it.displayName.contains(q, true) || it.name.contains(q, true) ||
-                it.description.contains(q, true) || it.keywords.any { k -> k.contains(q, true) }
+    /** 市场卡片与精选卡片统一入口：未安装弹说明再装；已安装按类型走授权或提示已接入。 */
+    fun onMarketPluginTap(p: MarketplacePlugin) {
+        if (installed.containsKey(p.name)) {
+            if (McpPluginBridge.isRemoteMcp(p.name)) {
+                toast("${p.displayName} 已接入，首次在对话中调用时会自动发起登录")
+            } else {
+                authPlugin = p.name
+                authVisible.value = true
+            }
+        } else {
+            detailPlugin = p
         }
     }
-    // 分类：横向 chip 筛选（全部 + 各分组）
-    val categories = remember(filtered) {
-        listOf("全部") + filtered.map { it.group }.distinct().sorted()
+
+    val q = query.trim()
+    val filtered = remember(catalog, q) {
+        if (q.isEmpty()) catalog else catalog.filter {
+            it.displayName.contains(q, true) ||
+                it.name.contains(q, true) ||
+                it.description.contains(q, true) ||
+                it.group.contains(q, true) ||
+                marketCategoryLabel(it.group).contains(q, true) ||
+                it.keywords.any { k -> k.contains(q, true) }
+        }
     }
-    val byCategory = remember(filtered, selectedCategory) {
-        if (selectedCategory == "全部") filtered else filtered.filter { it.group == selectedCategory }
+    val categories = remember(catalog) {
+        listOf("全部") + catalog.map { it.group }.distinct().sorted()
     }
-    // 选中分类后仍然做两列排布
-    val groups = remember(byCategory, selectedCategory) {
-        if (selectedCategory == "全部") {
+    // 搜索时跨全部分类检索，避免用户在某个分类里搜不到其他分类插件
+    val byCategory = remember(filtered, selectedCategory, q) {
+        if (q.isNotEmpty() || selectedCategory == "全部") filtered
+        else filtered.filter { it.group == selectedCategory }
+    }
+    val groups = remember(byCategory, selectedCategory, q) {
+        if (q.isNotEmpty() || selectedCategory == "全部") {
             byCategory.groupBy { it.group }.toList()
                 .sortedWith(compareBy({ if (it.first == "Google Workspace") 0 else 1 }, { it.first }))
         } else {
             listOf(selectedCategory to byCategory)
         }
     }
-    // 精选：按「当天日期」做种子的随机，同一天稳定、隔天换一个，避免每次进页面都跳
+    val installedFiltered = remember(installed, q) {
+        val list = installed.values.toList()
+        if (q.isEmpty()) list
+        else list.filter {
+            it.displayName.contains(q, true) || it.name.contains(q, true) ||
+                it.description.contains(q, true)
+        }
+    }
+    // 精选：按「当天日期」做种子的随机，同一天稳定、隔天换一个
     val featured = remember(catalog) {
         if (catalog.isEmpty()) null
         else {
@@ -187,26 +288,16 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
     }
 
     SettingsLazyList(pad) {
-        // ── 标题 + 市场/已安装 切换 ──
+        // ── 顶部切换（去掉多余的「插件」副标题，改用原生 COUI SegmentedControl）──
         item {
-            Row(
-                Modifier
+            SegmentedControl(
+                modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "插件",
-                    kind = CouiTextKind.SheetTitle,
-                    color = cs.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                SegPill(
-                    labels = listOf("市场", "已安装"),
-                    selected = tab,
-                    onSelect = { tab = it },
-                )
-            }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                labels = listOf("市场", "已安装（${installed.size}）"),
+                selectedIndex = tab,
+                onSelected = { tab = it },
+            )
         }
 
         // ── 搜索 ──
@@ -216,16 +307,15 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                     modifier = Modifier.fillMaxWidth(),
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "搜索插件…",
+                    placeholder = if (tab == 0) "搜索插件、分类或关键词…" else "搜索已安装插件…",
                     clearable = query.isNotEmpty(),
+                    maxLines = 1,
                 )
             }
         }
 
-        // ── 分类横向滑块 ──
-        // 不能在这里用 COUI ChipTabRow：它需要 backdrop 采样，而 LazyColumn item 内
-        // 自采样会触发 RenderThread 栈溢出（已实测 SIGSEGV）。这里用同风格的横滚胶囊。
-        if (tab == 0 && categories.size > 1) {
+        // ── 分类横向筛选（搜索时隐藏，因为搜索已跨全部分类）──
+        if (tab == 0 && q.isEmpty() && categories.size > 1) {
             item {
                 Row(
                     Modifier
@@ -240,14 +330,14 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                         Chip(
                             onClick = { selectedCategory = cat },
                             colors = CouiChipDefaults.colors().copy(
-                                container = if (on) cs.accent else cs.onSurface.copy(alpha = 0.06f),
-                                content = if (on) Color.White else cs.onSurfaceVariant,
+                                container = if (on) cs.accent.copy(alpha = 0.16f) else cs.onSurface.copy(alpha = 0.06f),
+                                content = if (on) cs.accent else cs.onSurfaceVariant,
                             ),
                         ) {
                             Text(
-                                text = cat,
+                                text = marketCategoryLabel(cat),
                                 kind = CouiTextKind.Chip,
-                                color = if (on) Color.White else cs.onSurfaceVariant,
+                                color = if (on) cs.accent else cs.onSurfaceVariant,
                                 maxLines = 1,
                             )
                         }
@@ -256,16 +346,6 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             }
         }
 
-        if (message != null) {
-            item {
-                Text(
-                    text = message!!,
-                    kind = CouiTextKind.GroupFooter,
-                    color = if (message!!.startsWith("安装成功")) cs.accent else CouiDestructive,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
-        }
         if (installing != null) {
             item {
                 Row(
@@ -283,7 +363,7 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             }
         }
 
-        if (loading) {
+        if (loading && tab == 0) {
             item {
                 Text(
                     text = "正在读取本地市场缓存…",
@@ -294,157 +374,227 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             }
         }
 
-        // ── FEATURED ──
-        if (tab == 0 && query.isBlank() && featured != null) {
+        // ── 精选卡片（适配深浅色，点击逻辑与列表统一）──
+        if (tab == 0 && q.isEmpty() && selectedCategory == "全部" && featured != null) {
             item {
+                val isInst = installed.containsKey(featured.name)
+                val isRemote = isInst && McpPluginBridge.isRemoteMcp(featured.name)
                 FeaturedCard(
                     plugin = featured,
-                    isInstalled = installed.containsKey(featured.name),
+                    isInstalled = isInst,
+                    isRemoteMcp = isRemote,
                     isInstalling = installing == featured.id,
                     imageLoader = imageLoader,
-                    onAdd = { startInstall(featured) },
+                    onClick = { onMarketPluginTap(featured) },
                 )
             }
         }
 
-        // ── 分类网格 ──
+        // ── 市场单列分组卡片（解决双列截断成 Google ... 的问题）──
         if (tab == 0) {
-            groups.forEach { (groupName, plugins) ->
-                item(key = "hdr_$groupName") {
-                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp)) {
-                        Text(text = groupName, kind = CouiTextKind.ItemTitle, color = cs.onSurface)
-                        if (groupName == "Google Workspace") {
-                            Text(
-                                text = "连接 Google Workspace：Docs、Sheets、Slides、Drive 和 Calendar",
-                                kind = CouiTextKind.GroupFooter,
-                                color = cs.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                        }
+            if (!loading && groups.isEmpty()) {
+                item {
+                    Group(title = "搜索结果") {
+                        Item(
+                            title = {
+                                Text(
+                                    text = "没有匹配的插件",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                        )
                     }
                 }
-                items(plugins.chunked(2), key = { row -> "row_" + row.joinToString("|") { it.id } }) { row ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        row.forEach { p ->
-                            Box(Modifier.weight(1f)) {
-                                PluginCell(
+            } else {
+                groups.forEach { (groupName, plugins) ->
+                    item(key = "grp_$groupName") {
+                        Spacer(Modifier.height(8.dp))
+                        Group(
+                            title = "${marketCategoryLabel(groupName)}（${plugins.size}）",
+                            footer = if (groupName == "Google Workspace") {
+                                "连接 Docs、Sheets、Slides、Drive 和 Calendar"
+                            } else null,
+                        ) {
+                            plugins.forEachIndexed { idx, p ->
+                                if (idx > 0) Divider()
+                                val isInst = installed.containsKey(p.name)
+                                val isRemote = isInst && McpPluginBridge.isRemoteMcp(p.name)
+                                PluginMarketRow(
                                     plugin = p,
-                                    isInstalled = installed.containsKey(p.name),
+                                    isInstalled = isInst,
+                                    isRemoteMcp = isRemote,
                                     isInstalling = installing == p.id,
                                     imageLoader = imageLoader,
-                                    onAdd = {
-                                        if (installed.containsKey(p.name)) {
-                                            // 远程 MCP 插件没有本机 CLI，开 PluginAuthSheet 只会显示
-                                            // 「找不到 CLI」——那是给 Google 那类带二进制的插件用的。
-                                            // 这里直接说明它该怎么用，别让用户以为是坏了。
-                                            if (McpPluginBridge.isRemoteMcp(p.name)) {
-                                                message = "${p.displayName} 已接入。直接在对话里让 Agent 使用即可，" +
-                                                    "首次调用时会在对话中发起登录。"
-                                            } else {
-                                                authPlugin = p.name
-                                                authVisible.value = true
-                                            }
-                                        } else {
-                                            // 先弹说明：装之前就知道它能做什么、许可证、源码在不在
-                                            detailPlugin = p
-                                        }
-                                    },
+                                    onClick = { onMarketPluginTap(p) },
                                 )
                             }
                         }
-                        if (row.size == 1) Box(Modifier.weight(1f))
                     }
                 }
             }
         }
 
-        // ── 已安装 ──
+        // ── 已安装（补齐 Logo、Switch 启停开关、健康状态与详情操作）──
         if (tab == 1) {
             if (installed.isNotEmpty()) {
                 item(key = "inst_header") {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        val ok = health.values.count { it is PluginHealth.Usable || it is PluginHealth.RemoteMcp }
+                        val bad = health.values.count { it is PluginHealth.Broken || it is PluginHealth.Blocked }
                         Text(
-                            text = if (checkingHealth) "正在检查状态…" else {
-                                val ok = health.values.count { it is PluginHealth.Usable }
-                                val bad = health.values.count { it is PluginHealth.Broken || it is PluginHealth.Blocked }
-                                "$ok 可用 · $bad 异常"
-                            },
-                            kind = CouiTextKind.GroupFooter,
+                            text = if (checkingHealth) "正在检查状态…" else "健康检查：$ok 可用 · $bad 异常",
+                            kind = CouiTextKind.GroupTitle,
                             color = cs.onSurfaceVariant,
                         )
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable(enabled = !checkingHealth) {
-                                    // 手动重查：用户改过网络、登录过账号之后，不必退出重进
-                                    PluginHealthCheck.invalidate()
-                                    runHealthCheck(installed.keys.toList())
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = "重新检查",
-                                kind = CouiTextKind.GroupFooter,
-                                color = if (checkingHealth) cs.onSurfaceVariant else cs.accent,
-                            )
+                        Text(
+                            text = if (checkingHealth) "检查中…" else "重新检查",
+                            kind = CouiTextKind.ItemValue,
+                            color = if (checkingHealth) cs.onSurfaceVariant else cs.accent,
+                            modifier = Modifier.clickable(enabled = !checkingHealth) {
+                                PluginHealthCheck.invalidate()
+                                runHealthCheck(installed.keys.toList())
+                            },
+                        )
+                    }
+                }
+            }
+            item(key = "inst_group") {
+                Group(
+                    footer = if (installedFiltered.isNotEmpty()) "开关控制启用/停用；点击行查看详情、授权、修复或卸载" else null,
+                ) {
+                    when {
+                        installed.isEmpty() -> Item(
+                            title = {
+                                Text(
+                                    text = "尚未安装插件，可在「市场」中选择。",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                        )
+                        installedFiltered.isEmpty() -> Item(
+                            title = {
+                                Text(
+                                    text = "没有匹配的已安装插件",
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            },
+                        )
+                        else -> {
+                            val sorted = installedFiltered.sortedBy { health[it.name]?.rank ?: 3 }
+                            sorted.forEachIndexed { idx, entry ->
+                                if (idx > 0) Divider()
+                                InstalledRow(
+                                    entry = entry,
+                                    logoUrl = catalogByName[entry.name]?.logo.orEmpty(),
+                                    imageLoader = imageLoader,
+                                    health = health[entry.name],
+                                    checking = checkingHealth && health[entry.name] == null,
+                                    busy = busyPlugin == entry.name,
+                                    onToggle = { enable -> toggleInstalled(entry, enable) },
+                                    onClick = { installedDetail = entry },
+                                )
+                            }
                         }
                     }
                 }
             }
-            if (installed.isEmpty()) {
-                item {
-                    Text(
-                        text = "尚未安装插件，可在「市场」中选择。",
-                        kind = CouiTextKind.ItemSummary,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
+        }
+    }
+
+    // ── 已安装插件详情与操作弹窗 ──
+    installedDetail?.let { entry ->
+        val isRemote = remember(entry.name) { McpPluginBridge.isRemoteMcp(entry.name) }
+        val h = health[entry.name]
+        val isBusy = busyPlugin == entry.name
+        Dialog(
+            onDismissRequest = { installedDetail = null },
+            title = entry.displayName,
+            confirmAction = CouiDialogAction("关闭", style = CouiButtonStyle.Primary, onClick = { installedDetail = null }),
+        ) {
+            SettingsDialogBody {
+                Group(title = "状态信息") {
+                    Item(
+                        title = { Text(text = entry.name, kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                        summary = {
+                            val info = listOfNotNull(
+                                entry.version.takeIf { it.isNotBlank() }?.let { "版本 v$it" },
+                                entry.source.takeIf { it.isNotBlank() }?.let { "来源 $it" },
+                                h?.let { "状态：${it.label}" },
+                            ).joinToString(" · ")
+                            Text(
+                                text = listOfNotNull(info.ifBlank { null }, h?.detail).joinToString("\n").ifBlank { "暂无额外信息" },
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                        },
                     )
                 }
-            } else {
-                items(
-                    installed.values.sortedBy { health[it.name]?.rank ?: 3 },
-                    key = { "inst_" + it.name },
-                ) { entry ->
-                    InstalledRow(
-                        entry = entry,
-                        health = health[entry.name],
-                        checking = checkingHealth && health[entry.name] == null,
-                        onFix = {
-                            scope.launch {
-                                val msg = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        val ctx2 = AppCtx.get()
-                                        if (ctx2 == null) "修复失败：上下文丢失" else {
-                                            PluginNet.writeResolvConf(ctx2)
-                                            val n = PluginNet.patchPlugin(ctx2, entry.name)
-                                            PluginHealthCheck.invalidate(entry.name)
-                                            if (n) "已修正网络路径并重写 DNS 配置" else "DNS 配置已重写（二进制无需改动）"
-                                        }
-                                    }.getOrElse { "修复失败：${it.message}" }
-                                }
-                                message = msg
-                                runHealthCheck(listOf(entry.name))
+                Group(title = "管理") {
+                    Item(
+                        title = { Text(text = "启用此插件", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                        summary = {
+                            Text(
+                                text = if (entry.enabled) "已启用，新会话可用" else "已停用，点击开关重新启用",
+                                kind = CouiTextKind.ItemSummary,
+                                color = if (entry.enabled) cs.onSurfaceVariant else CouiDestructive,
+                            )
+                        },
+                        trailing = {
+                            Switch(
+                                checked = entry.enabled,
+                                enabled = !isBusy,
+                                onCheckedChange = { enable -> toggleInstalled(entry, enable) },
+                            )
+                        },
+                        onClick = { if (!isBusy) toggleInstalled(entry, !entry.enabled) },
+                    )
+                    Divider()
+                    Item(
+                        title = { Text(text = "授权与登录状态", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+                        summary = {
+                            Text(
+                                text = if (isRemote) "远程 MCP 插件，首次在对话中调用时会自动发起登录"
+                                else "打开授权弹层，查看状态或执行 OAuth 登录",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                        },
+                        onClick = {
+                            if (isRemote) {
+                                toast("${entry.displayName} 已接入，首次在对话中调用时会自动登录")
+                            } else {
+                                installedDetail = null
+                                authPlugin = entry.name
+                                authVisible.value = true
                             }
                         },
-                        onToggle = {
-                            scope.launch {
-                                val action = if (entry.enabled) "disable" else "enable"
-                                withContext(Dispatchers.IO) { s.pluginAction(action, entry.name) }
-                                reloadInstalled()
-                            }
+                    )
+                    if (!isRemote) {
+                        Divider()
+                        Item(
+                            title = { Text(text = if (isBusy) "正在修复…" else "修复网络路径", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                            summary = { Text(text = "修补 resolv.conf 并重写 DNS 后重跑健康检查", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                            onClick = { if (!isBusy) repairInstalled(entry.name) },
+                        )
+                    }
+                    Divider()
+                    Item(
+                        title = { Text(text = "卸载插件", kind = CouiTextKind.ItemTitle, color = CouiDestructive) },
+                        summary = { Text(text = "同时清理其注册的 MCP 配置", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                        onClick = {
+                            val name = entry.name
+                            installedDetail = null
+                            uninstallTarget = name
                         },
-                        onUninstall = { uninstallTarget = entry.name },
                     )
                 }
             }
@@ -460,13 +610,12 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             confirmAction = dangerAction(text = "确认卸载") {
                 uninstallTarget = null
                 scope.launch {
-                    withContext(Dispatchers.IO) {
-                        // 先摘掉它注册的 MCP 服务器，再卸载插件。
-                        // 否则 mcp_config.json 里会残留一条指向已卸载服务器的配置，
-                        // 之后每次建会话 CLI 都会尝试连它，白白拖慢启动。
+                    val (ok, msg) = withContext(Dispatchers.IO) {
+                        // 先摘掉它注册的 MCP 服务器，再卸载插件，避免 mcp_config.json 残留死配置
                         runCatching { McpPluginBridge.unregister(s, target) }
                         s.pluginAction("uninstall", target)
                     }
+                    post { toast(if (ok) "已卸载 $target" else "卸载失败：$msg") }
                     PluginHealthCheck.invalidate(target)
                     reloadInstalled()
                 }
@@ -513,106 +662,78 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             proxyUrl = s.proxyUrl,
             visibleState = authVisible,
             onDismiss = { authVisible.value = false; reloadInstalled() },
-            onFinished = { msg -> message = msg; reloadInstalled() },
+            onFinished = { msg -> toast(msg); reloadInstalled() },
         )
     }
 }
 
 /* ───────────────────────── 组件 ───────────────────────── */
 
-/** 市场 / 已安装 的小胶囊切换 */
-@Composable
-private fun SegPill(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    val cs = CouiTheme.colorScheme
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(cs.onSurface.copy(alpha = 0.07f))
-            .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        labels.forEachIndexed { i, label ->
-            val on = i == selected
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (on) cs.surface else Color.Transparent)
-                    .clickable { onSelect(i) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = label,
-                    kind = CouiTextKind.GroupFooter,
-                    color = if (on) cs.onSurface else cs.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/** 顶部 Featured 大卡片：左边一堆图标，右边名字 + 说明 + 添加按钮 */
+/** 顶部精选卡片：使用 COUI 主题色适应深浅模式，点击逻辑与列表一致。 */
 @Composable
 private fun FeaturedCard(
     plugin: MarketplacePlugin,
     isInstalled: Boolean,
+    isRemoteMcp: Boolean,
     isInstalling: Boolean,
     imageLoader: ImageLoader,
-    onAdd: () -> Unit,
+    onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
     Box(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(CouiShape(20.dp, 3f))
             .background(
                 Brush.linearGradient(
                     listOf(
-                        CouiTheme.colorScheme.accent.copy(alpha = 0.18f),
-                        CouiTheme.colorScheme.accent.copy(alpha = 0.14f),
-                        CouiTheme.colorScheme.surface,
+                        cs.accent.copy(alpha = 0.16f),
+                        cs.accent.copy(alpha = 0.08f),
+                        cs.surface,
                     ),
                 ),
-            ),
+            )
+            .border(1.dp, cs.outlineVariant.copy(alpha = 0.5f), CouiShape(20.dp, 3f))
+            .clickable(enabled = !isInstalling) { onClick() },
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            // 左侧图标簇：中间一个大的，周围散几个
-            Box(Modifier.size(96.dp)) {
+            Box(Modifier.size(84.dp)) {
                 listOf(
-                    Triple(0.10f, 0.08f, 26.dp),
-                    Triple(0.62f, 0.05f, 22.dp),
-                    Triple(0.05f, 0.62f, 22.dp),
-                    Triple(0.70f, 0.65f, 20.dp),
+                    Triple(0.08f, 0.08f, 22.dp),
+                    Triple(0.64f, 0.04f, 20.dp),
+                    Triple(0.04f, 0.64f, 20.dp),
+                    Triple(0.68f, 0.66f, 18.dp),
                 ).forEach { (fx, fy, size) ->
                     Box(
                         Modifier
                             .align(Alignment.TopStart)
-                            .padding(start = (96 * fx).dp, top = (96 * fy).dp)
+                            .padding(start = (84 * fx).dp, top = (84 * fy).dp)
                             .size(size)
-                            .clip(CouiShape(8.dp, 3f))
-                            .background(Color.White.copy(alpha = 0.10f)),
+                            .clip(CouiShape(7.dp, 3f))
+                            .background(cs.onSurface.copy(alpha = 0.06f)),
                     )
                 }
                 Box(
                     Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .align(Alignment.Center)
                         .clip(CouiShape(12.dp, 3f))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), CouiShape(12.dp, 3f)),
+                        .background(cs.surface)
+                        .border(1.dp, cs.outlineVariant.copy(alpha = 0.7f), CouiShape(12.dp, 3f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    PluginLogo(plugin.logo, 26.dp, imageLoader)
+                    PluginLogo(plugin.logo, plugin.displayName, 26.dp, imageLoader)
                 }
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(text = "精选", kind = CouiTextKind.GroupFooter, color = Color.White.copy(alpha = 0.65f))
+                Text(text = "精选推荐", kind = CouiTextKind.GroupFooter, color = cs.accent)
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = plugin.displayName,
                     kind = CouiTextKind.SheetTitle,
-                    color = Color.White,
+                    color = cs.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -620,42 +741,41 @@ private fun FeaturedCard(
                 Text(
                     text = plugin.description,
                     kind = CouiTextKind.GroupFooter,
-                    color = Color.White.copy(alpha = 0.72f),
-                    maxLines = 3,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (isInstalled) CouiTheme.colorScheme.onSurface.copy(alpha = 0.12f) else CouiTheme.colorScheme.accent)
-                            .clickable(enabled = !isInstalling) { onAdd() }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isInstalling) {
-                                CouiSmallSpinner(
-                                    size = 11.dp,
-                                    strokeWidth = 1.4.dp,
-                                    color = Color.White,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                            } else if (!isInstalled) {
-                                com.itos.coui.icon.Icon(
-                                    imageVector = CouiIcons.Outlined.Add,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                            }
-                            Text(
-                                text = if (isInstalled) "已添加" else "添加",
-                                kind = CouiTextKind.GroupFooter,
-                                color = Color.White,
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isInstalled) cs.onSurface.copy(alpha = 0.08f) else cs.accent)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val fg = if (isInstalled) cs.accent else Color.White
+                        if (isInstalling) {
+                            CouiSmallSpinner(size = 11.dp, strokeWidth = 1.4.dp, color = fg)
+                            Spacer(Modifier.width(6.dp))
+                        } else if (!isInstalled) {
+                            Icon(
+                                imageVector = CouiIcons.Outlined.Add,
+                                contentDescription = null,
+                                tint = fg,
+                                modifier = Modifier.size(14.dp),
                             )
+                            Spacer(Modifier.width(4.dp))
                         }
+                        Text(
+                            text = when {
+                                isInstalling -> "安装中"
+                                isRemoteMcp -> "已接入"
+                                isInstalled -> "去授权"
+                                else -> "查看并添加"
+                            },
+                            kind = CouiTextKind.GroupFooter,
+                            color = fg,
+                        )
                     }
                 }
             }
@@ -663,35 +783,31 @@ private fun FeaturedCard(
     }
 }
 
-/** 网格里的一格：图标 + 名称 + 说明 + 右侧加号 */
+/** 市场单列条目：完整标题 + 最多 2 行描述 + 右侧清晰动作标签。 */
 @Composable
-private fun PluginCell(
+private fun PluginMarketRow(
     plugin: MarketplacePlugin,
     isInstalled: Boolean,
+    isRemoteMcp: Boolean,
     isInstalling: Boolean,
     imageLoader: ImageLoader,
-    onAdd: () -> Unit,
+    onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(CouiShape(14.dp, 3f))
-            .clickable(enabled = !isInstalling) { onAdd() }
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(CouiShape(10.dp, 3f))
-                .background(cs.onSurface.copy(alpha = 0.05f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            PluginLogo(plugin.logo, 24.dp, imageLoader)
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
+    Item(
+        iconSize = 40.dp,
+        icon = {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CouiShape(10.dp, 3f))
+                    .background(cs.onSurface.copy(alpha = 0.05f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                PluginLogo(plugin.logo, plugin.displayName, 24.dp, imageLoader)
+            }
+        },
+        title = {
             Text(
                 text = plugin.displayName,
                 kind = CouiTextKind.ItemTitle,
@@ -699,36 +815,66 @@ private fun PluginCell(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        },
+        summary = {
             Text(
                 text = plugin.description,
-                kind = CouiTextKind.GroupFooter,
+                kind = CouiTextKind.ItemSummary,
                 color = cs.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        Spacer(Modifier.width(6.dp))
-        when {
-            isInstalling -> CouiSmallSpinner(size = 14.dp, strokeWidth = 1.4.dp, color = cs.accent)
-            isInstalled -> Text(
-                text = "授权",
-                kind = CouiTextKind.GroupFooter,
-                color = cs.accent.copy(alpha = 0.85f),
-            )
-            else -> com.itos.coui.icon.Icon(
-                imageVector = CouiIcons.Outlined.Add,
-                contentDescription = "安装",
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
+        },
+        trailing = {
+            when {
+                isInstalling -> CouiSmallSpinner(size = 16.dp, strokeWidth = 1.6.dp, color = cs.accent)
+                isRemoteMcp -> Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(cs.accent.copy(alpha = 0.12f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(text = "已接入", kind = CouiTextKind.GroupFooter, color = cs.accent)
+                }
+                isInstalled -> Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(cs.accent.copy(alpha = 0.12f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(text = "授权", kind = CouiTextKind.GroupFooter, color = cs.accent)
+                }
+                else -> Icon(
+                    imageVector = CouiIcons.Outlined.Add,
+                    contentDescription = "添加",
+                    tint = cs.accent,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        },
+        onClick = { if (!isInstalling) onClick() },
+    )
 }
 
 @Composable
-private fun PluginLogo(url: String, size: androidx.compose.ui.unit.Dp, loader: ImageLoader) {
+private fun PluginLogo(
+    url: String,
+    fallbackName: String,
+    size: androidx.compose.ui.unit.Dp,
+    loader: ImageLoader,
+) {
+    val cs = CouiTheme.colorScheme
     if (url.isBlank()) {
-        Box(Modifier.size(size))
+        Box(
+            Modifier.size(size),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = fallbackName.trim().take(1).uppercase().ifEmpty { "P" },
+                kind = CouiTextKind.ItemTitle,
+                color = cs.accent,
+            )
+        }
         return
     }
     AsyncImage(
@@ -740,95 +886,100 @@ private fun PluginLogo(url: String, size: androidx.compose.ui.unit.Dp, loader: I
     )
 }
 
-/** 已安装列表的一行；右侧显示健康状态（可用 / 待授权 / 不可用） */
+/** 已安装列表条目：补齐 Logo、健康状态徽章、原生 Switch 启停开关。 */
 @Composable
 private fun InstalledRow(
     entry: PluginEntry,
+    logoUrl: String,
+    imageLoader: ImageLoader,
     health: PluginHealth?,
     checking: Boolean,
-    onFix: () -> Unit,
-    onToggle: () -> Unit,
-    onUninstall: () -> Unit,
+    busy: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onClick: () -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
     val statusColor = when (health) {
         is PluginHealth.Usable -> ThemeTokens.Success
         is PluginHealth.NeedsAuth -> ThemeTokens.Warning
         is PluginHealth.Broken -> CouiDestructive
-        // 无法授权是服务端拒绝，跟本机无关，用中性灰表达「没救了但别当故障」
         is PluginHealth.Blocked -> cs.onSurfaceVariant
-        // 远程 MCP 已接入，用主色表达「它是好的」
         is PluginHealth.RemoteMcp -> cs.accent
         null -> cs.onSurfaceVariant
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .heightIn(min = 56.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(CouiShape(10.dp, 3f))
-                .background(cs.onSurface.copy(alpha = 0.05f)),
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+    Item(
+        iconSize = 40.dp,
+        icon = {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CouiShape(10.dp, 3f))
+                    .background(cs.onSurface.copy(alpha = 0.05f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                PluginLogo(logoUrl, entry.displayName, 24.dp, imageLoader)
+            }
+        },
+        title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(text = entry.displayName, kind = CouiTextKind.ItemTitle, color = cs.onSurface)
+                Text(
+                    text = entry.displayName,
+                    kind = CouiTextKind.ItemTitle,
+                    color = if (entry.enabled) cs.onSurface else cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 Spacer(Modifier.width(6.dp))
                 when {
+                    !entry.enabled -> Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(CouiDestructive.copy(alpha = 0.12f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    ) {
+                        Text(text = "已停用", kind = CouiTextKind.GroupFooter, color = CouiDestructive)
+                    }
                     checking -> {
                         CouiSmallSpinner(size = 9.dp, strokeWidth = 1.2.dp, color = cs.onSurfaceVariant)
                         Spacer(Modifier.width(4.dp))
                         Text(text = "检查中", kind = CouiTextKind.GroupFooter, color = cs.onSurfaceVariant)
                     }
-                    health != null -> {
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(statusColor.copy(alpha = 0.12f))
-                                .padding(horizontal = 6.dp, vertical = 1.dp),
-                        ) {
-                            Text(text = health.label, kind = CouiTextKind.GroupFooter, color = statusColor)
-                        }
+                    health != null -> Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(statusColor.copy(alpha = 0.12f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    ) {
+                        Text(text = health.label, kind = CouiTextKind.GroupFooter, color = statusColor)
                     }
                 }
             }
+        },
+        summary = {
+            val detailText = health?.detail?.lines()?.firstOrNull()
+                ?: listOfNotNull(
+                    entry.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+                    entry.source.takeIf { it.isNotBlank() },
+                    entry.description.takeIf { it.isNotBlank() },
+                ).joinToString(" · ").ifBlank { "来源未知" }
             Text(
-                text = health?.detail?.lines()?.firstOrNull()
-                    ?: listOfNotNull(
-                        entry.version.takeIf { it.isNotBlank() }?.let { "v$it" },
-                        entry.source.takeIf { it.isNotBlank() },
-                    ).joinToString(" · ").ifBlank { "来源未知" },
-                kind = CouiTextKind.GroupFooter,
-                color = if (health is PluginHealth.Broken) statusColor.copy(alpha = 0.9f) else cs.onSurfaceVariant,
+                text = detailText,
+                kind = CouiTextKind.ItemSummary,
+                color = if (health is PluginHealth.Broken && entry.enabled) statusColor.copy(alpha = 0.9f) else cs.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        // 不可用时给一个直接可点的修复入口，而不是让用户自己找设置
-        if (health is PluginHealth.Broken) {
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable { onFix() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                Text(text = "修复", kind = CouiTextKind.GroupFooter, color = cs.accent)
-            }
-        }
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(50))
-                .clickable { onUninstall() }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            Text(text = "卸载", kind = CouiTextKind.GroupFooter, color = CouiDestructive)
-        }
-    }
+        },
+        trailing = {
+            Switch(
+                checked = entry.enabled,
+                enabled = !busy,
+                onCheckedChange = onToggle,
+            )
+        },
+        onClick = onClick,
+    )
 }
 
 /** 轻量级纯 Compose 加载指示器，替代 material3 CircularProgressIndicator。 */
