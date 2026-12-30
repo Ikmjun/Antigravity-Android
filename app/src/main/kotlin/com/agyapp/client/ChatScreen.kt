@@ -943,7 +943,7 @@ fun AgyScreen(
                                         .size(36.dp)
                                         .pressBounce {
                                             when (actionMode) {
-                                                2 -> s.stop()
+                                                2 -> overlays.showStopConfirm = true
                                                 1 -> submit(s, input, attachments.toList()) { attachments.clear() }
                                                 else -> Unit
                                             }
@@ -988,7 +988,7 @@ fun AgyScreen(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .size(48.dp)
-                                        .pressBounce { s.stop() },
+                                        .pressBounce { overlays.showStopConfirm = true },
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -1049,7 +1049,7 @@ fun AgyScreen(
                                             canSend = hasInput,
                                             running = s.running,
                                             onClick = {
-                                                if (s.running) s.stop()
+                                                if (s.running) overlays.showStopConfirm = true
                                                 else submit(s, input, attachments.toList()) { attachments.clear() }
                                             },
                                         )

@@ -163,6 +163,7 @@ internal class ChatOverlayState {
     var previewImage by mutableStateOf<String?>(null)
     var diffPreview by mutableStateOf<String?>(null)
     var showPersonaSheet by mutableStateOf(false)
+    var showStopConfirm by mutableStateOf(false)
     var showVdispCard by mutableStateOf(false)
     val showQuotaSheet = mutableStateOf(false)
 }
@@ -382,6 +383,23 @@ internal fun ChatOverlayHost(
                             s.startOAuthLogin()
                         },
                     ),
+                )
+            }
+
+            // 若任务在弹窗期间自行完成，自动收起确认框
+            LaunchedEffect(s.running, state.showStopConfirm) {
+                if (state.showStopConfirm && !s.running) state.showStopConfirm = false
+            }
+            if (state.showStopConfirm) {
+                Dialog(
+                    onDismissRequest = { state.showStopConfirm = false },
+                    title = "停止生成？",
+                    message = "确定中断当前回复吗？已生成的内容会保留。",
+                    dismissAction = CouiDialogAction("继续生成", onClick = { state.showStopConfirm = false }),
+                    confirmAction = dangerAction(text = "停止") {
+                        state.showStopConfirm = false
+                        s.stop()
+                    },
                 )
             }
 
