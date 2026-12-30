@@ -304,7 +304,7 @@ internal fun HomePanel(
             SettingsSearchEntry("工作区", "设置 · 通用", "切换或管理自定义工作区", "工作区 目录 路径 workspace", { navTo(SettingsPage.Workspace) }),
             SettingsSearchEntry("网络代理", "设置 · 通用", if (s.proxyUrl.isBlank()) "未配置" else "已配置", "代理 网络 proxy http https", { dlg.editProxy = true }),
             SettingsSearchEntry("高级", "设置 · 通用", "分屏、录制脚本、Bridge、超级岛、账号工具", "高级 控机 bridge 录制 脚本 超级岛 日志 分屏", { navTo(SettingsPage.Advanced) }),
-            SettingsSearchEntry("录制脚本", "设置 · 通用", if (s.savedFlows.isEmpty()) "暂无" else "${s.savedFlows.size} 条", "录制 脚本 flow 自动化 回放", { navTo(SettingsPage.Flows) }),
+            SettingsSearchEntry("录制脚本", "设置 · 高级", if (s.savedFlows.isEmpty()) "暂无" else "${s.savedFlows.size} 条", "录制 脚本 flow 自动化 回放", { navTo(SettingsPage.Flows) }),
             SettingsSearchEntry("角色预设", "设置 · 对话与记忆", s.currentPersona().name, "角色 persona 人设 提示词", { navTo(SettingsPage.Personas) }),
             SettingsSearchEntry("长期记忆库", "设置 · 对话与记忆", "${s.memories.size} 条", "记忆 memory 长期", { navTo(SettingsPage.Memory) }),
             SettingsSearchEntry("编辑记忆文件", "设置 · 对话与记忆", "全屏编辑 MEMORY.md", "记忆 编辑 memory 文件 原文", { navTo(SettingsPage.MemoryEditor) }),

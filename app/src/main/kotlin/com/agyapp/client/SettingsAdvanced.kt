@@ -1,5 +1,6 @@
 package com.agyapp.client
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +80,14 @@ internal fun AdvancedPanel(
     onNavigate: (SettingsPage) -> Unit,
 ) {
     val cs = CouiTheme.colorScheme
+    val errorCount = remember { runCatching { ErrorLogStore.load().size }.getOrDefault(0) }
+    val onToggleRecord: () -> Unit = {
+        if (!s.recordingFlow && !s.a11yReady) {
+            Toast.makeText(ctx, "请先在「权限」中开启无障碍服务后再录制操作", Toast.LENGTH_SHORT).show()
+        } else {
+            s.toggleRecording()
+        }
+    }
     SettingsLazyList(pad) {
         item {
             Group(title = "控机") {
@@ -95,15 +104,19 @@ internal fun AdvancedPanel(
                     title = { Text(text = "操作录制", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                     summary = {
                         Text(
-                            text = if (s.recordingFlow) "正在录制点击步骤，关闭即保存" else "手动完成一遍流程，生成可复用的控机脚本",
+                            text = when {
+                                s.recordingFlow -> "正在录制点击步骤，关闭即保存"
+                                !s.a11yReady -> "需先开启无障碍服务"
+                                else -> "手动完成一遍流程，生成可复用的控机脚本"
+                            },
                             kind = CouiTextKind.ItemSummary,
-                            color = cs.onSurfaceVariant,
+                            color = if (s.recordingFlow) cs.accent else cs.onSurfaceVariant,
                         )
                     },
                     trailing = {
-                        Switch(checked = s.recordingFlow, onCheckedChange = { s.toggleRecording() })
+                        Switch(checked = s.recordingFlow, onCheckedChange = { onToggleRecord() })
                     },
-                    onClick = { s.toggleRecording() },
+                    onClick = onToggleRecord,
                 )
                 Divider()
                 SettingItem(
@@ -117,11 +130,14 @@ internal fun AdvancedPanel(
                 Divider()
                 SettingItem(
                     title = "控机 Bridge",
-                    value = if (s.bridgePort > 0) "127.0.0.1:${s.bridgePort}" else "未启动",
-                    valueColor = cs.onSurfaceVariant,
-                    summary = "phone-ctl 与本机通信的本地端口，点一下刷新",
-                    icon = CouiIcons.Outlined.Send,
-                    onClick = { s.refreshRuntime() },
+                    value = if (s.bridgePort > 0) ":${s.bridgePort}" else "未启动",
+                    valueColor = if (s.bridgePort > 0) cs.accent else cs.onSurfaceVariant,
+                    summary = "phone-ctl 本机通信端口，点一下刷新状态",
+                    onClick = {
+                        s.refreshRuntime()
+                        val msg = if (s.bridgePort > 0) "Bridge 运行中 · 127.0.0.1:${s.bridgePort}" else "Bridge 未启动，正在刷新状态"
+                        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                    },
                 )
             }
         }
@@ -138,9 +154,10 @@ internal fun AdvancedPanel(
                 Divider()
                 SettingItem(
                     title = "诊断与崩溃日志",
-                    value = "查看",
-                    valueColor = cs.accent,
-                    icon = CouiIcons.Outlined.Search,
+                    summary = "查看最近的运行日志与崩溃记录",
+                    value = if (errorCount > 0) "$errorCount 条记录" else "正常",
+                    valueColor = if (errorCount > 0) cs.accent else cs.onSurfaceVariant,
+                    icon = CouiIcons.Outlined.Info,
                     showArrow = true,
                     onClick = openLogs,
                 )
@@ -173,10 +190,13 @@ internal fun AccountToolsCard(s: AgySession) {
                 if (!pinging) {
                     pinging = true
                     scope.launch {
-                        val (_, msg) = withContext(Dispatchers.IO) {
+                        val startedAt = System.currentTimeMillis()
+                        val proxyTag = if (s.proxyUrl.isNotBlank()) "走代理" else "直连"
+                        val (ok, msg) = withContext(Dispatchers.IO) {
                             AccountVault.testConnectivity(s.proxyUrl)
                         }
-                        pingResult = msg
+                        val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                        pingResult = "${if (ok) "连通正常" else "连接失败"} · ${elapsedMs} ms · $proxyTag · $msg"
                         pinging = false
                     }
                 }

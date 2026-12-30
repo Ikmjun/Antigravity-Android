@@ -790,16 +790,6 @@ internal fun RuntimePanel(
                     onClick = { dlg.pendingCleanServer = true },
                 )
                 Divider()
-                SettingItem(
-                    title = "诊断与崩溃日志",
-                    value = "查看",
-                    valueColor = cs.accent,
-                    summary = "查看最近的运行日志与崩溃记录",
-                    icon = CouiIcons.Outlined.Search,
-                    showArrow = true,
-                    onClick = openLogs,
-                )
-                Divider()
                 Item(
                     icon = { SettingIconBadge(CouiIcons.Filled.ShieldFlash, tint = danger) },
                     iconSize = 24.dp,
