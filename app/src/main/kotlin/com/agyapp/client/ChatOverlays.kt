@@ -411,10 +411,10 @@ internal fun ChatOverlayHost(
             }
             AnimatedVisibility(
                 visible = state.showVdispCard && s.virtualDisplayMode && s.virtualDisplayId > 0,
-                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                    scaleIn(initialScale = 0.90f, animationSpec = spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMediumLow)),
-                exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                    scaleOut(targetScale = 0.92f, animationSpec = spring(stiffness = Spring.StiffnessMedium)),
+                enter = fadeIn(CouiMotion.AlphaSpring) +
+                    scaleIn(initialScale = CouiMotion.HIDDEN_SCALE, animationSpec = CouiMotion.ScaleSpring),
+                exit = fadeOut(CouiMotion.AlphaSpring) +
+                    scaleOut(targetScale = CouiMotion.HIDDEN_SCALE, animationSpec = CouiMotion.ScaleSpring),
             ) {
                 androidx.compose.runtime.LaunchedEffect(Unit) {
                     com.agyapp.client.overlay.VirtualDisplayOverlayHost.show(ctx)

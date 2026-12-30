@@ -1,9 +1,19 @@
 package com.agyapp.client
 
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.unit.IntOffset
 
 /**
  * COUI 动效规范的本机镜像。
@@ -76,4 +86,49 @@ internal object CouiMotion {
         dampingRatio = 0.85f,
         stiffness = 460f,
     )
+
+    /** COUI 标准视差导航转场（对应 COUI-Kit navigation3/BackTransitions.kt）。 */
+    fun navTransform(forward: Boolean): ContentTransform {
+        return if (forward) {
+            val spec = tween<IntOffset>(FORWARD_MS, easing = ForwardEasing)
+            val fade = tween<Float>(FORWARD_MS, easing = ForwardEasing)
+            ContentTransform(
+                targetContentEnter = slideInHorizontally(spec) { it },
+                initialContentExit = slideOutHorizontally(spec) { -it / 4 } + fadeOut(fade, targetAlpha = 0.85f),
+                targetContentZIndex = 1f,
+            )
+        } else {
+            val spec = tween<IntOffset>(BACK_MS, easing = BackEasing)
+            val fade = tween<Float>(BACK_MS, easing = BackEasing)
+            ContentTransform(
+                targetContentEnter = slideInHorizontally(spec) { -it / 4 } + fadeIn(fade, initialAlpha = 0.85f),
+                initialContentExit = slideOutHorizontally(spec) { it },
+                targetContentZIndex = -1f,
+            )
+        }
+    }
+
+    /** COUI 标准浮层/子页覆盖转场：全屏从右滑入（前进）/ 向右滑出（返回）。 */
+    fun overlayNavTransform(entering: Boolean): ContentTransform {
+        return if (entering) {
+            val spec = tween<IntOffset>(FORWARD_MS, easing = ForwardEasing)
+            ContentTransform(
+                targetContentEnter = slideInHorizontally(spec) { it },
+                initialContentExit = fadeOut(tween(1, easing = ForwardEasing)),
+                targetContentZIndex = 1f,
+            )
+        } else {
+            val spec = tween<IntOffset>(BACK_MS, easing = BackEasing)
+            ContentTransform(
+                targetContentEnter = fadeIn(tween(1, easing = BackEasing)),
+                initialContentExit = slideOutHorizontally(spec) { it },
+                targetContentZIndex = -1f,
+            )
+        }
+    }
+
+    /** COUI 标准缩放显隐切换（对应 motion/CouiScaleVisibility.kt）。 */
+    fun scaleMorphTransform(hiddenScale: Float = HIDDEN_SCALE): ContentTransform =
+        (fadeIn(AlphaSpring) + scaleIn(initialScale = hiddenScale, animationSpec = ScaleSpring)) togetherWith
+            (fadeOut(AlphaSpring) + scaleOut(targetScale = hiddenScale, animationSpec = ScaleSpring))
 }

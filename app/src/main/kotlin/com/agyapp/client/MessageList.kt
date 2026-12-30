@@ -268,8 +268,10 @@ internal fun TurnRow(
             )
             AnimatedVisibility(
                 visible = showActions,
-                enter = fadeIn(tween(120)) + slideInVertically(tween(120)) { with(density) { 8.dp.roundToPx() } },
-                exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) { with(density) { 8.dp.roundToPx() } },
+                enter = fadeIn(CouiMotion.AlphaSpring) +
+                    slideInVertically(tween(CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing)) { with(density) { 8.dp.roundToPx() } },
+                exit = fadeOut(CouiMotion.AlphaSpring) +
+                    slideOutVertically(tween(CouiMotion.BACK_MS, easing = CouiMotion.BackEasing)) { with(density) { 8.dp.roundToPx() } },
             ) {
                 Row(
                     modifier = Modifier.padding(top = 8.dp),
@@ -677,8 +679,10 @@ internal fun TurnRow(
 
         AnimatedVisibility(
             visible = showActions && !turn.running,
-            enter = fadeIn(tween(120)) + slideInVertically(tween(120)) { with(density) { 8.dp.roundToPx() } },
-            exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) { with(density) { 8.dp.roundToPx() } },
+            enter = fadeIn(CouiMotion.AlphaSpring) +
+                slideInVertically(tween(CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing)) { with(density) { 8.dp.roundToPx() } },
+            exit = fadeOut(CouiMotion.AlphaSpring) +
+                slideOutVertically(tween(CouiMotion.BACK_MS, easing = CouiMotion.BackEasing)) { with(density) { 8.dp.roundToPx() } },
         ) {
             Row(
                 modifier = Modifier.padding(top = 8.dp),

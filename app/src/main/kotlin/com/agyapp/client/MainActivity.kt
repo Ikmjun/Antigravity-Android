@@ -118,30 +118,8 @@ class MainActivity : ComponentActivity() {
                 AnimatedContent(
                     targetState = showSettings,
                     modifier = Modifier.fillMaxSize(),
-                    // COUI 视差导航转场：前进新页在上层(z=1)滑入，返回旧页在上层滑出(新页 z=-1)
-                    transitionSpec = {
-                        if (targetState) {
-                            val spec = tween<androidx.compose.ui.unit.IntOffset>(
-                                CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing,
-                            )
-                            val fade = tween<Float>(CouiMotion.FORWARD_MS, easing = CouiMotion.ForwardEasing)
-                            androidx.compose.animation.ContentTransform(
-                                targetContentEnter = slideInHorizontally(spec) { it },
-                                initialContentExit = slideOutHorizontally(spec) { -it / 4 } + fadeOut(fade, targetAlpha = 0.85f),
-                                targetContentZIndex = 1f,
-                            )
-                        } else {
-                            val spec = tween<androidx.compose.ui.unit.IntOffset>(
-                                CouiMotion.BACK_MS, easing = CouiMotion.BackEasing,
-                            )
-                            val fade = tween<Float>(CouiMotion.BACK_MS, easing = CouiMotion.BackEasing)
-                            androidx.compose.animation.ContentTransform(
-                                targetContentEnter = slideInHorizontally(spec) { -it / 4 } + fadeIn(fade, initialAlpha = 0.85f),
-                                initialContentExit = slideOutHorizontally(spec) { it },
-                                targetContentZIndex = -1f,
-                            )
-                        }
-                    },
+                    // COUI 视差导航转场：统一走 CouiMotion.navTransform
+                    transitionSpec = { CouiMotion.navTransform(forward = targetState) },
                     label = "mainSettingsNav",
                 ) { inSettings ->
                     if (inSettings) {

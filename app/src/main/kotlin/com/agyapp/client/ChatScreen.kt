@@ -935,10 +935,7 @@ fun AgyScreen(
                                 ) {
                                     AnimatedContent(
                                         targetState = actionMode,
-                                        transitionSpec = {
-                                            (fadeIn(tween(150)) + scaleIn(initialScale = 0.72f, animationSpec = spring(stiffness = Spring.StiffnessMedium))) togetherWith
-                                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f))
-                                        },
+                                        transitionSpec = { CouiMotion.scaleMorphTransform() },
                                         label = "sendBtnMorph",
                                     ) { mode ->
                                         when (mode) {
@@ -1356,15 +1353,9 @@ fun AgyScreen(
 
             AnimatedContent(
                 targetState = subPage,
-                transitionSpec = {
-                    if (targetState != null) {
-                        (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(180))) togetherWith
-                            fadeOut(tween(120))
-                    } else {
-                        fadeIn(tween(120)) togetherWith
-                            (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(180)))
-                    }
-                },
+                modifier = Modifier.fillMaxSize(),
+                // COUI 标准子页转场（与主界面 / 设置页同源：300ms FastOutSlowIn / easeOutCubic）
+                transitionSpec = { CouiMotion.overlayNavTransform(entering = targetState != null) },
                 label = "subPageNav",
             ) { page ->
                 when (page) {
