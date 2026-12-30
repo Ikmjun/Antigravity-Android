@@ -1716,6 +1716,27 @@ class AgySession(internal val context: Context) {
         refreshMemoryState()
     }
 
+    /** 按内容原地更新某条核心记忆，保持在 MEMORY.md 中的位置不变。 */
+    fun updateMemory(id: String, newText: String) {
+        val target = memories.firstOrNull { it.id == id } ?: return
+        val clean = newText.trim()
+        if (clean.isEmpty()) return
+        runCatching {
+            val full = MemoryStore.read(context)
+            var replaced = false
+            val updated = full.lines().joinToString("\n") { line ->
+                if (!replaced && line.trim() == "- ${target.content}") {
+                    replaced = true
+                    "- $clean"
+                } else {
+                    line
+                }
+            }
+            if (replaced) MemoryStore.write(context, updated)
+        }
+        refreshMemoryState()
+    }
+
     /** 删除某条（按内容匹配，Markdown 里没有稳定 id）。 */
     fun removeMemory(id: String) {
         val target = memories.firstOrNull { it.id == id } ?: return

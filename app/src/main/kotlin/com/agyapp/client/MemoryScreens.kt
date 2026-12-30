@@ -8,34 +8,46 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.ui.text.font.FontFamily
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.chip.Chip
+import com.itos.coui.chip.CouiChipDefaults
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
+import com.itos.coui.icon.Icon
+import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu
+import com.itos.coui.shape.CouiCapsuleShape
+import com.itos.coui.shape.CouiShape
 import com.itos.coui.slider.Slider
 import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
-import kotlin.math.roundToInt
 import java.util.Locale
-import androidx.compose.ui.graphics.Color
-import com.itos.coui.button.CouiButtonColors
+import kotlin.math.roundToInt
 
 private val MEMORY_PRESET_TAGS = listOf("个人偏好", "设备环境", "项目规范", "常用路径", "其他")
 private val MEMORY_BUDGET_PRESETS = listOf(4_000 to "4K", 8_000 to "8K", 16_000 to "16K", 32_000 to "32K")
@@ -65,7 +77,7 @@ private fun formatApproxTokens(chars: Int): String {
     }
 }
 
-/** 长期记忆库主面板（COUI 原生控件 + 容量概览 + 快捷档位 + 标签筛选）。 */
+/** 长期记忆库主面板（COUI 原生控件 + 容量概览 + 快捷档位 + 标签筛选 + 编辑/复制/删除确认）。 */
 @Composable
 internal fun MemoryPanelContent(
     s: AgySession,
@@ -76,8 +88,13 @@ internal fun MemoryPanelContent(
 ) {
     val cs = CouiTheme.colorScheme
     val isDark = s.resolveDarkTheme(isSystemInDarkTheme())
+    val clipboard = LocalClipboardManager.current
     var selectedTag by remember { mutableStateOf("全部") }
+    var menuTargetId by remember { mutableStateOf<String?>(null) }
+    var editTarget by remember { mutableStateOf<Triple<MemoryItem, String, String>?>(null) }
+    var deleteTarget by remember { mutableStateOf<MemoryItem?>(null) }
 
+    val detailChars = (s.memoryTotalChars - s.memoryCoreChars).coerceAtLeast(0)
     val ratio = if (s.memoryBudget > 0) {
         (s.memoryCoreChars.toFloat() / s.memoryBudget.toFloat()).coerceIn(0f, 1f)
     } else 0f
@@ -87,6 +104,11 @@ internal fun MemoryPanelContent(
         else -> cs.accent
     }
     val pct = (ratio * 100f).toInt()
+
+    val accentChipColors = CouiChipDefaults.colors(isDark).copy(
+        container = cs.controlAccent.copy(alpha = if (isDark) 0.20f else 0.10f),
+        content = cs.accent,
+    )
 
     val parsedMemories = remember(s.memories) {
         s.memories.map { mem ->
@@ -106,7 +128,7 @@ internal fun MemoryPanelContent(
     }
 
     SettingsLazyList(pad) {
-        // 4. 顶部容量概览条
+        // 1. 顶部容量概览条
         item {
             Group(title = "容量概览") {
                 Item(
@@ -137,19 +159,19 @@ internal fun MemoryPanelContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
+                                    .clip(CouiCapsuleShape)
                                     .background(cs.onSurface.copy(alpha = 0.08f)),
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth(ratio.coerceAtLeast(if (s.memoryCoreChars > 0) 0.02f else 0f))
                                         .fillMaxHeight()
-                                        .clip(RoundedCornerShape(3.dp))
+                                        .clip(CouiCapsuleShape)
                                         .background(barColor),
                                 )
                             }
                             Text(
-                                text = "文件总计 ${s.memoryTotalChars} 字 · 核心区约 ${formatApproxTokens(s.memoryCoreChars)} tokens（上限约 ${formatApproxTokens(s.memoryBudget)} tokens）",
+                                text = "核心区约 ${formatApproxTokens(s.memoryCoreChars)} tokens · 细节区 $detailChars 字 · 上限约 ${formatApproxTokens(s.memoryBudget)} tokens",
                                 kind = CouiTextKind.ItemSummary,
                                 color = cs.onSurfaceVariant,
                             )
@@ -159,7 +181,7 @@ internal fun MemoryPanelContent(
             }
         }
 
-        // 1 & 3. 注入设置（COUI 原生 Switch + COUI 原生 Slider）
+        // 2. 注入设置（实时 Slider + 4K/8K/16K/32K 快捷档位 Chip）
         item {
             Group(
                 title = "注入设置",
@@ -169,7 +191,7 @@ internal fun MemoryPanelContent(
                     title = { Text(text = "启用记忆注入", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
                     summary = {
                         Text(
-                            text = if (s.memoryEnabled) "新会话自动注入核心区记忆" else "已暂停注入，记忆文件仍保留",
+                            text = if (s.memoryEnabled) "每次对话自动注入核心区记忆" else "已暂停注入，记忆文件仍保留",
                             kind = CouiTextKind.ItemSummary,
                             color = cs.onSurfaceVariant,
                         )
@@ -183,10 +205,13 @@ internal fun MemoryPanelContent(
                     onClick = { s.applyMemoryEnabled(!s.memoryEnabled) },
                 )
                 Divider()
+                var budgetDraft by remember(s.memoryBudget) { mutableFloatStateOf(s.memoryBudget.toFloat()) }
+                val shownBudget = budgetDraft.toInt()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -195,14 +220,12 @@ internal fun MemoryPanelContent(
                     ) {
                         Text(text = "注入字数上限", kind = CouiTextKind.ItemTitle, color = cs.onSurface)
                         Text(
-                            text = "${s.memoryBudget} 字 · ≈${formatApproxTokens(s.memoryBudget)} tokens",
+                            text = "$shownBudget 字 · ≈${formatApproxTokens(shownBudget)} tokens",
                             kind = CouiTextKind.ItemValue,
                             color = cs.accent,
                             modifier = Modifier.clickable { dlg.editMemoryBudget = true },
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    var budgetDraft by remember(s.memoryBudget) { mutableFloatStateOf(s.memoryBudget.toFloat()) }
                     Slider(
                         value = budgetDraft,
                         onValueChange = { raw ->
@@ -216,11 +239,34 @@ internal fun MemoryPanelContent(
                         valueRange = MemoryStore.MIN_BUDGET_CHARS.toFloat()..MemoryStore.MAX_BUDGET_CHARS.toFloat(),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MEMORY_BUDGET_PRESETS.forEach { (chars, label) ->
+                            val active = shownBudget == chars
+                            Chip(
+                                modifier = Modifier.weight(1f),
+                                colors = if (active) accentChipColors else CouiChipDefaults.colors(isDark),
+                                onClick = {
+                                    budgetDraft = chars.toFloat()
+                                    if (chars != s.memoryBudget) s.applyMemoryBudget(chars)
+                                },
+                            ) {
+                                Text(
+                                    text = label,
+                                    kind = CouiTextKind.Chip,
+                                    color = if (active) cs.accent else cs.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // 2. 记忆管理（独立纯白分组，避免混排导致底色异常）
+        // 3. 记忆管理（补齐 Divider 与右箭头）
         item {
             Group(title = "记忆管理") {
                 SettingItem(
@@ -228,15 +274,19 @@ internal fun MemoryPanelContent(
                     summary = "全屏编辑 MEMORY.md 原文",
                     value = "${s.memoryTotalChars} 字",
                     valueColor = cs.onSurfaceVariant,
+                    showArrow = true,
                     onClick = { onNavigate(SettingsPage.MemoryEditor) },
                 )
+                Divider()
                 SettingItem(
                     title = "快速追加一条",
                     summary = "按分类标签写入核心区",
                     value = "新增",
                     valueColor = cs.accent,
+                    showArrow = true,
                     onClick = { onNavigate(SettingsPage.MemoryAdd) },
                 )
+                Divider()
                 SettingItem(
                     title = "清理重复条目",
                     summary = "删除核心区里内容完全重复的条目",
@@ -251,7 +301,7 @@ internal fun MemoryPanelContent(
             }
         }
 
-        // 5 & 12. 核心记忆预览 + 标签分类筛选
+        // 4. 核心记忆预览 + Chip 标签筛选 + 编辑/复制/删除菜单
         item {
             Group(title = "核心记忆预览（${filteredMemories.size}/${s.memories.size}）") {
                 if (filterTags.size > 1) {
@@ -263,11 +313,17 @@ internal fun MemoryPanelContent(
                     ) {
                         items(filterTags) { tag ->
                             val selected = selectedTag == tag
-                            Button(
-                                text = tag,
-                                style = if (selected) CouiButtonStyle.Primary else CouiButtonStyle.Secondary,
+                            Chip(
+                                colors = if (selected) accentChipColors else CouiChipDefaults.colors(isDark),
                                 onClick = { selectedTag = tag },
-                            )
+                            ) {
+                                Text(
+                                    text = tag,
+                                    kind = CouiTextKind.Chip,
+                                    color = if (selected) cs.accent else cs.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                     Divider()
@@ -298,33 +354,188 @@ internal fun MemoryPanelContent(
                                     text = body,
                                     kind = CouiTextKind.ItemTitle,
                                     color = cs.onSurface,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             },
                             summary = {
-                                Text(
-                                    text = "分类：$tag",
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = if (tag == "未分类") cs.onSurfaceVariant else cs.accent,
-                                )
+                                Row(
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = tag,
+                                        kind = CouiTextKind.GroupFooter,
+                                        color = if (tag == "未分类") cs.onSurfaceVariant else cs.accent,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(CouiCapsuleShape)
+                                            .background(
+                                                if (tag == "未分类") cs.onSurface.copy(alpha = if (isDark) 0.10f else 0.06f)
+                                                else cs.controlAccent.copy(alpha = if (isDark) 0.18f else 0.10f),
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
                             },
                             trailing = {
-                                Button(
-                                    text = "删除",
-                                    style = CouiButtonStyle.Secondary,
-                                    colors = CouiButtonColors(
-                                        Color.Transparent,
-                                        CouiDestructive,
-                                        Color.Transparent,
-                                        CouiDestructive.copy(alpha = 0.4f),
-                                    ),
-                                    onClick = {
-                                        s.removeMemory(mem.id)
-                                        Toast.makeText(ctx, "已删除该条记忆", Toast.LENGTH_SHORT).show()
-                                    },
-                                )
+                                Box(
+                                    Modifier
+                                        .size(40.dp)
+                                        .clip(CouiShape(10.dp, 3f))
+                                        .clickable { menuTargetId = mem.id },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = CouiIcons.Outlined.More,
+                                        contentDescription = "记忆操作",
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    if (menuTargetId == mem.id) {
+                                        Menu(
+                                            expanded = true,
+                                            onDismissRequest = { if (menuTargetId == mem.id) menuTargetId = null },
+                                            items = listOf(
+                                                CouiMenuItem("edit", "编辑", icon = CouiIcons.Outlined.Pen),
+                                                CouiMenuItem("copy", "复制内容", icon = CouiIcons.Outlined.LayoutSpliced),
+                                                CouiMenuItem(
+                                                    "delete",
+                                                    "删除",
+                                                    icon = CouiIcons.Outlined.Delete,
+                                                    iconTint = CouiDestructive,
+                                                    dividerBefore = true,
+                                                ),
+                                            ),
+                                            onItemClick = { clicked ->
+                                                menuTargetId = null
+                                                when (clicked.value) {
+                                                    "edit" -> editTarget = Triple(mem, tag, body)
+                                                    "copy" -> {
+                                                        clipboard.setText(AnnotatedString(body))
+                                                        Toast.makeText(ctx, "已复制该条记忆", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    "delete" -> deleteTarget = mem
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
                             },
+                            onClick = { editTarget = Triple(mem, tag, body) },
                         )
                     }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+
+    editTarget?.let { (mem, initialTag, initialBody) ->
+        MemoryEditDialog(
+            initialTag = if (initialTag == "未分类") MEMORY_PRESET_TAGS.first() else initialTag,
+            initialBody = initialBody,
+            onDismiss = { editTarget = null },
+            onDelete = {
+                editTarget = null
+                deleteTarget = mem
+            },
+            onSave = { tag, body ->
+                s.updateMemory(mem.id, "[$tag] $body")
+                editTarget = null
+                Toast.makeText(ctx, "已更新记忆", Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+
+    deleteTarget?.let { target ->
+        val (_, body) = parseMemoryTag(target.content)
+        Dialog(
+            onDismissRequest = { deleteTarget = null },
+            title = "删除这条记忆？",
+            message = body.take(80),
+            dismissAction = CouiDialogAction("取消", onClick = { deleteTarget = null }),
+            confirmAction = dangerAction(text = "删除") {
+                s.removeMemory(target.id)
+                deleteTarget = null
+                Toast.makeText(ctx, "已删除该条记忆", Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MemoryEditDialog(
+    initialTag: String,
+    initialBody: String,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+    onSave: (tag: String, body: String) -> Unit,
+) {
+    val cs = CouiTheme.colorScheme
+    val isDark = CouiTheme.isDark
+    var selectedTag by remember(initialTag, initialBody) { mutableStateOf(initialTag) }
+    var body by remember(initialTag, initialBody) { mutableStateOf(initialBody) }
+    val accentChipColors = CouiChipDefaults.colors(isDark).copy(
+        container = cs.controlAccent.copy(alpha = if (isDark) 0.20f else 0.10f),
+        content = cs.accent,
+    )
+    Dialog(
+        onDismissRequest = onDismiss,
+        title = "编辑核心记忆",
+        dismissAction = CouiDialogAction("取消", onClick = onDismiss),
+        confirmAction = CouiDialogAction(
+            text = "保存",
+            style = CouiButtonStyle.Primary,
+            enabled = body.trim().isNotEmpty(),
+            onClick = { onSave(selectedTag, body.trim()) },
+        ),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val tagChoices = (MEMORY_PRESET_TAGS + initialTag).distinct()
+                tagChoices.forEach { tag ->
+                    val active = selectedTag == tag
+                    Chip(
+                        colors = if (active) accentChipColors else CouiChipDefaults.colors(isDark),
+                        onClick = { selectedTag = tag },
+                    ) {
+                        Text(
+                            text = tag,
+                            kind = CouiTextKind.Chip,
+                            color = if (active) cs.accent else cs.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            UnderlinedTextField(
+                value = body,
+                onValueChange = { body = it },
+                title = "记忆内容",
+                placeholder = "输入需要长期记住的事实或偏好",
+                minLines = 2,
+                maxLines = 6,
+                clearable = true,
+                contentPadding = PaddingValues(start = 0.dp, top = 8.dp, end = 0.dp, bottom = 10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Button(style = CouiButtonStyle.Transparent, onClick = onDelete) {
+                    Text(text = "删除此条", kind = CouiTextKind.Button, color = CouiDestructive)
                 }
             }
         }
@@ -340,7 +551,9 @@ internal fun MemoryFileEditorScreen(
 ) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
     var text by remember(s.memoryText) { mutableStateOf(s.memoryText) }
+    val filePath = remember(ctx) { runCatching { MemoryStore.file(ctx).absolutePath }.getOrDefault("") }
 
     SettingsLazyList(pad) {
         item {
@@ -361,6 +574,31 @@ internal fun MemoryFileEditorScreen(
                                 kind = CouiTextKind.ItemValue,
                                 color = cs.accent,
                             )
+                        }
+                    },
+                    summary = {
+                        Row(
+                            modifier = Modifier.padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (filePath.isNotEmpty()) {
+                                Chip(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(filePath))
+                                        Toast.makeText(ctx, "已复制文件路径", Toast.LENGTH_SHORT).show()
+                                    },
+                                ) {
+                                    Text(text = "复制路径", kind = CouiTextKind.Chip, color = cs.onSurface)
+                                }
+                            }
+                            Chip(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(text))
+                                    Toast.makeText(ctx, "已复制全文", Toast.LENGTH_SHORT).show()
+                                },
+                            ) {
+                                Text(text = "复制全文", kind = CouiTextKind.Chip, color = cs.onSurface)
+                            }
                         }
                     },
                 )
@@ -400,13 +638,13 @@ internal fun MemoryFileEditorScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Button(
-                    text = "取消",
                     style = CouiButtonStyle.Secondary,
                     modifier = Modifier.weight(1f),
                     onClick = onDone,
-                )
+                ) {
+                    Text(text = "取消", kind = CouiTextKind.Button, color = cs.onSurface)
+                }
                 Button(
-                    text = "保存文件",
                     style = CouiButtonStyle.Primary,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -414,13 +652,15 @@ internal fun MemoryFileEditorScreen(
                         Toast.makeText(ctx, "记忆文件已保存", Toast.LENGTH_SHORT).show()
                         onDone()
                     },
-                )
+                ) {
+                    Text(text = "保存文件", kind = CouiTextKind.Button, color = Color.White)
+                }
             }
         }
     }
 }
 
-/** 2 & 12. 全屏二级页：新增一条核心记忆（带分类标签选择）。 */
+/** 3. 全屏二级页：新增一条核心记忆（原生 COUI Chip 标签 + UnderlinedTextField）。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MemoryAddScreen(
@@ -430,8 +670,13 @@ internal fun MemoryAddScreen(
 ) {
     val ctx = LocalContext.current
     val cs = CouiTheme.colorScheme
+    val isDark = CouiTheme.isDark
     var selectedTag by remember { mutableStateOf(MEMORY_PRESET_TAGS.first()) }
     var content by remember { mutableStateOf("") }
+    val accentChipColors = CouiChipDefaults.colors(isDark).copy(
+        container = cs.controlAccent.copy(alpha = if (isDark) 0.20f else 0.10f),
+        content = cs.accent,
+    )
 
     SettingsLazyList(pad) {
         item {
@@ -448,17 +693,15 @@ internal fun MemoryAddScreen(
                 ) {
                     MEMORY_PRESET_TAGS.forEach { tag ->
                         val active = selectedTag == tag
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (active) cs.accent else cs.onSurface.copy(alpha = 0.06f))
-                                .clickable { selectedTag = tag }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        Chip(
+                            colors = if (active) accentChipColors else CouiChipDefaults.colors(isDark),
+                            onClick = { selectedTag = tag },
                         ) {
                             Text(
                                 text = tag,
-                                kind = CouiTextKind.ItemSummary,
-                                color = if (active) cs.onAccent else cs.onSurface,
+                                kind = CouiTextKind.Chip,
+                                color = if (active) cs.accent else cs.onSurface,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -467,26 +710,15 @@ internal fun MemoryAddScreen(
         }
         item {
             Group(title = "记忆内容") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    if (content.isEmpty()) {
-                        Text(
-                            text = "例如：我的主力机是 Galaxy Z Fold8，回复默认使用简体中文",
-                            kind = CouiTextKind.ItemSummary,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                    BasicTextField(
-                        value = content,
-                        onValueChange = { content = it },
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp, lineHeight = 23.sp),
-                        cursorBrush = SolidColor(cs.accent),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
-                    )
-                }
+                UnderlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    placeholder = "例如：我的主力机是 Galaxy Z Fold8，回复默认使用简体中文",
+                    minLines = 3,
+                    maxLines = 8,
+                    clearable = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
         item {
@@ -497,13 +729,13 @@ internal fun MemoryAddScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Button(
-                    text = "取消",
                     style = CouiButtonStyle.Secondary,
                     modifier = Modifier.weight(1f),
                     onClick = onDone,
-                )
+                ) {
+                    Text(text = "取消", kind = CouiTextKind.Button, color = cs.onSurface)
+                }
                 Button(
-                    text = "保存到核心区",
                     style = CouiButtonStyle.Primary,
                     enabled = content.trim().isNotEmpty(),
                     modifier = Modifier.weight(1f),
@@ -515,7 +747,9 @@ internal fun MemoryAddScreen(
                             onDone()
                         }
                     },
-                )
+                ) {
+                    Text(text = "保存到核心区", kind = CouiTextKind.Button, color = Color.White)
+                }
             }
         }
     }
