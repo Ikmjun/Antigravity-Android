@@ -439,7 +439,7 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                         },
                         onToggle = {
                             scope.launch {
-                                val action = "disable"
+                                val action = if (entry.enabled) "disable" else "enable"
                                 withContext(Dispatchers.IO) { s.pluginAction(action, entry.name) }
                                 reloadInstalled()
                             }

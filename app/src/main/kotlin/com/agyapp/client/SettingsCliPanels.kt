@@ -1,6 +1,7 @@
 package com.agyapp.client
 
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -149,16 +150,78 @@ fun PluginManagerPanel(s: AgySession) {
     val scope = rememberCoroutineScope()
     var entries by remember { mutableStateOf<List<PluginEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var repairing by remember { mutableStateOf(false) }
+    var busyPlugin by remember { mutableStateOf<String?>(null) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var showInstallDialog by remember { mutableStateOf(false) }
+    var detailTarget by remember { mutableStateOf<PluginEntry?>(null) }
     var uninstallTarget by remember { mutableStateOf<String?>(null) }
+    var authPlugin by remember { mutableStateOf<String?>(null) }
+    val authVisible = remember { mutableStateOf(false) }
 
-    fun reload() {
+    fun toast(msg: String) {
+        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    fun reload(showToast: Boolean = false) {
         loading = true
         scope.launch {
             val parsed = withContext(Dispatchers.IO) { parsePluginLines(s.pluginList()) }
             entries = parsed
             loading = false
+            // 同步更新详情弹窗里的状态，避免启用/停用后弹窗显示旧值
+            detailTarget = detailTarget?.let { cur -> parsed.firstOrNull { it.name == cur.name } }
+            if (showToast) toast("已刷新：共 ${parsed.size} 个插件")
+        }
+    }
+
+    fun togglePlugin(plugin: PluginEntry, enable: Boolean) {
+        if (busyPlugin != null) return
+        busyPlugin = plugin.name
+        val action = if (enable) "enable" else "disable"
+        scope.launch {
+            val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction(action, plugin.name) }
+            busyPlugin = null
+            if (ok) {
+                toast(if (enable) "已启用 ${plugin.displayName}" else "已停用 ${plugin.displayName}")
+            } else {
+                val label = if (enable) "启用" else "停用"
+                statusMsg = "${label}失败：$msg"
+                toast("${label}失败：$msg")
+            }
+            reload()
+        }
+    }
+
+    fun repairNetwork(singlePlugin: String? = null) {
+        if (repairing) return
+        repairing = true
+        statusMsg = if (singlePlugin == null) "正在修复插件网络…" else "正在修复 $singlePlugin 网络…"
+        scope.launch {
+            val resultText = withContext(Dispatchers.IO) {
+                runCatching {
+                    val appCtx = AppCtx.get() ?: ctx.applicationContext
+                    val dns = PluginNet.writeResolvConf(appCtx)
+                    val dnsLine = dns.lineSequence()
+                        .firstOrNull { it.startsWith("nameserver") }
+                        ?.removePrefix("nameserver ")
+                        ?.trim()
+                        .orEmpty()
+                        .ifBlank { "默认" }
+                    if (singlePlugin != null) {
+                        val patched = PluginNet.patchPlugin(appCtx, singlePlugin)
+                        PluginHealthCheck.invalidate(singlePlugin)
+                        if (patched) "已修补 $singlePlugin 网络路径；DNS=$dnsLine"
+                        else "DNS 已重写（$dnsLine），二进制无需改动"
+                    } else {
+                        val n = PluginNet.patchAllInstalled(appCtx)
+                        "已修复 $n 个二进制；DNS=$dnsLine"
+                    }
+                }.getOrElse { "修复失败：${it.message}" }
+            }
+            repairing = false
+            statusMsg = resultText
+            toast(resultText)
         }
     }
 
@@ -177,8 +240,13 @@ fun PluginManagerPanel(s: AgySession) {
         val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
         if (bytes == null) {
             statusMsg = "读取文件失败"
+            toast("读取文件失败")
         } else {
-            s.installPluginZip(name, { bytes }) { msg -> statusMsg = msg; reload() }
+            s.installPluginZip(name, { bytes }) { msg ->
+                statusMsg = msg
+                toast(msg)
+                reload()
+            }
         }
     }
 
@@ -187,93 +255,94 @@ fun PluginManagerPanel(s: AgySession) {
         footer = statusMsg,
     ) {
         Item(
-            title = { Text(text = "安装插件", kind = CouiTextKind.ItemTitle, color = cs.accent) },
-            summary = { Text(text = "输入插件名，或选择本地 zip 包", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            title = { Text(text = "按名称安装", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+            summary = { Text(text = "输入插件名（如 plugin@marketplace）", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
             onClick = { showInstallDialog = true },
         )
         Divider()
         Item(
-            title = { Text(text = "从文件安装（.zip）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+            title = { Text(text = "从本地安装（.zip）", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
             summary = { Text(text = "选择本地插件包，由运行时校验后安装", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
             onClick = { zipPicker.launch("application/zip") },
         )
         Divider()
         Item(
-            title = { Text(text = "刷新插件列表", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-            onClick = { reload() },
-        )
-        Divider()
-        Item(
-            title = { Text(text = "修复插件网络", kind = CouiTextKind.ItemTitle, color = cs.accent) },
-            summary = { Text(text = "修补插件二进制的 resolv.conf 并重写 DNS（登录报错时使用）", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
-            onClick = {
-                statusMsg = "正在修复…"
-                kotlin.concurrent.thread {
-                    val (dns, n) = runCatching {
-                        val ctx = AppCtx.get()
-                        val d = if (ctx != null) PluginNet.writeResolvConf(ctx) else ""
-                        val cnt = if (ctx != null) PluginNet.patchAllInstalled(ctx) else 0
-                        d to cnt
-                    }.getOrDefault("" to 0)
-                    val dnsLine = dns.lineSequence().firstOrNull { it.startsWith("nameserver") }?.removePrefix("nameserver ")?.trim().orEmpty()
-                    statusMsg = "已修复 $n 个二进制；DNS=${dnsLine.ifBlank { "默认" }}"
-                }
+            title = {
+                Text(
+                    text = if (repairing) "正在修复插件网络…" else "修复插件网络",
+                    kind = CouiTextKind.ItemTitle,
+                    color = if (repairing) cs.onSurfaceVariant else cs.accent,
+                )
             },
+            summary = { Text(text = "修补插件二进制的 resolv.conf 并重写 DNS（登录报错时使用）", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+            onClick = { if (!repairing) repairNetwork() },
         )
     }
 
     Spacer(Modifier.height(12.dp))
 
-    Group(title = "已安装插件（${entries.size}）", footer = if (entries.isNotEmpty()) "开关直接映射运行时的 enable / disable" else null) {
+    val enabledCount = entries.count { it.enabled }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (entries.isEmpty()) "已安装插件（0）" else "已安装插件（$enabledCount / ${entries.size} 已启用）",
+            kind = CouiTextKind.GroupTitle,
+            color = cs.onSurfaceVariant,
+        )
+        Text(
+            text = if (loading) "刷新中…" else "刷新",
+            kind = CouiTextKind.ItemValue,
+            color = if (loading) cs.onSurfaceVariant else cs.accent,
+            modifier = Modifier.clickable(enabled = !loading) { reload(showToast = true) },
+        )
+    }
+    Group(
+        footer = if (entries.isNotEmpty()) "开关控制启用/停用；点击插件查看详情、授权或卸载" else null,
+    ) {
         when {
-            loading -> Item(title = { Text(text = "正在加载插件列表…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) })
+            loading && entries.isEmpty() -> Item(title = { Text(text = "正在加载插件列表…", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) })
             entries.isEmpty() -> Item(title = { Text(text = "暂无已安装插件", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) })
             else -> entries.forEachIndexed { idx, plugin ->
                 if (idx > 0) Divider()
+                val isBusy = busyPlugin == plugin.name
+                val meta = listOfNotNull(
+                    if (!plugin.enabled) "已停用" else null,
+                    plugin.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+                    plugin.source.takeIf { it.isNotBlank() },
+                    plugin.description.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
                 Item(
                     title = {
                         Text(
                             text = plugin.displayName,
                             kind = CouiTextKind.ItemTitle,
-                            color = cs.onSurface,
+                            color = if (plugin.enabled) cs.onSurface else cs.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
                     summary = {
-                        val meta = listOfNotNull(
-                            plugin.version.takeIf { it.isNotBlank() }?.let { "v$it" },
-                            plugin.source.takeIf { it.isNotBlank() },
-                            plugin.description.takeIf { it.isNotBlank() },
-                        ).joinToString(" · ")
                         Text(
                             text = meta.ifBlank { "来源未知" },
                             kind = CouiTextKind.ItemSummary,
-                            color = cs.onSurfaceVariant,
+                            color = if (plugin.enabled) cs.onSurfaceVariant else CouiDestructive,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
                     trailing = {
-                        Button(
-                            text = "卸载",
-                            style = CouiButtonStyle.Secondary,
-                            colors = CouiButtonColors(
-                                Color.Transparent,
-                                CouiDestructive,
-                                Color.Transparent,
-                                CouiDestructive.copy(alpha = 0.4f),
-                            ),
-                            onClick = { uninstallTarget = plugin.name },
+                        Switch(
+                            checked = plugin.enabled,
+                            enabled = !isBusy,
+                            onCheckedChange = { checked -> togglePlugin(plugin, checked) },
                         )
                     },
-                    onClick = {
-                        scope.launch {
-                            val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction("disable", plugin.name) }
-                            statusMsg = if (ok) "已停用 ${plugin.name}" else "停用失败：$msg"
-                            reload()
-                        }
-                    },
+                    onClick = { detailTarget = plugin },
                 )
             }
         }
@@ -281,12 +350,11 @@ fun PluginManagerPanel(s: AgySession) {
 
     if (showInstallDialog) {
         val state = rememberTextFieldState("")
-        var isZip by remember { mutableStateOf(false) }
         InputDialog(
             onDismissRequest = { showInstallDialog = false },
-            title = "安装插件",
+            title = "按名称安装插件",
             state = state,
-            placeholder = "输入插件名（如 plugin[@marketplace]）",
+            placeholder = "输入插件名（如 plugin@marketplace）",
             confirmAction = CouiDialogAction(
                 text = "安装",
                 style = CouiButtonStyle.Primary,
@@ -295,9 +363,12 @@ fun PluginManagerPanel(s: AgySession) {
                     showInstallDialog = false
                     if (target.isNotEmpty()) {
                         loading = true
+                        statusMsg = "正在安装 $target…"
                         scope.launch {
                             val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction("install", target) }
-                            statusMsg = if (ok) "安装成功：$msg" else "安装失败：$msg"
+                            val result = if (ok) "安装成功：$msg" else "安装失败：$msg"
+                            statusMsg = result
+                            toast(result)
                             reload()
                         }
                     }
@@ -305,6 +376,103 @@ fun PluginManagerPanel(s: AgySession) {
             ),
             dismissAction = CouiDialogAction(text = "取消", onClick = { showInstallDialog = false }),
         )
+    }
+
+    detailTarget?.let { plugin ->
+        val isRemote = remember(plugin.name) { McpPluginBridge.isRemoteMcp(plugin.name) }
+        val isBusy = busyPlugin == plugin.name
+        Dialog(
+            onDismissRequest = { detailTarget = null },
+            title = plugin.displayName,
+            confirmAction = CouiDialogAction(
+                text = "关闭",
+                style = CouiButtonStyle.Primary,
+                onClick = { detailTarget = null },
+            ),
+        ) {
+            SettingsDialogBody {
+                Group(title = "插件信息") {
+                    Item(
+                        title = { Text(text = plugin.name, kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                        summary = {
+                            val info = listOfNotNull(
+                                plugin.version.takeIf { it.isNotBlank() }?.let { "版本 v$it" },
+                                plugin.source.takeIf { it.isNotBlank() }?.let { "来源 $it" },
+                                plugin.description.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            Text(
+                                text = info.ifBlank { "无额外元数据" },
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                        },
+                    )
+                }
+                Group(title = "管理") {
+                    Item(
+                        title = { Text(text = "启用此插件", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
+                        summary = {
+                            Text(
+                                text = if (plugin.enabled) "已启用，新会话可用" else "已停用，点击开关重新启用",
+                                kind = CouiTextKind.ItemSummary,
+                                color = if (plugin.enabled) cs.onSurfaceVariant else CouiDestructive,
+                            )
+                        },
+                        trailing = {
+                            Switch(
+                                checked = plugin.enabled,
+                                enabled = !isBusy,
+                                onCheckedChange = { checked -> togglePlugin(plugin, checked) },
+                            )
+                        },
+                        onClick = { if (!isBusy) togglePlugin(plugin, !plugin.enabled) },
+                    )
+                    Divider()
+                    Item(
+                        title = { Text(text = "授权与登录状态", kind = CouiTextKind.ItemTitle, color = cs.accent) },
+                        summary = {
+                            Text(
+                                text = if (isRemote) "远程 MCP 插件，首次在对话中调用时会自动发起登录"
+                                else "打开授权弹层，查看状态或执行 OAuth 登录",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                            )
+                        },
+                        onClick = {
+                            if (isRemote) {
+                                toast("${plugin.displayName} 已接入，首次在对话中调用时会自动登录")
+                            } else {
+                                detailTarget = null
+                                authPlugin = plugin.name
+                                authVisible.value = true
+                            }
+                        },
+                    )
+                    Divider()
+                    Item(
+                        title = {
+                            Text(
+                                text = if (repairing) "正在修复网络…" else "修复此插件网络",
+                                kind = CouiTextKind.ItemTitle,
+                                color = if (repairing) cs.onSurfaceVariant else cs.onSurface,
+                            )
+                        },
+                        summary = { Text(text = "仅修补该插件的 resolv.conf 与 DNS 配置", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                        onClick = { if (!repairing) repairNetwork(plugin.name) },
+                    )
+                    Divider()
+                    Item(
+                        title = { Text(text = "卸载插件", kind = CouiTextKind.ItemTitle, color = CouiDestructive) },
+                        summary = { Text(text = "从运行时移除此插件", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                        onClick = {
+                            val name = plugin.name
+                            detailTarget = null
+                            uninstallTarget = name
+                        },
+                    )
+                }
+            }
+        }
     }
 
     uninstallTarget?.let { target ->
@@ -315,7 +483,9 @@ fun PluginManagerPanel(s: AgySession) {
                 uninstallTarget = null
                 scope.launch {
                     val (ok, msg) = withContext(Dispatchers.IO) { s.pluginAction("uninstall", target) }
-                    statusMsg = if (ok) "已卸载 $target" else "卸载失败：$msg"
+                    val result = if (ok) "已卸载 $target" else "卸载失败：$msg"
+                    statusMsg = result
+                    toast(result)
                     reload()
                 }
             },
@@ -323,6 +493,16 @@ fun PluginManagerPanel(s: AgySession) {
         ) {
             Text(text = "确定卸载插件「$target」吗？", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
         }
+    }
+
+    authPlugin?.let { name ->
+        PluginAuthSheet(
+            pluginName = name,
+            proxyUrl = s.proxyUrl,
+            visibleState = authVisible,
+            onDismiss = { authVisible.value = false; reload() },
+            onFinished = { msg -> toast(msg); reload() },
+        )
     }
 }
 

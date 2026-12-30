@@ -227,6 +227,7 @@ internal data class PluginEntry(
     val version: String = "",
     val source: String = "",
     val description: String = "",
+    val enabled: Boolean = true,
 ) {
     val displayName: String get() = name.ifBlank { "（未命名插件）" }
 }
@@ -255,7 +256,8 @@ internal fun parsePluginLines(lines: List<String>): List<PluginEntry> {
                 name = m.groupValues[1],
                 version = m.groupValues.getOrNull(3)?.trim().orEmpty(),
                 source = "",
-                description = if (m.groupValues.getOrNull(2) == "disabled") "已停用" else "",
+                description = "",
+                enabled = m.groupValues.getOrNull(2) != "disabled",
             )
         } else if (cur != null) {
             val t = line.trim()
@@ -283,7 +285,8 @@ internal fun encodePlugins(list: List<PluginEntry>): String {
                 .put("name", it.name)
                 .put("version", it.version)
                 .put("source", it.source)
-                .put("description", it.description),
+                .put("description", it.description)
+                .put("enabled", it.enabled),
         )
     }
     return arr.toString()
@@ -300,6 +303,7 @@ internal fun decodePlugins(raw: String?): List<PluginEntry> {
                 version = o.optString("version"),
                 source = o.optString("source"),
                 description = o.optString("description"),
+                enabled = o.optBoolean("enabled", true),
             )
         }
     }.getOrDefault(emptyList())

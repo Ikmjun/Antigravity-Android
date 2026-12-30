@@ -96,4 +96,28 @@ class ToolResolveTest {
         assertEquals("管理后台任务", toolDisplayName("manage_task"))
         assertEquals("通用工具", toolDisplayName("tool"))
     }
+
+    @Test
+    fun parsesAndRoundTripsPluginEnabledState() {
+        val parsed = parsePluginLines(
+            listOf(
+                "Installed plugins:",
+                "- gmail (enabled, 0.0.9)",
+                "    Source:     antigravity",
+                "    Components: 1 skill",
+                "- sinch (disabled, 0.5.14)",
+                "    Source:     antigravity",
+                "    Components: 66 skills, 2 MCP servers",
+            ),
+        )
+        assertEquals(2, parsed.size)
+        assertEquals(true, parsed[0].enabled)
+        assertEquals("0.0.9", parsed[0].version)
+        assertEquals("1 skill", parsed[0].description)
+        assertEquals(false, parsed[1].enabled)
+        assertEquals("66 skills, 2 MCP servers", parsed[1].description)
+
+        val decoded = decodePlugins(encodePlugins(parsed))
+        assertEquals(parsed, decoded)
+    }
 }

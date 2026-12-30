@@ -115,19 +115,17 @@ internal fun ExtensionsPanel(
 ) {
     val cs = CouiTheme.colorScheme
     var skillsExpanded by remember { mutableStateOf(false) }
+    var skillQuery by remember { mutableStateOf("") }
     SettingsLazyList(pad) {
                         // 市场入口放最上面：下面已装列表一长就把它顶出屏幕了
                         item {
                             Group(title = "插件市场") {
-                                Item(
-                                    title = { Text(text = "浏览插件市场", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                                    summary = {
-                                        Text(
-                                            text = "浏览可安装的插件，点一下即装；装完点卡片可授权",
-                                            kind = CouiTextKind.ItemSummary,
-                                            color = cs.onSurfaceVariant,
-                                        )
-                                    },
+                                SettingItem(
+                                    title = "浏览插件市场",
+                                    summary = "浏览可安装的插件，点一下即装；装完点卡片可授权",
+                                    value = "",
+                                    valueColor = cs.onSurfaceVariant,
+                                    showArrow = true,
                                     onClick = { onNavigate(SettingsPage.PluginMarket) },
                                 )
                             }
@@ -136,12 +134,18 @@ internal fun ExtensionsPanel(
 
                         item { PluginManagerPanel(s) }
 
-                        // 内置 Skills：默认收起成一张卡片，点开才列出全部
+                        // 内置技能：默认收起成一张卡片，点开支持搜索筛选与启停
                         item {
                             Spacer(Modifier.height(8.dp))
+                            val enabledSkills = s.skillList.count { it.second }
+                            val filteredSkills = remember(s.skillList, skillQuery) {
+                                val q = skillQuery.trim().lowercase()
+                                if (q.isEmpty()) s.skillList
+                                else s.skillList.filter { it.first.lowercase().contains(q) }
+                            }
                             Group(
-                                title = "内置 Skills（${s.skillList.size}）",
-                                footer = if (skillsExpanded) "点条目可启用 / 停用，切换后会重连" else null,
+                                title = "内置技能（${s.skillList.size}）",
+                                footer = if (skillsExpanded) "切换启用 / 停用后会重连运行时生效" else "展开可搜索并启用 / 停用单个技能",
                             ) {
                                 Item(
                                     title = {
@@ -153,8 +157,7 @@ internal fun ExtensionsPanel(
                                     },
                                     summary = {
                                         Text(
-                                            text = "运行时自带的技能，共 ${s.skillList.size} 个 · " +
-                                                "已启用 ${s.skillList.count { it.second }} 个",
+                                            text = "运行时自带技能，已启用 $enabledSkills / ${s.skillList.size} 个",
                                             kind = CouiTextKind.ItemSummary,
                                             color = cs.onSurfaceVariant,
                                         )
@@ -178,7 +181,7 @@ internal fun ExtensionsPanel(
                                         Item(
                                             title = {
                                                 Text(
-                                                    text = "暂无已加载 Skills",
+                                                    text = "暂无已加载技能",
                                                     kind = CouiTextKind.ItemSummary,
                                                     color = cs.onSurfaceVariant,
                                                 )
@@ -186,33 +189,56 @@ internal fun ExtensionsPanel(
                                             onClick = { s.refreshExtras() },
                                         )
                                     } else {
-                                        s.skillList.forEach { (name, enabled) ->
+                                        Divider(color = cs.outlineVariant.copy(alpha = 0.4f))
+                                        UnderlinedTextField(
+                                            value = skillQuery,
+                                            onValueChange = { skillQuery = it },
+                                            placeholder = "搜索技能名称…",
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        )
+                                        if (filteredSkills.isEmpty()) {
                                             Divider(color = cs.outlineVariant.copy(alpha = 0.4f))
                                             Item(
                                                 title = {
                                                     Text(
-                                                        text = name,
-                                                        kind = CouiTextKind.ItemTitle,
-                                                        color = cs.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                },
-                                                summary = {
-                                                    Text(
-                                                        text = if (enabled) "已启用" else "已禁用",
+                                                        text = "没有匹配的技能",
                                                         kind = CouiTextKind.ItemSummary,
-                                                        color = if (enabled) cs.onSurfaceVariant else CouiDestructive,
+                                                        color = cs.onSurfaceVariant,
                                                     )
                                                 },
-                                                trailing = {
-                                                    Switch(
-                                                        checked = enabled,
-                                                        onCheckedChange = { s.toggleSkill(name) },
-                                                    )
-                                                },
-                                                onClick = { s.toggleSkill(name) },
                                             )
+                                        } else {
+                                            filteredSkills.forEach { (name, enabled) ->
+                                                Divider(color = cs.outlineVariant.copy(alpha = 0.4f))
+                                                Item(
+                                                    title = {
+                                                        Text(
+                                                            text = name,
+                                                            kind = CouiTextKind.ItemTitle,
+                                                            color = if (enabled) cs.onSurface else cs.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    },
+                                                    summary = {
+                                                        Text(
+                                                            text = if (enabled) "已启用" else "已禁用",
+                                                            kind = CouiTextKind.ItemSummary,
+                                                            color = if (enabled) cs.onSurfaceVariant else CouiDestructive,
+                                                        )
+                                                    },
+                                                    trailing = {
+                                                        Switch(
+                                                            checked = enabled,
+                                                            onCheckedChange = { s.toggleSkill(name) },
+                                                        )
+                                                    },
+                                                    onClick = { s.toggleSkill(name) },
+                                                )
+                                            }
                                         }
                                     }
                                 }
