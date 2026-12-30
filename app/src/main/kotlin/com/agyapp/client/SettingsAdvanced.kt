@@ -152,7 +152,7 @@ internal fun AdvancedPanel(
     }
 }
 
-/** 账号工具：同步当前凭据到账号列表、检测 OAuth 连通性（低频操作，收在「高级」页）。 */
+/** 账号工具：检测 Google OAuth 网络连通性（低频操作，收在「高级」页）。 */
 @Composable
 internal fun AccountToolsCard(s: AgySession) {
     val cs = CouiTheme.colorScheme
@@ -160,12 +160,6 @@ internal fun AccountToolsCard(s: AgySession) {
     var pinging by remember { mutableStateOf(false) }
     var pingResult by remember { mutableStateOf<String?>(null) }
     Group(title = "账号工具", footer = "检测连通性只测试到 Google OAuth 的网络，不改变登录状态") {
-        Item(
-            title = { Text(text = "同步当前账号", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-            summary = { Text(text = "将本机当前凭据写入多账号列表", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
-            onClick = { s.saveAsAccount("") },
-        )
-        Divider()
         Item(
             title = { Text(text = "检测 OAuth 连通性", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
             summary = {
