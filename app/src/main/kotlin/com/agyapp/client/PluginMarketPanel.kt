@@ -352,16 +352,16 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                        .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (refreshingSources) "正在同步 GitHub 市场…" else "含精选中文源（严格 SHA256 校验）",
+                        text = if (refreshingSources) "正在同步 GitHub 市场…" else "精选中文源已启用 · SHA256 校验",
                         kind = CouiTextKind.GroupFooter,
                         color = cs.onSurfaceVariant,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(
                             text = if (refreshingSources) "同步中…" else "刷新",
                             kind = CouiTextKind.ItemValue,
@@ -755,20 +755,18 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
 
     // ── 市场源管理弹窗（默认 GitHub 精选源 + 自定义 HTTPS marketplace.json 源）──
     if (showSourcesDialog) {
+        val trimmedInput = newSourceUrl.trim()
+        val inputInvalid = trimmedInput.isNotEmpty() && !trimmedInput.startsWith("https://")
         Dialog(
             onDismissRequest = { showSourcesDialog = false },
             title = "市场源管理",
             confirmAction = CouiDialogAction(
-                text = "保存并刷新",
+                text = if (trimmedInput.isNotEmpty()) "添加并刷新" else "立即刷新",
                 style = CouiButtonStyle.Primary,
+                enabled = !inputInvalid,
                 onClick = {
-                    val trimmed = newSourceUrl.trim()
-                    if (trimmed.isNotEmpty()) {
-                        if (!trimmed.startsWith("https://")) {
-                            toast("仅支持 https:// 开头的 marketplace.json 地址")
-                            return@CouiDialogAction
-                        }
-                        customUrls = (customUrls + trimmed).distinct()
+                    if (trimmedInput.isNotEmpty()) {
+                        customUrls = (customUrls + trimmedInput).distinct()
                         PluginMarketSources.saveCustomUrls(ctx, customUrls)
                         newSourceUrl = ""
                     }
@@ -779,10 +777,29 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
             dismissAction = CouiDialogAction("关闭", onClick = { showSourcesDialog = false }),
         ) {
             SettingsDialogBody {
-                Group(title = "内置精选市场") {
+                Group(
+                    title = "内置精选市场",
+                    footer = "仓库：Ikmjun/agyapp-marketplace",
+                ) {
                     Item(
-                        title = { Text(text = "Ikmjun/agyapp-marketplace", kind = CouiTextKind.ItemTitle, color = cs.onSurface) },
-                        summary = { Text(text = "GitHub 精选中文插件源（严格 SHA256 校验）", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant) },
+                        title = {
+                            Text(
+                                text = "精选中文市场",
+                                kind = CouiTextKind.ItemTitle,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        summary = {
+                            Text(
+                                text = "严格 SHA256 校验 · 开箱即用",
+                                kind = CouiTextKind.ItemSummary,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                         trailing = {
                             Switch(
                                 checked = curatedEnabled,
@@ -803,17 +820,29 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                 }
                 Group(
                     title = "自定义市场源（${customUrls.size}）",
-                    footer = "填写 GitHub raw 或任意 HTTPS 的 marketplace.json 地址",
+                    footer = if (inputInvalid) "仅支持 https:// 开头的 marketplace.json 地址"
+                    else "支持 GitHub raw 或任意 HTTPS 清单",
                 ) {
                     customUrls.forEachIndexed { idx, url ->
                         if (idx > 0) Divider()
+                        val host = remember(url) { runCatching { java.net.URL(url).host }.getOrDefault(url) }
+                        val path = remember(url) { runCatching { java.net.URL(url).path.ifBlank { "/" } }.getOrDefault("") }
                         Item(
                             title = {
                                 Text(
-                                    text = url.removePrefix("https://"),
-                                    kind = CouiTextKind.ItemSummary,
+                                    text = host,
+                                    kind = CouiTextKind.ItemTitle,
                                     color = cs.onSurface,
-                                    maxLines = 2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            summary = {
+                                Text(
+                                    text = path,
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             },
@@ -832,15 +861,36 @@ internal fun PluginMarketPanel(s: AgySession, pad: PaddingValues = PaddingValues
                         )
                     }
                     if (customUrls.isNotEmpty()) Divider()
-                    UnderlinedTextField(
-                        value = newSourceUrl,
-                        onValueChange = { newSourceUrl = it },
-                        placeholder = "https://raw.githubusercontent.com/.../marketplace.json",
-                        maxLines = 1,
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                    )
+                            .padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UnderlinedTextField(
+                            value = newSourceUrl,
+                            onValueChange = { newSourceUrl = it },
+                            title = "添加源地址",
+                            placeholder = "粘贴 marketplace.json 链接",
+                            clearable = newSourceUrl.isNotEmpty(),
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "粘贴",
+                            kind = CouiTextKind.ItemValue,
+                            color = cs.accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                    if (clip.isEmpty()) toast("剪贴板为空") else newSourceUrl = clip
+                                }
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                        )
+                    }
                 }
             }
         }
