@@ -75,9 +75,9 @@ internal fun toolIcon(name: String): ImageVector {
             CouiIcons.Filled.ScanDocument
         "phone" in low || "screen" in low || "tap" in low || "click" in low || "open" in low || "swipe" in low ->
             CouiIcons.Filled.Phone
-        "search" in low || "web" in low || "fetch" in low || "http" in low ->
+        "search" in low || "web" in low || "fetch" in low || "http" in low || "page" in low || "network" in low ->
             CouiIcons.Outlined.Search
-        "planner" in low -> CouiIcons.Filled.WandSpark
+        "planner" in low || "plan_review" in low -> CouiIcons.Filled.WandSpark
         "subagent" in low -> CouiIcons.Filled.Users
         else -> CouiIcons.Filled.Setting
     }
@@ -90,13 +90,26 @@ internal fun toolDisplayName(name: String): String {
         low == "invoke_subagent" || low == "call_subagent" || low == "spawn_subagent" -> "调用子代理"
         low == "manage_subagents" || low == "manage_subagent" || low == "subagents" -> "管理子代理"
         low == "update_plan" || low == "update_steps" || low == "todo_write" || low == "task_plan" -> "更新进度"
+        low == "plan_review" -> "方案确认"
+        low == "guardian_review" -> "安全审查"
+        low == "compact_conversation" -> "压缩上下文"
         low == "run_command" || low == "bash" || low == "shell" || low == "terminal" || "command" in low || "exec" in low -> "执行命令"
-        low == "read_file" || low == "view_file" || low == "open_file" || low == "view_image" -> "读取文件"
+        low == "read_file" || low == "view_file" || low == "open_file" -> "读取文件"
+        low == "view_image" -> "查看图片"
+        low == "image_generation" -> "生成图片"
         low == "write_file" || low == "write_to_file" || low == "create_file" -> "写入文件"
         low == "edit_file" || low == "replace_file_content" || low == "multi_edit" -> "编辑文件"
         low == "list_dir" || low == "list_directory" || low == "ls" -> "列出目录"
         "grep" in low || "find_files" in low || "file_search" in low || "code_search" in low -> "检索文件"
-        low == "search_web" || low == "web_search" || "fetch_url" in low || low == "web_fetch" -> "联网搜索"
+        low == "search_web" || low == "web_search" -> "联网搜索"
+        low == "open_page" || "fetch_url" in low || low == "web_fetch" -> "打开网页"
+        low == "find_in_page" -> "页内查找"
+        low == "network_access" -> "网络访问"
+        low == "call_mcp_tool" -> "调用 MCP 工具"
+        low == "manage_task" -> "管理后台任务"
+        low == "think" -> "思考校验"
+        low == "switch_mode" -> "切换模式"
+        low == "tool" -> "通用工具"
         low == "planner" -> "规划阶段"
         "subagent" in low -> "子代理"
         "phone" in low || "tap" in low || "click" in low || "swipe" in low || "screen" in low -> "控机操作"

@@ -61,6 +61,87 @@ internal class ToolPolicyStore private constructor(context: Context) {
     }
 }
 
+/** 判断工具名是否为 ACP/Codex 的通用占位名（需要从 title / kind / rawInput 中进一步提炼）。 */
+internal fun isGenericToolName(name: String): Boolean {
+    val low = name.trim().lowercase()
+    return low.isEmpty() || low == "tool" || low == "other" || low == "unknown"
+}
+
+private val mcpTitleRe = Regex("""^[A-Za-z0-9_.-]+:\s+([A-Za-z][A-Za-z0-9_-]*)$""")
+
+private val shellCmdPrefixRe = Regex(
+    """^(?:nsenter|python3?|pip3?|node|npm|npx|sh|bash|zsh|ls|cat|head|tail|sed|awk|grep|rg|find|pwd|cd|mkdir|cp|mv|rm|touch|chmod|chown|echo|printf|curl|wget|git|tar|unzip|zip|readlink|file|which|command|stat|du|df|ps|kill|env|export|set|test|for|if|phone-ctl|adb|pm|am|wm|input|settings|dumpsys|getprop|setprop|sha256sum|md5sum|wc|sort|uniq|cut|tr|xargs|tee|diff|patch|ln|mktemp|source|\./|/[A-Za-z0-9._-]+/)(?:\s|$|;|&&|\|)""",
+)
+
+/**
+ * 从 ACP / Codex 的工具事件与历史 ToolCall 记录中提炼规范工具键。
+ *
+ * 已有明确工具名（如 read_file、write_file、exec_command、call_mcp_tool）时直接原样返回；
+ * 仅在工具名为空或 "tool"/"other"/"unknown" 时，按 rawInput.tool → title/detail 语义 → kind → shell 特征逐级提炼。
+ */
+internal fun resolveToolKey(
+    rawName: String,
+    titleOrDetail: String = "",
+    kind: String = "",
+    rawInputTool: String = "",
+): String {
+    val raw = rawName.trim()
+    if (!isGenericToolName(raw)) return raw
+
+    val mcpTool = rawInputTool.trim()
+    if (mcpTool.isNotEmpty() && !isGenericToolName(mcpTool)) return mcpTool
+
+    val detail = titleOrDetail.trim()
+    val low = detail.lowercase()
+
+    // Codex / ACP 各类 reporter 固定标题与前缀
+    when {
+        low == "guardian review" -> return "guardian_review"
+        low == "compact conversation" -> return "compact_conversation"
+        low == "image generation" -> return "image_generation"
+        low == "implement this plan?" -> return "plan_review"
+        low.startsWith("web search") -> return "web_search"
+        low.startsWith("open page") || low == "mcp server requests to open a url" -> return "open_page"
+        low.startsWith("find in page") -> return "find_in_page"
+        low.startsWith("view image") -> return "view_image"
+        low == "read" || low.startsWith("read file") -> return "read_file"
+        low.startsWith("list files") -> return "list_dir"
+        low.startsWith("search for ") || low.startsWith("search files") -> return "file_search"
+        low.startsWith("editing files") || low.startsWith("edit file") -> return "edit_file"
+        low.startsWith("start subagent") ||
+            low.startsWith("interact with subagent") ||
+            low.startsWith("interrupt subagent") ||
+            low.startsWith("complete subagent") -> return "subagent"
+        low.contains("network access to ") -> return "network_access"
+        low == "run command" || low == "run command with file reads" -> return "exec_command"
+    }
+
+    // MCP 常见标题格式：server: tool_name（如 agy_plan: update_plan）
+    mcpTitleRe.matchEntire(detail)?.groupValues?.getOrNull(1)?.takeIf { !isGenericToolName(it) }?.let {
+        return it
+    }
+
+    // 标准 ACP kind 兜底
+    when (kind.lowercase().trim()) {
+        "read" -> return "read_file"
+        "edit", "move" -> return "edit_file"
+        "delete" -> return "delete_file"
+        "search" -> return "file_search"
+        "execute" -> return "exec_command"
+        "fetch" -> return "web_fetch"
+        "switch_mode" -> return "switch_mode"
+        "think" -> return if ("guardian" in low || "review" in low) "guardian_review" else "think"
+    }
+
+    // 历史 Codex tool_call 未保存 kind，直接将 shell 命令放在 title/detail 中
+    val cmd = detail.trimStart('"', '\'')
+    if (cmd.isNotEmpty() && (shellCmdPrefixRe.containsMatchIn(cmd) || cmd.contains("nsenter -t "))) {
+        return "exec_command"
+    }
+
+    return raw.ifEmpty { "tool" }
+}
+
 /** 单个工具的用量统计。 */
 internal data class ToolStat(
     val name: String,
@@ -103,7 +184,7 @@ internal object ToolUsageStats {
             session.turns.forEachIndexed { index, turn ->
                 val at = parseMetaTime(turn.meta) ?: session.updatedAt
                 for (tool in turn.tools) {
-                    val name = tool.name.ifBlank { "tool" }
+                    val name = resolveToolKey(tool.name, tool.detail)
                     val acc = map.getOrPut(name) { Acc() }
                     acc.calls++
                     when {

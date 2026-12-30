@@ -1256,8 +1256,16 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
             // C：工具软开关。被禁用的工具直接拒绝，并记住给模型一句提示；
             // 勾过「自动允许」的工具直接放行，不再打扰用户。
             val policy = ToolPolicyStore.get(context)
-            val toolName = req.tool.ifBlank { req.title }
-            if (toolName.isNotBlank() && policy.isDisabled(toolName)) {
+            val rawPermTool = req.tool.trim()
+            val toolName = resolveToolKey(
+                rawPermTool,
+                req.title,
+                tool?.optString("kind").orEmpty(),
+                tool?.optJSONObject("rawInput")?.optString("tool").orEmpty(),
+            ).ifBlank { req.title }
+            val disabledByPolicy = (toolName.isNotBlank() && policy.isDisabled(toolName)) ||
+                (!isGenericToolName(rawPermTool) && policy.isDisabled(rawPermTool))
+            if (disabledByPolicy) {
                 val deny = opts.firstOrNull {
                     it.first.contains("reject", true) || it.first.contains("deny", true) ||
                         it.first.contains("cancel", true)
@@ -1266,7 +1274,8 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                 approveAs(req.requestId, deny ?: "deny")
                 return
             }
-            val allowByPolicy = toolName.isNotBlank() && policy.isAutoAllowed(toolName)
+            val allowByPolicy = (toolName.isNotBlank() && policy.isAutoAllowed(toolName)) ||
+                (!isGenericToolName(rawPermTool) && policy.isAutoAllowed(rawPermTool))
             // 生效的权限预设：当前会话单独设过就以它为准，否则用全局设置。
             val effPerm = permSessionId?.let { sessionOf(it)?.permission } ?: toolPermission
             if (effPerm == "strict") {
@@ -1359,8 +1368,11 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                 // #12 工具事件批量合并：原来每个事件都在主线程 setTurn 一次，工具输出流式回传时
                 //     每 100ms 十几次整表拷贝+重组。现在先进 pending，按 80ms 合并成一次 setTurn。
                 val tcId = update.optString("toolCallId")
-                val name = update.optString("name").ifEmpty { "tool" }
+                val rawName = update.optString("name")
                 val title = update.optString("title")
+                val kind = update.optString("kind")
+                val rawInputTool = update.optJSONObject("rawInput")?.optString("tool").orEmpty()
+                val name = resolveToolKey(rawName, title, kind, rawInputTool)
                 val status = update.optString("status")
                 val detail = title.ifEmpty {
                     update.optJSONObject("args")?.let { a ->
@@ -1381,7 +1393,7 @@ internal fun AgySession.onServerMessage(o: JSONObject) {
                     }
                 }
                 val done = status == "completed" || status == "failed"
-                RunService.updateStatus(if (done) "agy · 生成中" else "agy · $name")
+                RunService.updateStatus(if (done) "agy · 生成中" else "agy · ${toolDisplayName(name)}")
                 val outputNow = outText.toString().trimEnd()
                 val plan = acpPlanItems(update)
                 // Codex repeats the original input on completion, possibly after a newer snapshot.
@@ -1463,7 +1475,7 @@ internal fun AgySession.enqueueToolUpdate(
             PendingToolUpdate(sessionId, ctx, tcId, name, detail, cappedOutput, done, failed, imgPath, planItems)
         } else {
             prev.apply {
-                if (name.isNotEmpty() && name != "tool") this.name = name
+                if (isGenericToolName(this.name) && !isGenericToolName(name)) this.name = name
                 if (detail.isNotEmpty()) this.detail = detail
                 if (cappedOutput.isNotEmpty()) this.output = cappedOutput
                 this.done = done
@@ -1511,7 +1523,9 @@ internal fun AgySession.flushToolUpdates(sessionId: String) {
                 changed = true
             } else if (idx < tools.size) {
                 val old = tools[idx]
+                val nextName = if (isGenericToolName(old.name) && !isGenericToolName(u.name)) u.name else old.name
                 val updated = old.copy(
+                    name = nextName,
                     running = !u.done,
                     failed = u.failed,
                     detail = if (u.detail.isNotEmpty()) u.detail else old.detail,
