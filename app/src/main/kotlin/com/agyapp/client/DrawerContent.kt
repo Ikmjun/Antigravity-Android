@@ -75,6 +75,7 @@ import com.itos.coui.search.rememberCouiSearchBarState
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBarSurface
 import java.util.Calendar
@@ -806,14 +807,15 @@ private fun DrawerSessionRow(
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
             )
-            BasicTextField(
+            UnderlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
-                singleLine = true,
+                placeholder = "例如：工作, 笔记",
+                clearable = draft.isNotEmpty(),
+                maxLines = 1,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 10.dp),
-                textStyle = androidx.compose.ui.text.TextStyle(color = cs.onSurface),
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
             )
         }
     }

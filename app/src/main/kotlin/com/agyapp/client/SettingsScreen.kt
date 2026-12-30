@@ -1,4 +1,7 @@
 package com.agyapp.client
+import androidx.navigation3.runtime.NavEntry
+import com.itos.coui.navigation3.CouiBackPreset
+import com.itos.coui.navigation3.PredictiveBackNavDisplay
 import com.itos.coui.shape.CouiShape
 
 import android.app.Activity
@@ -166,11 +169,7 @@ internal fun SettingsScreen(
             }
         }
 
-        // 在设置首页时把返回手势交还外层 PredictiveBackNavDisplay，享受跟手预测性返回
-        BackHandler(enabled = pageStack.size > 1) {
-            navForward = false
-            pageStack = pageStack.dropLast(1)
-        }
+        // 设置首页的返回交给外层 MainActivity 的 PredictiveBackNavDisplay，二级页由内层 PredictiveBackNavDisplay 处理
 
         LaunchedEffect(Unit) {
             s.refreshRuntime()
@@ -270,13 +269,8 @@ internal fun SettingsScreen(
                 LocalSettingsTopBarScroll provides Modifier.nestedScroll(appBarScroll.nestedScrollConnection),
                 LocalSettingsPageListStates provides pageListStates,
             ) {
-            AnimatedContent(
-                targetState = page,
-                modifier = Modifier.fillMaxSize(),
-                // COUI 视差导航转场：统一走 CouiMotion.navTransform
-                transitionSpec = { CouiMotion.navTransform(forward = navForward) },
-                label = "settings_page",
-            ) { currentPage ->
+            val settingsEntries = pageStack.map { currentPage ->
+                NavEntry(currentPage.name) {
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalSettingsPageKey provides currentPage,
                 ) {
@@ -449,7 +443,16 @@ internal fun SettingsScreen(
                 }
                 }
                 }
+                }
             }
+            // COUI 原生 PredictiveBackNavDisplay：设置内部二级/三级页同样支持跟手预测性返回与双页视差
+            PredictiveBackNavDisplay(
+                modifier = Modifier.fillMaxSize(),
+                entries = settingsEntries,
+                preset = CouiBackPreset.AOSP,
+                backHandlerEnabled = pageStack.size > 1,
+                onBack = navigateBack,
+            )
             }
 
             SettingsDialogHost(s = s, ctx = ctx, state = dlg)

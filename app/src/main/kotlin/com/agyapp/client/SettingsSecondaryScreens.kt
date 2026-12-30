@@ -35,6 +35,7 @@ import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.menu.rememberCouiMenuAnchor
 import com.itos.coui.textfield.TextFieldSelector
+import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
@@ -337,23 +338,16 @@ internal fun AddPersonaScreen(
     SettingsLazyList(pad) {
         item {
             Group(title = "角色名称") {
-                Box(
+                UnderlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "例如：代码审查员 / 英文润色助手",
+                    clearable = name.isNotEmpty(),
+                    maxLines = 1,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    if (name.isEmpty()) {
-                        Text(text = "例如：代码审查员 / 英文润色助手", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                    }
-                    BasicTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp),
-                        cursorBrush = SolidColor(cs.accent),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                )
             }
         }
         item {
@@ -361,26 +355,16 @@ internal fun AddPersonaScreen(
                 title = "系统提示词",
                 footer = "新建会话或切换角色时将自动注入此提示词。",
             ) {
-                Box(
+                UnderlinedTextField(
+                    value = prompt,
+                    onValueChange = { prompt = it },
+                    placeholder = "描述角色的行为风格、专业领域与输出格式要求…",
+                    minLines = 5,
+                    maxLines = 12,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    if (prompt.isEmpty()) {
-                        Text(
-                            text = "描述角色的行为风格、专业领域与输出格式要求…",
-                            kind = CouiTextKind.ItemSummary,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                    BasicTextField(
-                        value = prompt,
-                        onValueChange = { prompt = it },
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp, lineHeight = 22.sp),
-                        cursorBrush = SolidColor(cs.accent),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp),
-                    )
-                }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                )
             }
         }
         item {
@@ -459,23 +443,16 @@ internal fun AddMcpScreen(
         }
         item {
             Group(title = "服务名称") {
-                Box(
+                UnderlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "例如：github / filesystem",
+                    clearable = name.isNotEmpty(),
+                    maxLines = 1,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    if (name.isEmpty()) {
-                        Text(text = "例如：github / filesystem", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                    }
-                    BasicTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp),
-                        cursorBrush = SolidColor(cs.accent),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                )
             }
         }
         item {
@@ -483,22 +460,17 @@ internal fun AddMcpScreen(
                 title = "服务地址或启动命令",
                 footer = "支持 SSE/HTTP URL 或本地 stdio 命令。",
             ) {
-                Box(
+                UnderlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    placeholder = if (connModeIdx == 0) "例如：https://mcp.example.com/mcp" else "例如：npx -y @modelcontextprotocol/server-filesystem /path",
+                    clearable = url.isNotEmpty(),
+                    minLines = 2,
+                    maxLines = 5,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    if (url.isEmpty()) {
-                        Text(text = "例如：https://mcp.example.com/sse", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                    }
-                    BasicTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = FontFamily.Monospace),
-                        cursorBrush = SolidColor(cs.accent),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp),
-                    )
-                }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                )
             }
         }
         item {
@@ -545,23 +517,16 @@ internal fun AddWorkspaceScreen(
     SettingsLazyList(pad) {
         item {
             Group(title = "显示名称") {
-                Box(
+                UnderlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    placeholder = "例如：我的项目",
+                    clearable = label.isNotEmpty(),
+                    maxLines = 1,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    if (label.isEmpty()) {
-                        Text(text = "例如：我的项目", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                    }
-                    BasicTextField(
-                        value = label,
-                        onValueChange = { label = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp),
-                        cursorBrush = SolidColor(cs.accent),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                )
             }
         }
         item {
@@ -569,23 +534,16 @@ internal fun AddWorkspaceScreen(
                 title = "目录路径",
                 footer = "填写设备上的绝对路径，例如 /sdcard/Projects/demo。",
             ) {
-                Box(
+                UnderlinedTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    placeholder = "/sdcard/...",
+                    clearable = host.isNotEmpty(),
+                    maxLines = 1,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    if (host.isEmpty()) {
-                        Text(text = "/sdcard/...", kind = CouiTextKind.ItemSummary, color = cs.onSurfaceVariant)
-                    }
-                    BasicTextField(
-                        value = host,
-                        onValueChange = { host = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 14.sp, fontFamily = FontFamily.Monospace),
-                        cursorBrush = SolidColor(cs.accent),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                )
             }
         }
         item {

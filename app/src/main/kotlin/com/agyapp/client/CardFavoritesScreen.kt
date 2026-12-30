@@ -407,7 +407,6 @@ internal fun CardFavoritesScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Button(
-                        text = "删除所选（${selected.size}）",
                         style = CouiButtonStyle.Primary,
                         modifier = Modifier.fillMaxWidth(),
                         colors = CouiButtonColors(
@@ -417,7 +416,13 @@ internal fun CardFavoritesScreen(
                             Color.White.copy(alpha = 0.7f),
                         ),
                         onClick = { confirmDelete = true },
-                    )
+                    ) {
+                        Text(
+                            text = "删除所选（${selected.size}）",
+                            kind = CouiTextKind.Button,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
         }
