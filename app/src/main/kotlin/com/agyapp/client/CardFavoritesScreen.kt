@@ -139,11 +139,9 @@ internal fun CardFavoritesScreen(
     val typeOptions = remember(typeCounts) { listOf("") + typeCounts.keys.toList() }
     val allVisibleSelected = filtered.isNotEmpty() && filtered.all { selected.contains(it.key) }
 
-    BackHandler {
-        if (manage) {
-            manage = false
-            selected.clear()
-        } else onBack()
+    BackHandler(enabled = manage) {
+        manage = false
+        selected.clear()
     }
 
     Scaffold(

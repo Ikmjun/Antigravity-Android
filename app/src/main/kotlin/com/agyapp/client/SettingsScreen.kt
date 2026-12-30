@@ -166,12 +166,10 @@ internal fun SettingsScreen(
             }
         }
 
-        BackHandler(enabled = true) {
-            if (pageStack.size <= 1) onClose()
-            else {
-                navForward = false
-                pageStack = pageStack.dropLast(1)
-            }
+        // 在设置首页时把返回手势交还外层 PredictiveBackNavDisplay，享受跟手预测性返回
+        BackHandler(enabled = pageStack.size > 1) {
+            navForward = false
+            pageStack = pageStack.dropLast(1)
         }
 
         LaunchedEffect(Unit) {

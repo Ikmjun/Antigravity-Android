@@ -15,25 +15,24 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import android.widget.Toast
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.navigation3.runtime.NavEntry
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
+import com.itos.coui.navigation3.CouiBackPreset
+import com.itos.coui.navigation3.PredictiveBackNavDisplay
+import com.itos.coui.theme.CouiTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -102,37 +101,95 @@ class MainActivity : ComponentActivity() {
             }
             Box(Modifier.fillMaxSize()) {
             var onboardingDone by remember { mutableStateOf(prefs.getBoolean("onboarding_done", false)) }
-            var showSettings by remember { mutableStateOf(false) }
+            val backStack = remember { mutableStateListOf<String>("chat") }
             var settingsInitialPage by remember { mutableStateOf(SettingsPage.Home) }
-            BackHandler(enabled = showSettings) {
-                showSettings = false
+            var pendingWebZoom by remember { mutableStateOf<WebViewZoomRequest?>(null) }
+            var pendingJumpTurn by remember { mutableStateOf<Int?>(null) }
+            val dark = session.resolveDarkTheme(isSystemInDarkTheme())
+
+            fun pushRoute(route: String) {
+                if (backStack.lastOrNull() != route) backStack.add(route)
             }
+
+            fun popRoute() {
+                if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+            }
+
             if (!onboardingDone) {
                 OnboardingScreen(session) {
                     prefs.edit().putBoolean("onboarding_done", true).apply()
                     onboardingDone = true
                 }
             } else {
-                // 显式 fillMaxSize：AnimatedContent 过渡时会按内容尺寸测量，子页面里是 LazyColumn
-                // （聊天正文 / 抽屉）时可能拿到无界高度而崩在 checkScrollableContainerConstraints。
-                AnimatedContent(
-                    targetState = showSettings,
-                    modifier = Modifier.fillMaxSize(),
-                    // COUI 视差导航转场：统一走 CouiMotion.navTransform
-                    transitionSpec = { CouiMotion.navTransform(forward = targetState) },
-                    label = "mainSettingsNav",
-                ) { inSettings ->
-                    if (inSettings) {
-                        SettingsScreen(session, initialPage = settingsInitialPage) { showSettings = false }
-                    } else {
-                        AgyScreen(
-                            session,
-                            onOpenSettings = {
-                                settingsInitialPage = SettingsPage.Home
-                                showSettings = true
-                            },
-                        )
+                CouiTheme(darkTheme = dark) {
+                    val entries = backStack.map { route ->
+                        when (route) {
+                            "settings" -> NavEntry("settings") {
+                                SettingsScreen(session, initialPage = settingsInitialPage) { popRoute() }
+                            }
+                            "favcards" -> NavEntry("favcards") {
+                                ProvideCouiMenuBackdrop(isolateContent = false) { backdropMod ->
+                                    Box(Modifier.fillMaxSize().then(backdropMod)) {
+                                        CardFavoritesScreen(
+                                            onBack = { popRoute() },
+                                            onOpenEntry = { entry ->
+                                                val sid = entry.sessionId
+                                                val targetSession = session.sessions.firstOrNull { it.id == sid }
+                                                if (sid.isBlank() || targetSession == null) {
+                                                    Toast.makeText(this@MainActivity, "原对话已不存在", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    val targetIdx = findFavoriteTurnIndex(targetSession.turns, entry)
+                                                    if (sid != session.currentId) session.select(sid)
+                                                    if (targetIdx != null) {
+                                                        pendingJumpTurn = targetIdx
+                                                    } else {
+                                                        Toast.makeText(this@MainActivity, "已打开原对话，未定位到原卡片", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    popRoute()
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            "terminal" -> NavEntry("terminal") {
+                                TerminalScreen(onBack = { popRoute() })
+                            }
+                            "webzoom" -> NavEntry("webzoom") {
+                                val req = pendingWebZoom
+                                if (req != null) {
+                                    WebViewZoomScreen(html = req.html, title = req.title, onBack = { popRoute() })
+                                } else {
+                                    LaunchedEffect(Unit) { popRoute() }
+                                }
+                            }
+                            else -> NavEntry("chat") {
+                                AgyScreen(
+                                    session,
+                                    onOpenSettings = {
+                                        settingsInitialPage = SettingsPage.Home
+                                        pushRoute("settings")
+                                    },
+                                    onOpenFavorites = { pushRoute("favcards") },
+                                    onOpenTerminal = { pushRoute("terminal") },
+                                    onOpenWebZoom = { html, title ->
+                                        pendingWebZoom = WebViewZoomRequest(html, title)
+                                        pushRoute("webzoom")
+                                    },
+                                    externalJumpTurn = pendingJumpTurn,
+                                    onExternalJumpConsumed = { pendingJumpTurn = null },
+                                )
+                            }
+                        }
                     }
+                    // COUI 原生 PredictiveBackNavDisplay：真实双页面视差 + 跟手预测性返回 + 设备圆角卡片
+                    PredictiveBackNavDisplay(
+                        modifier = Modifier.fillMaxSize(),
+                        entries = entries,
+                        preset = CouiBackPreset.AOSP,
+                        backHandlerEnabled = backStack.size > 1,
+                        onBack = { popRoute() },
+                    )
                 }
             }
             }

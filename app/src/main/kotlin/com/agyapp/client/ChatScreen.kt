@@ -165,6 +165,11 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 fun AgyScreen(
     s: AgySession,
     onOpenSettings: () -> Unit,
+    onOpenFavorites: (() -> Unit)? = null,
+    onOpenTerminal: (() -> Unit)? = null,
+    onOpenWebZoom: ((html: String, title: String) -> Unit)? = null,
+    externalJumpTurn: Int? = null,
+    onExternalJumpConsumed: () -> Unit = {},
 ) {
     val dark = s.resolveDarkTheme(isSystemInDarkTheme())
     val view = LocalView.current
@@ -215,6 +220,12 @@ fun AgyScreen(
         // 全文搜索命中某条消息后，切会话并滚到那一条
         var jumpTurn by remember { mutableStateOf<Int?>(null) }
         var highlightTurn by remember { mutableStateOf<Int?>(null) }
+        LaunchedEffect(externalJumpTurn) {
+            if (externalJumpTurn != null) {
+                jumpTurn = externalJumpTurn
+                onExternalJumpConsumed()
+            }
+        }
         val searchVisible = remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
 
@@ -680,7 +691,10 @@ fun AgyScreen(
                 },
                 onNew = { s.newSession(); drawerOpen = false },
                 onSettings = { drawerOpen = false; onOpenSettings() },
-                onOpenFavorites = { drawerOpen = false; subPage = "favcards" },
+                onOpenFavorites = {
+                    drawerOpen = false
+                    if (onOpenFavorites != null) onOpenFavorites() else subPage = "favcards"
+                },
                 onClose = { drawerOpen = false },
             )
             // 页面层只做平移：左边缘正好落到抽屉面板右沿，露出整块面板
@@ -760,7 +774,9 @@ fun AgyScreen(
                             onOpenModelPicker = { modelPicker = true },
                             onShowTopMenuChange = { showTopMenu = it },
                             onNewSession = { s.newSession() },
-                            onOpenTerminal = { subPage = "terminal" },
+                            onOpenTerminal = {
+                                if (onOpenTerminal != null) onOpenTerminal() else subPage = "terminal"
+                            },
                             onOpenQuotaSheet = { overlays.showQuotaSheet.value = true },
                             onOpenSearch = { q ->
                                 chatSearchQuery = q
@@ -1140,10 +1156,14 @@ fun AgyScreen(
                         Modifier
                             .fillMaxSize(),
                     ) {
-                        val openWebZoom: (WebViewZoomRequest) -> Unit = remember {
+                        val openWebZoom: (WebViewZoomRequest) -> Unit = remember(onOpenWebZoom) {
                             { req ->
-                                webZoom = req
-                                subPage = "webzoom"
+                                if (onOpenWebZoom != null) {
+                                    onOpenWebZoom(req.html, req.title)
+                                } else {
+                                    webZoom = req
+                                    subPage = "webzoom"
+                                }
                             }
                         }
                         val chatSend: (String) -> Unit = remember(s) {
