@@ -653,10 +653,20 @@ private fun DrawerSessionRow(
             add(CouiMenuItem("fork", "分支", icon = forkIcon))
             add(CouiMenuItem("tags", "编辑标签", icon = penIcon))
             if (isCurrentSession) add(CouiMenuItem("compact", "压缩上下文", icon = shareIcon))
-            add(CouiMenuItem("export_md", "导出为 Markdown (.md)", icon = docIcon, dividerBefore = true))
-            add(CouiMenuItem("export_txt", "导出为纯文本 (.txt)", icon = shareIcon))
-            add(CouiMenuItem("export_json", "导出为 JSON (.json)", icon = docIcon))
-            add(CouiMenuItem("export_html", "导出为 HTML (.html)", icon = docIcon))
+            add(
+                CouiMenuItem(
+                    value = "export",
+                    text = "导出为",
+                    icon = docIcon,
+                    dividerBefore = true,
+                    children = listOf(
+                        CouiMenuItem("export_md", "Markdown (.md)", icon = docIcon),
+                        CouiMenuItem("export_txt", "纯文本 (.txt)", icon = shareIcon),
+                        CouiMenuItem("export_json", "JSON (.json)", icon = docIcon),
+                        CouiMenuItem("export_html", "HTML (.html)", icon = docIcon),
+                    ),
+                ),
+            )
             add(CouiMenuItem(
                 "delete",
                 "删除",
